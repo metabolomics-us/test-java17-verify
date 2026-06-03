@@ -29,7 +29,10 @@ installation and updates.** The guiding principle: manage *one* OS image and
      embarrassingly-parallel array jobs.
   3. **Tightly-coupled MPI** — multi-node parallel jobs needing consistent
      MPI/libs and low-latency launch.
-- **Shared storage:** none yet — we build it.
+- **Shared storage:** none yet — we build it. Decision: a **distributed,
+  HA filesystem from day one** (BeeGFS), not NFS. Drivers: parallel
+  throughput, no single point of failure, capacity aggregation, and avoiding
+  a future migration off NFS.
 
 ## 3. Approach (selected)
 
@@ -54,7 +57,9 @@ Rejected alternatives (recorded for posterity):
 | Head node | **`HEAD_NODE` = smallest box** (TBD from inventory) | Save high-core/RAM boxes for compute |
 | Control-plane shape | Single head node (collapsed roles) | YAGNI for 11 nodes; HA path noted for later |
 | Container runtime | **Apptainer** (primary) | Unprivileged, MPI-friendly, pulls `docker://` from AWS ECR |
-| Shared FS | **NFS** now → **BeeGFS** later (Phase 2) | Start simple; parallel FS only if I/O demands it |
+| Shared FS | **BeeGFS with HA (buddy mirroring), day one** | Parallel throughput + no SPOF + capacity pooling; chosen over GlusterFS (legacy, weak at parallel I/O & small files) |
+| Storage placement | **2 dedicated storage nodes** (not hyperconverged) | Keeps storage-daemon jitter off MPI compute nodes; clean failure domains for mirroring |
+| Node split | **1 head + 2 storage + 8 compute** | Minimum for full HA; storage grows additively (no migration) |
 | MPI stack | **OpenMPI 5 + PMIx + UCX** (OpenHPC) | `srun`-launched MPI works across nodes out of the box |
 | Accounting | **slurmdbd + MariaDB** day one | Cheap to add now, painful to retrofit |
 | Head-node config mgmt | **Ansible** (in git) | The only stateful machine stays reproducible/rebuildable |
@@ -65,13 +70,17 @@ Rejected alternatives (recorded for posterity):
 
 | Role | Node(s) | Responsibilities |
 |------|---------|------------------|
-| **Head / login / provisioning** | `HEAD_NODE` (smallest of the 11) | Warewulf server (DHCP/TFTP/HTTP-iPXE + image store), `slurmctld`, `slurmdbd` + MariaDB, Munge key authority, NFS server (`/home`, `/opt/ohpc/pub`, `/scratch`), chrony time source, user login/submit host |
-| **Compute** | remaining 10 nodes | PXE-boot the shared image, provisioned thin-on-disk; run `slurmd` + `munged`; mount NFS; local disk exposed as node-local scratch |
+| **Head / login / provisioning** | `HEAD_NODE` (smallest of the 11) | Warewulf server (DHCP/TFTP/HTTP-iPXE + image store), `slurmctld`, `slurmdbd` + MariaDB, Munge key authority, **BeeGFS management daemon (`beegfs-mgmtd`)** (lightweight), chrony time source, user login/submit host |
+| **Storage** | **2 dedicated** (most/best disks — TBD from inventory) | BeeGFS **metadata (`beegfs-meta`) + storage (`beegfs-storage`)** services, configured as **buddy-mirror pairs** across the two nodes; also BeeGFS clients |
+| **Compute** | **8 nodes** | PXE-boot the shared image, provisioned thin-on-disk; run `slurmd` + `munged`; **BeeGFS client** (kernel module baked into the image); local disk exposed as node-local scratch |
 
-For 11 nodes, collapsing head/login/NFS/ctld/db onto one box is correct
-(YAGNI). The accepted risk: `HEAD_NODE` is a single point of failure. Mitigation
-path (not built day one): relocate `slurmdbd`/NFS to a second node and add a
-`slurmctld` backup. Recorded as future work.
+Collapsing the *control* roles (Slurm ctld/dbd, Warewulf, BeeGFS mgmtd) onto the
+single small `HEAD_NODE` is correct for this size (YAGNI). The **data** plane is
+made HA from day one via BeeGFS buddy mirroring across the 2 storage nodes —
+losing a whole storage node does not lose data. The remaining accepted risk is
+the *control* plane: `HEAD_NODE` is still a SPOF for scheduling/provisioning.
+Mitigation path (not built day one): add a backup `slurmctld` and relocate
+`slurmdbd` to a storage node. Recorded as future work.
 
 ### 5.2 Network / PXE
 
@@ -84,22 +93,47 @@ path (not built day one): relocate `slurmdbd`/NFS to a second node and add a
   pulls, and package mirrors. Compute nodes reach the internet (for image
   builds / `apptainer pull`) via the head (NAT) only as needed.
 
-### 5.3 Shared storage
+### 5.3 Shared storage — BeeGFS (HA from day one)
 
-- **Phase 1 (build now):** NFS exported from `HEAD_NODE`:
-  - `/home` — user accounts + small job I/O
-  - `/scratch` — shared job working space
-  - `/opt/ohpc/pub` — OpenHPC user-space tools/modules
-- **Phase 2 (only if needed):** **BeeGFS** parallel scratch across several
-  compute nodes when MPI I/O or dataset size outgrows NFS. Designed-in, not
-  built day one.
-- **Object storage:** S3/ECR-adjacent access available via the head uplink.
+A **single BeeGFS filesystem** serves the whole cluster — chosen over GlusterFS
+(legacy/maintenance-mode, weak at parallel throughput and small-file/metadata
+workloads) and over a separate NFS tier (reintroduces a SPOF and a second
+system to maintain).
+
+- **Services:**
+  - `beegfs-mgmtd` (management/registry) on `HEAD_NODE` — lightweight.
+  - `beegfs-meta` + `beegfs-storage` on **both** dedicated storage nodes.
+  - `beegfs-client` (kernel module) on compute nodes + head, baked into the
+    Warewulf image so all 8 compute nodes get it identically.
+- **HA:** **buddy mirroring** on both metadata and storage — targets are paired
+  across the two storage nodes, so a full node loss keeps the filesystem
+  online (degraded, self-heals on return). This is what satisfies "no SPOF"
+  for data.
+- **Layout:** one namespace serving both `/home` and `/scratch`. Dedicated
+  metadata services make small-file `/home` behavior acceptable (far better
+  than Gluster); if `/home` metadata ever disappoints, splitting it onto its
+  own BeeGFS metadata target is a small, contained migration.
+- **Throughput & capacity:** files **stripe** across both storage nodes'
+  targets (parallel bandwidth) and their disks **pool** into one namespace
+  (capacity aggregation).
+- **Growth = no migration:** add a 3rd/4th storage node later, add targets,
+  rebalance — the filesystem and mount paths never change. This is the
+  "avoid future migration" guarantee.
+- **Node-local scratch:** each compute node's local disk remains available as
+  fast per-job scratch (`$SLURM_TMPDIR`), complementing BeeGFS.
+- **OpenHPC user tools:** `/opt/ohpc/pub` lives on BeeGFS as well.
+- **Object storage:** S3/ECR access available via the head uplink for jobs
+  that stage data from buckets.
+
+**Pending node inventory:** the two storage nodes should be whichever boxes
+have the most/best data disks; confirm per-node disk layout and whether BeeGFS
+targets sit on raw disks (JBOD, relying on cross-node mirroring) or local RAID.
 
 ### 5.4 Slurm configuration
 
 - **Partitions:**
-  - `compute` (default) — all 10 compute nodes, for array/pipeline jobs.
-  - `mpi` — same 10 nodes, tuned for tightly-coupled jobs (`--exclusive`
+  - `compute` (default) — all 8 compute nodes, for array/pipeline jobs.
+  - `mpi` — same 8 nodes, tuned for tightly-coupled jobs (`--exclusive`
     allocation, topology-aware). Overlapping partitions on the same nodes is
     intentional and supported.
 - **MPI:** OpenMPI 5 with **PMIx** + **UCX** from OpenHPC; `srun` launches MPI
@@ -127,12 +161,15 @@ path (not built day one): relocate `slurmdbd`/NFS to a second node and add a
 ### 5.6 The update/maintenance model (the payoff)
 
 - **Patch OS / add software to compute nodes:** edit the *one* Warewulf
-  container chroot → `wwctl container build` → reboot compute nodes. All 10
+  container chroot → `wwctl container build` → reboot compute nodes. All 8
   update identically. No per-node SSH.
-- **Head node:** managed by a small **Ansible playbook** kept in this repo, so
-  it is reproducible and rebuildable from git. It is the only stateful machine.
-- **Add a 12th+ node:** rack it, register its MAC in Warewulf, PXE boot.
+- **Head + storage nodes:** managed by a small **Ansible playbook** kept in
+  this repo (the 3 stateful machines: head + 2 storage), so they are
+  reproducible and rebuildable from git.
+- **Add a compute node:** rack it, register its MAC in Warewulf, PXE boot.
   Hardware failure of a compute node is a non-event (reprovision identically).
+- **Add storage capacity:** add a storage node via Ansible + BeeGFS target
+  registration, then rebalance — no downtime, no mount-path change.
 
 ## 6. Components (units, interfaces, dependencies)
 
@@ -147,21 +184,29 @@ path (not built day one): relocate `slurmdbd`/NFS to a second node and add a
    MariaDB, shared `slurm.conf` distributed to compute image.
 4. **Munge auth** — *What:* shared-secret authentication. *Interface:*
    `/etc/munge/munge.key` distributed to head + image. *Depends on:* chrony.
-5. **NFS storage** — *What:* `/home`, `/scratch`, `/opt/ohpc/pub`.
-   *Interface:* `/etc/exports` + autofs/fstab in image. *Depends on:* head disk.
-6. **Head-node Ansible** — *What:* reproducible build of `HEAD_NODE`.
-   *Interface:* `ansible-playbook site.yml`. *Depends on:* fresh Rocky 9 install
-   on head.
+5. **BeeGFS filesystem** — *What:* single HA namespace (`/home`, `/scratch`,
+   `/opt/ohpc/pub`). *Interface:* `beegfs-mgmtd` on head; `beegfs-meta` +
+   `beegfs-storage` (buddy-mirrored) on the 2 storage nodes; `beegfs-client`
+   on compute + head; managed via `beegfs-ctl`. *Depends on:* storage-node
+   disks/targets, Munge-independent (own auth), kernel client module in image.
+6. **Head + storage Ansible** — *What:* reproducible build of the 3 stateful
+   nodes (head + 2 storage). *Interface:* `ansible-playbook site.yml` with
+   `head`/`storage` roles. *Depends on:* fresh Rocky 9 install on those nodes.
 
 ## 7. Prerequisites / inputs needed before build
 
-- **Node inventory:** per node — CPU model/core count, RAM, local disk size,
-  and **provisioning-NIC MAC address**. Used to (a) pick the smallest box as
-  `HEAD_NODE`, (b) populate Warewulf MAC mapping, (c) set Slurm node specs.
+- **Node inventory:** per node — CPU model/core count, RAM, **full disk
+  layout** (count/size/type of disks, RAID controller), and
+  **provisioning-NIC MAC address**. Used to (a) pick the smallest box as
+  `HEAD_NODE`, (b) pick the **two best-disk boxes as storage nodes**,
+  (c) populate Warewulf MAC mapping, (d) set Slurm node specs, (e) size
+  BeeGFS targets.
 - **IP plan:** confirm cluster subnet + uplink details.
 - **Registry credentials:** AWS ECR access — region, account ID, and auth
   method (IAM role on head vs. access keys) for `aws ecr get-login-password`.
 - **User accounts source:** local users vs. campus LDAP/AD for `/home` + Slurm.
+- **BeeGFS interconnect:** confirm NIC/bandwidth between storage and compute
+  (BeeGFS rides TCP/IP; RDMA optional if the hardware supports it).
 
 ## 8. Validation / testing strategy
 
@@ -174,7 +219,13 @@ Per project standards, validate in layers (no "it should work"):
 - **MPI job:** `srun -N2 --mpi=pmix ./mpi_hello` runs ranks across two nodes.
 - **Container job:** inside an `sbatch` job, authenticate to ECR and
   `apptainer run docker://<acct>.dkr.ecr.<region>.amazonaws.com/<repo>`.
-- **Storage:** write from a job to `/scratch` and `/home`, read back on head.
+- **Storage mount:** `beegfs-ctl --listnodes` shows all services; client
+  mounts `/home` + `/scratch` on every node; write from a job, read on head.
+- **Storage throughput:** parallel write from multiple nodes shows aggregate
+  bandwidth scaling across both storage targets (striping works).
+- **Storage HA failover drill:** hard-stop one storage node mid-write; the
+  filesystem stays online from its buddy mirror, the job completes, and the
+  node self-heals/resyncs on return. This proves "no SPOF" for data.
 - **Update drill:** add a package to the image, rebuild, reboot one node,
   confirm the package is present — proving the one-image update model.
 - **Rebuild drill:** wipe a compute node, PXE-reprovision, confirm it rejoins
@@ -182,8 +233,11 @@ Per project standards, validate in layers (no "it should work"):
 
 ## 9. Out of scope (YAGNI for now)
 
-- HA control plane (backup `slurmctld`, off-head DB/NFS) — path noted, not built.
-- BeeGFS parallel filesystem — Phase 2, only if NFS I/O is insufficient.
+- HA **control** plane (backup `slurmctld`, off-head `slurmdbd`) — path noted,
+  not built day one. (Note: the **data** plane *is* HA from day one via BeeGFS
+  buddy mirroring — this exclusion is only about Slurm scheduling/provisioning.)
+- Scaling the storage tier beyond 2 nodes — supported and additive, but not
+  built until throughput/capacity demands it.
 - enroot/Pyxis — only if requested.
 - GPU scheduling — no GPU workload identified; add `gres.conf` later if GPUs
   arrive.
