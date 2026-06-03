@@ -1,0 +1,9 @@
+# OMC / tooling
+.omc/
+.dev.pid
+
+# Secrets — never commit cluster auth material
+*.key
+munge.key
+*.pem
+secrets/
