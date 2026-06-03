@@ -7,3 +7,6 @@
 munge.key
 *.pem
 secrets/
+
+# transient SSH error logs from collect-inventory.sh
+inventory/raw/*.err
