@@ -14,7 +14,7 @@ CPU family:          6
 Model:               79
 Model name:          Intel(R) Xeon(R) CPU E5-2620 v4 @ 2.10GHz
 Stepping:            1
-CPU MHz:             1215.872
+CPU MHz:             1200.424
 CPU max MHz:         3000.0000
 CPU min MHz:         1200.0000
 BogoMIPS:            4200.07
@@ -28,7 +28,7 @@ NUMA node1 CPU(s):   8-15,24-31
 Flags:               fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx smx est tm2 ssse3 sdbg fma cx16 xtpr pdcm pcid dca sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand lahf_lm abm 3dnowprefetch cpuid_fault epb cat_l3 cdp_l3 invpcid_single pti intel_ppin ssbd ibrs ibpb stibp tpr_shadow vnmi flexpriority ept vpid fsgsbase tsc_adjust bmi1 hle avx2 smep bmi2 erms invpcid rtm cqm rdt_a rdseed adx smap intel_pt xsaveopt cqm_llc cqm_occup_llc cqm_mbm_total cqm_mbm_local dtherm ida arat pln pts md_clear flush_l1d
 --- free -h ---
               total        used        free      shared  buff/cache   available
-Mem:           125G        6.1G        118G        2.2M        1.0G        118G
+Mem:           125G        5.0G        119G        2.2M        1.1G        119G
 Swap:          8.0G          0B        8.0G
 --- lsblk ---
 NAME          SIZE ROTA TYPE MOUNTPOINT       MODEL
@@ -59,9 +59,9 @@ virbr0           DOWN           52:54:00:8d:ef:12 <NO-CARRIER,BROADCAST,MULTICAS
 virbr0-nic       DOWN           52:54:00:8d:ef:12 <BROADCAST,MULTICAST> 
 docker_gwbridge  DOWN           02:42:41:f1:37:3f <NO-CARRIER,BROADCAST,MULTICAST,UP> 
 docker0          DOWN           02:42:41:32:7a:83 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
-vnet0            UNKNOWN        fe:54:00:d9:49:6a <BROADCAST,MULTICAST,UP,LOWER_UP> 
 vnet1            UNKNOWN        fe:54:00:26:6b:c4 <BROADCAST,MULTICAST,UP,LOWER_UP> 
 vnet2            UNKNOWN        fe:54:00:65:83:64 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vnet0            UNKNOWN        fe:54:00:60:b8:99 <BROADCAST,MULTICAST,UP,LOWER_UP> 
 --- ip -br addr ---
 lo               UNKNOWN        127.0.0.1/8 ::1/128 
 eno1             DOWN           
@@ -82,9 +82,9 @@ virbr0           DOWN           192.168.122.1/24
 virbr0-nic       DOWN           
 docker_gwbridge  DOWN           172.18.0.1/16 
 docker0          DOWN           172.17.0.1/16 
-vnet0            UNKNOWN        fe80::fc54:ff:fed9:496a/64 
 vnet1            UNKNOWN        fe80::fc54:ff:fe26:6bc4/64 
 vnet2            UNKNOWN        fe80::fc54:ff:fe65:8364/64 
+vnet0            UNKNOWN        fe80::fc54:ff:fe60:b899/64 
 --- lspci (storage/net) ---
 00:1f.2 SATA controller: Intel Corporation C610/X99 series chipset 6-Port SATA Controller [AHCI mode] (rev 05)
 02:00.0 Ethernet controller: Intel Corporation Ethernet Controller 10-Gigabit X540-AT2 (rev 01)
