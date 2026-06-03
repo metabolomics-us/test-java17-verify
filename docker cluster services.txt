@@ -1,0 +1,72 @@
+proxy_proxy                     2/2    dockerflow/docker-flow-proxy:latest                         *:80->80/tcp, *:443->443/tcp, *:5984-5985->5984-5985/tcp, *:8080->8080/tcp, *:9091->9091/tcp
+proxy_swarm-listener            1/1    dockerflow/docker-flow-swarm-listener:latest
+registry_registry               1/1    registry:2
+
+redirects
+binvestigate_binvestigate       1/1    eros.fiehnlab.ucdavis.edu/binbase-binvestigate:wcag
+	eureka_eureka                   1/1    eros.fiehnlab.ucdavis.edu/server-eureka:latest
+cfb_cfb                         1/1    eros.fiehnlab.ucdavis.edu/classyfire-batch:latest
+splash_splash                   1/1    eros.fiehnlab.ucdavis.edu/splash/web:latest
+chemrich_chemrich               0/0    nginx:1.20-alpine
+msflo_msflo_redirect            0/0    nginx:alpine
+
+retired		(marked with * were running before power outage)
+*binview_binview                 0/0    eros.fiehnlab.ucdavis.edu/wcmc-binview:latest
+*binview_binviewbt               0/0    eros.fiehnlab.ucdavis.edu/wcmc-binview:latest
+*cts_ctscore                     0/0    eros.fiehnlab.ucdavis.edu/cts:latest
+*cts_ctsproxy                    0/0    eros.fiehnlab.ucdavis.edu/ctsproxy:2.0-SNAPSHOT
+exposome_exposome               0/0    eros.fiehnlab.ucdavis.edu/exposome:latest
+exposome_exposomedb1            0/0    eros.fiehnlab.ucdavis.edu/exposomedb1:latest
+exposome_exposomedb2            0/0    eros.fiehnlab.ucdavis.edu/exposomedb2:latest
+logging_elasticsearch           0/0    docker.elastic.co/elasticsearch/elasticsearch-oss:6.6.1     *:9200->9200/tcp, *:9300->9300/tcp
+logging_kibana                  0/0    docker.elastic.co/kibana/kibana-oss:6.6.1                   *:5601->5601/tcp
+logging_logstash                0/0    docker.elastic.co/logstash/logstash-oss:6.6.1               *:9600-9601->9600-9601/tcp, *:9601->9601/udp
+megamona_auth                   0/0    eros.fiehnlab.ucdavis.edu/mona-auth-server:latest
+megamona_bootstrap              0/0    eros.fiehnlab.ucdavis.edu/mona-bootstrap:latest
+megamona_curationRunner         0/0    eros.fiehnlab.ucdavis.edu/mona-curation-runner:latest
+megamona_curationScheduler      0/0    eros.fiehnlab.ucdavis.edu/mona-curation-scheduler:latest
+megamona_discovery              0/0    eros.fiehnlab.ucdavis.edu/mona-discovery:latest
+megamona_downloader             0/0    eros.fiehnlab.ucdavis.edu/mona-download-scheduler:latest
+megamona_elasticsearch_master   0/0    elasticsearch:2.4
+megamona_elasticsearch_node     0/0    elasticsearch:2.4
+megamona_mongodb                0/0    mongo:3.2.4
+megamona_persistence            0/0    eros.fiehnlab.ucdavis.edu/mona-persistence-server:latest
+megamona_proxy                  0/0    eros.fiehnlab.ucdavis.edu/mona-proxy:latest
+megamona_rabbitmq               0/0    rabbitmq:3.6-management
+megamona_repository             0/0    eros.fiehnlab.ucdavis.edu/mona-repository:latest
+megamona_similarity             0/0    eros.fiehnlab.ucdavis.edu/mona-similarity:latest
+megamona_webhooks               0/0    eros.fiehnlab.ucdavis.edu/mona-webhooks-server:latest
+metamapp_metamapp               0/0    eros.fiehnlab.ucdavis.edu/metamapp:latest
+metda_metda                     0/0    eros.fiehnlab.ucdavis.edu/metda:latest
+metda_plotly                    0/0    eros.fiehnlab.ucdavis.edu/plotly-orca:latest
+*minix_minix                     0/0    eros.fiehnlab.ucdavis.edu/binbase/minix-site:latest
+ontology_dict                   0/0    eros.fiehnlab.ucdavis.edu/dict-ontology:latest
+ontology_sync                   0/0    eros.fiehnlab.ucdavis.edu/ontology-synchronization:latest
+rabbitmq_rabbit_exporter        0/0    kbudde/rabbitmq-exporter:latest
+rabbitmq_rabbit_master          0/0    eros.fiehnlab.ucdavis.edu/rabbitmq-cluster-swarm:latest     *:5673->5672/tcp, *:15673->15672/tcp
+*serrf_serrf                     0/0    eros.fiehnlab.ucdavis.edu/serrf:latest
+similarity_similarity           0/0    eros.fiehnlab.ucdavis.edu/wcmc-similarity4aws:latest
+
+
+docker stack ls
+NAME                SERVICES            ORCHESTRATOR
+binvestigate        1                   Swarm
+binview             2                   Swarm
+cfb                 1                   Swarm
+chemrich            1                   Swarm
+cts                 2                   Swarm
+eureka              1                   Swarm
+exposome            3                   Swarm
+logging             3                   Swarm
+megamona            15                  Swarm
+metamapp            1                   Swarm
+metda               2                   Swarm
+minix               1                   Swarm
+msflo               1                   Swarm
+ontology            2                   Swarm
+proxy               2                   Swarm
+rabbitmq            2                   Swarm
+registry            1                   Swarm
+serrf               1                   Swarm
+similarity          1                   Swarm
+splash              1                   Swarm
