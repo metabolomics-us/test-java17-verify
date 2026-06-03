@@ -64,6 +64,9 @@ for n in /sys/class/net/*; do
   nics="${nics}${dev}=${mac}${extra}(${st},${sp},${ip4:-none}) "
 done
 emit nics "$nics"
+# NIC *capability* from lspci (catches 10G cards that are installed but not cabled/up)
+emit has_10g "$(lspci 2>/dev/null | grep -iE 'ethernet|network' | grep -iqE 'X520|X540|X550|82599|NX3031|10-Gigabit|10G|ConnectX|Mellanox' && echo yes || echo no)"
+emit net_hw "$(lspci 2>/dev/null | grep -iE '(ethernet|network) controller' | sed -E 's/^[0-9a-f:.]+ (Ethernet|Network) controller: //I' | sort | uniq -c | sed 's/^ *//' | paste -sd'; ' -)"
 emit os      "$(. /etc/os-release 2>/dev/null; echo "$PRETTY_NAME")"
 emit kernel  "$(uname -r)"
 # --- raw dumps (after a marker so the parser can split) ---
@@ -80,15 +83,17 @@ mkdir -p "$OUTDIR/raw"
 CSV="$OUTDIR/nodes.csv"
 MD="$OUTDIR/nodes.md"
 
-cols="node,reachable,fqdn,vendor,model,cpu_model,sockets,cores_per_socket,threads_per_core,logical_cpus,mem_gb,disk_count,disks,raid,default_nic,nics,os,kernel"
+cols="node,reachable,fqdn,vendor,model,cpu_model,sockets,cores_per_socket,threads_per_core,logical_cpus,mem_gb,disk_count,disks,raid,default_nic,nics,has_10g,net_hw,os,kernel"
 echo "$cols" > "$CSV"
+ncols=$(awk -F, '{print NF}' <<<"$cols")
+empty_tail=$(printf ',%.0s' $(seq 1 $((ncols-2))))   # commas for every column after node,reachable
 {
   echo "# Node Hardware Inventory"
   echo
   echo "_Collected $(date -u '+%Y-%m-%d %H:%M UTC') by collect-inventory.sh_"
   echo
-  echo "| Node | Reachable | Model | CPU | Sockets×Cores×Threads | Logical | RAM (GB) | Disks | RAID | Default NIC | OS |"
-  echo "|------|-----------|-------|-----|-----------------------|---------|----------|-------|------|-------------|-----|"
+  echo "| Node | Reachable | Model | CPU | Sockets×Cores×Threads | Logical | RAM (GB) | Disks | RAID | 10G? | NICs (hardware) | Default NIC | OS |"
+  echo "|------|-----------|-------|-----|-----------------------|---------|----------|-------|------|------|-----------------|-------------|-----|"
 } > "$MD"
 
 ssh_run() {
@@ -114,8 +119,8 @@ while IFS= read -r node || [ -n "$node" ]; do
 
   if [ $rc -ne 0 ] || [ -z "$out" ]; then
     echo "UNREACHABLE (rc=$rc) — see $OUTDIR/raw/${node}.err"
-    echo "\"$node\",no,,,,,,,,,,,,,,,," >> "$CSV"
-    echo "| $node | ❌ | | | | | | | | | |" >> "$MD"
+    echo "\"$node\",no${empty_tail}" >> "$CSV"
+    echo "| $node | ❌ | | | | | | | | | | | |" >> "$MD"
     continue
   fi
 
@@ -128,16 +133,18 @@ while IFS= read -r node || [ -n "$node" ]; do
   cpu=$(get cpu_model); sock=$(get sockets); cps=$(get cores_per_socket)
   tpc=$(get threads_per_core); lcpu=$(get logical_cpus); mem=$(get mem_gb)
   dcount=$(get disk_count); disks=$(get disks); raid=$(get raid)
-  dnic=$(get default_nic); nics=$(get nics); os=$(get os); kern=$(get kernel)
+  dnic=$(get default_nic); nics=$(get nics); h10=$(get has_10g); nethw=$(get net_hw)
+  os=$(get os); kern=$(get kernel)
 
-  printf '"%s","yes","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s"\n' \
+  printf '"%s","yes","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s","%s"\n' \
     "$(csv_escape "$node")" "$(csv_escape "$fqdn")" "$(csv_escape "$vendor")" "$(csv_escape "$model")" \
     "$(csv_escape "$cpu")" "$(csv_escape "$sock")" "$(csv_escape "$cps")" "$(csv_escape "$tpc")" \
     "$(csv_escape "$lcpu")" "$(csv_escape "$mem")" "$(csv_escape "$dcount")" "$(csv_escape "$disks")" \
-    "$(csv_escape "$raid")" "$(csv_escape "$dnic")" "$(csv_escape "$nics")" "$(csv_escape "$os")" \
-    "$(csv_escape "$kern")" >> "$CSV"
+    "$(csv_escape "$raid")" "$(csv_escape "$dnic")" "$(csv_escape "$nics")" "$(csv_escape "$h10")" \
+    "$(csv_escape "$nethw")" "$(csv_escape "$os")" "$(csv_escape "$kern")" >> "$CSV"
 
-  echo "| $node | ✅ | ${vendor} ${model} | ${cpu} | ${sock}×${cps}×${tpc} | ${lcpu} | ${mem} | ${dcount} (${disks}) | ${raid:-—} | ${dnic} | ${os} |" >> "$MD"
+  h10disp=$([ "$h10" = "yes" ] && echo "✅ 10G" || echo "1G only")
+  echo "| $node | ✅ | ${vendor} ${model} | ${cpu} | ${sock}×${cps}×${tpc} | ${lcpu} | ${mem} | ${dcount} (${disks}) | ${raid:-—} | ${h10disp} | ${nethw} | ${dnic} | ${os} |" >> "$MD"
   echo "OK — ${lcpu} cpu, ${mem}GB, ${dcount} disk(s)"
 done < "$NODES_FILE"
 
