@@ -22,8 +22,9 @@ installation and updates.** The guiding principle: manage *one* OS image and
   (MONA, binvestigate, splash, registry, etc.) are retired/moved off these
   nodes. Clean slate.
 - **Workloads (all three):**
-  1. **Containerized OCI jobs** — the lab has many existing images in the
-     private registry `eros.fiehnlab.ucdavis.edu` and in AWS ECR.
+  1. **Containerized OCI jobs** — the lab's images live in **AWS ECR**. (The
+     old private registry `eros.fiehnlab.ucdavis.edu` is decommissioned —
+     ECR is the single source.)
   2. **Metabolomics pipelines** — R/Python/MS-data processing; mostly
      embarrassingly-parallel array jobs.
   3. **Tightly-coupled MPI** — multi-node parallel jobs needing consistent
@@ -52,7 +53,7 @@ Rejected alternatives (recorded for posterity):
 | Package source | **OpenHPC 3.x** on **Rocky/Alma Linux 9** | Version-matched prebuilt Slurm/MPI RPMs — no compiling |
 | Head node | **`HEAD_NODE` = smallest box** (TBD from inventory) | Save high-core/RAM boxes for compute |
 | Control-plane shape | Single head node (collapsed roles) | YAGNI for 11 nodes; HA path noted for later |
-| Container runtime | **Apptainer** (primary) | Unprivileged, MPI-friendly, pulls `docker://` from eros + ECR |
+| Container runtime | **Apptainer** (primary) | Unprivileged, MPI-friendly, pulls `docker://` from AWS ECR |
 | Shared FS | **NFS** now → **BeeGFS** later (Phase 2) | Start simple; parallel FS only if I/O demands it |
 | MPI stack | **OpenMPI 5 + PMIx + UCX** (OpenHPC) | `srun`-launched MPI works across nodes out of the box |
 | Accounting | **slurmdbd + MariaDB** day one | Cheap to add now, painful to retrofit |
@@ -113,10 +114,11 @@ path (not built day one): relocate `slurmdbd`/NFS to a second node and add a
 ### 5.5 Containers
 
 - **Apptainer** baked into the compute image. Runs unprivileged, integrates
-  with Slurm and MPI, and pulls images directly:
-  - `apptainer pull docker://eros.fiehnlab.ucdavis.edu/<image>`
+  with Slurm and MPI, and pulls images directly from **AWS ECR**:
   - `apptainer pull docker://<acct>.dkr.ecr.<region>.amazonaws.com/<repo>`
-    (with ECR credential helper / `aws ecr get-login-password`).
+    authenticated via `aws ecr get-login-password` (token TTL ~12h; refresh
+    via the ECR credential helper or a small cron/`SBATCH` prolog so long
+    job queues don't hit expired tokens).
 - Existing OCI images run as batch jobs essentially unchanged.
 - **Optional (not default):** enroot + Pyxis for native
   `srun --container-image=...` ergonomics. Add only if Docker-like UX is
@@ -157,8 +159,8 @@ path (not built day one): relocate `slurmdbd`/NFS to a second node and add a
   and **provisioning-NIC MAC address**. Used to (a) pick the smallest box as
   `HEAD_NODE`, (b) populate Warewulf MAC mapping, (c) set Slurm node specs.
 - **IP plan:** confirm cluster subnet + uplink details.
-- **Registry credentials:** ECR access (region + auth method) and any auth for
-  `eros.fiehnlab.ucdavis.edu`.
+- **Registry credentials:** AWS ECR access — region, account ID, and auth
+  method (IAM role on head vs. access keys) for `aws ecr get-login-password`.
 - **User accounts source:** local users vs. campus LDAP/AD for `/home` + Slurm.
 
 ## 8. Validation / testing strategy
@@ -170,8 +172,8 @@ Per project standards, validate in layers (no "it should work"):
 - **Auth/sched integration:** `srun -N1 hostname` succeeds; `sacct` records it.
 - **Array job:** submit a multi-task array, confirm scheduling + accounting.
 - **MPI job:** `srun -N2 --mpi=pmix ./mpi_hello` runs ranks across two nodes.
-- **Container job:** `apptainer run docker://eros.fiehnlab.ucdavis.edu/<img>`
-  inside an `sbatch` job; repeat with an ECR image.
+- **Container job:** inside an `sbatch` job, authenticate to ECR and
+  `apptainer run docker://<acct>.dkr.ecr.<region>.amazonaws.com/<repo>`.
 - **Storage:** write from a job to `/scratch` and `/home`, read back on head.
 - **Update drill:** add a package to the image, rebuild, reboot one node,
   confirm the package is present — proving the one-image update model.
