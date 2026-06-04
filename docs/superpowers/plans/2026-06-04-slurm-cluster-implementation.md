@@ -20,6 +20,10 @@ The spec's "Compute boot mode" decision says **thin-on-disk (persistent)**. Ware
 
 If true persistent root is a hard requirement, the alternative is stateful kickstart installs for compute nodes (the rejected Ansible-stateful design). Flagging, not deciding.
 
+## Security posture note (accepted risk, recorded)
+
+The compute image carries cluster secrets (`/etc/munge/munge.key`, BeeGFS `connauthfile`) and Warewulf serves it over unauthenticated HTTP. Known-MACs-only DHCP does not stop MAC spoofing on 192.168.5.0/24 — a spoofed host could fetch the image and its secrets. Accepted on the lab-controlled subnet (standard OpenHPC posture); the hardening path if subnet trust ever changes is Warewulf asset keys (`secure: true` in `warewulf.conf`) plus moving keys into per-node overlays. Recorded in `docs/runbooks/operations.md`.
+
 ## Required execution inputs (collected at the marked tasks — no defaults)
 
 | Input | Where used | Collected in |
@@ -521,7 +525,8 @@ Turns `inventory/macs.csv` (proposed rows) into `wwctl` node registration + igni
 #
 # test-ww-register-nodes.sh — offline tests for ww-register-nodes.sh (DRY_RUN).
 # Covers: wwctl command shape, IP rule (19+N), stateful-node exclusion,
-# MAC-less node skip, per-model ignition disk layout, gateway requirement.
+# MAC-less node skip, per-model ignition disk layout, gateway requirement,
+# and quoted CSV fields containing commas (multi-IP NICs).
 set -uo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -537,7 +542,7 @@ check_not(){ if grep -qE "$2" "$3"; then echo "  FAIL: $1 — pattern '$2' unexp
 # fixture: same columns as inventory/macs.csv
 cat > "$TMP/macs.csv" <<'EOF'
 "node","nic","pxe_mac","runtime_mac","state","speed","ipv4","proposed_provisioning","notes"
-"kvm-node-1","ens2f0","78:e3:b5:f5:27:f0","78:e3:b5:f5:27:f0","up","10000Mb","192.168.5.20/24","yes",""
+"kvm-node-1","ens2f0","78:e3:b5:f5:27:f0","78:e3:b5:f5:27:f0","up","10000Mb","192.168.5.20/24,10.0.0.5/24","yes","multi-IP, field has commas"
 "kvm-node-1","ens2f1","78:e3:b5:f5:27:f4","78:e3:b5:f5:27:f4","down","-1Mb","","no",""
 "kvm-node-7","","","","","","","no","unreachable — collect when node returns"
 "kvm-node-9","enp7s0f0","00:25:90:4f:51:0c","aa:04:45:88:8e:aa","up","1000Mb","","yes","confirm against BIOS PXE port"
@@ -607,13 +612,28 @@ run(){ if [ "${DRY_RUN:-0}" = "1" ]; then echo "$@"; else "$@"; fi; }
 
 run wwctl profile set --yes default --container "$IMAGE"
 
-while IFS=, read -r node nic pxe_mac _runtime _state _speed _ipv4 proposed _notes; do
-  # strip CSV quoting
-  node=${node//\"/}; nic=${nic//\"/}; pxe_mac=${pxe_mac//\"/}; proposed=${proposed//\"/}
-  [ "$node" = "node" ] && continue            # header
-  [ "$proposed" = "yes" ] || continue         # only the proposed provisioning NIC
+# Parse with a real CSV reader — quoted fields may contain commas (multi-IP
+# NICs, notes). Same approach as extract-macs.sh. Emits one TAB-separated
+# "node nic pxe_mac" line per usable proposed row; warns for nodes without one.
+parse_csv(){ python3 - "$1" <<'EOF'
+import csv, sys
+nodes, proposed = [], {}
+with open(sys.argv[1]) as f:
+    for row in csv.DictReader(f):
+        if row['node'] not in nodes:
+            nodes.append(row['node'])
+        if row['proposed_provisioning'] == 'yes' and row['pxe_mac']:
+            proposed[row['node']] = (row['nic'], row['pxe_mac'])
+for n in nodes:
+    if n in proposed:
+        print(f"{n}\t{proposed[n][0]}\t{proposed[n][1]}")
+    else:
+        print(f"WARN: {n} has no usable PXE MAC — skip", file=sys.stderr)
+EOF
+}
+
+parse_csv "$CSV" | while IFS=$'\t' read -r node nic pxe_mac; do
   case " $EXCLUDE " in *" $node "*) continue ;; esac
-  if [ -z "$pxe_mac" ]; then echo "WARN: $node has no PXE MAC — skip" >&2; continue; fi
 
   n=${node##*-}
   ip="192.168.5.$((19 + n))"
@@ -645,7 +665,7 @@ while IFS=, read -r node nic pxe_mac _runtime _state _speed _ipv4 proposed _note
       --partname scratch --partcreate --partnumber 2 \
       --fsname scratch --fsformat ext4 --fspath /scratch/local
   fi
-done < "$CSV"
+done
 
 run wwctl overlay build
 echo "done. verify with: wwctl node list -a" >&2
@@ -1817,6 +1837,12 @@ Optional per-user cron: `0 */8 * * * /usr/local/bin/ecr-login`
     mysqldump slurm_acct_db | gzip > /mnt/beegfs/admin/backups/slurm_acct_db-$(date +%F).sql.gz
     cp -a /etc/munge/munge.key /mnt/beegfs/admin/backups/
 (cron on head; /mnt/beegfs/admin is root-only)
+
+## Security posture (accepted; revisit if subnet trust changes)
+The compute image embeds `munge.key` + BeeGFS `connauthfile` and is served over
+unauthenticated HTTP by Warewulf; known-MACs-only DHCP does not defeat MAC spoofing
+on 192.168.5.0/24. Accepted on the lab-controlled subnet. Hardening path:
+`secure: true` (Warewulf asset keys) in `warewulf.conf` + secrets via per-node overlays.
 ```
 
 - [ ] **Step 6: Sanity-check the sbatch scripts parse as bash + commit**
@@ -1903,10 +1929,18 @@ git add -A ansible/ && git commit -m "fix(ansible): head role corrections from f
 
 ### Task 17: Image, registration, smoke boot (kvm-node-8)
 
-- [ ] **Step 1: Clone/pull this repo onto the head node** (it is the Warewulf + Ansible operator host from here on; or keep operating from the workstation with the repo synced — pick one and note it in `operations.md`).
+- [ ] **Step 1: Get this repo onto the head node** (it is the Warewulf + Ansible operator host from here on). The repo is private — pick one access path and record the choice in `docs/runbooks/operations.md`:
 
 ```bash
-ssh root@192.168.5.31 'dnf -y install git && git clone <repo-url> /root/cluster'
+# option (a) — read-only deploy key on the head:
+ssh root@192.168.5.31 'dnf -y install git && ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519 </dev/null; cat ~/.ssh/id_ed25519.pub'
+# add the printed key under GitHub repo Settings -> Deploy keys (read-only), then:
+ssh root@192.168.5.31 'git clone git@github.com:metabolomics-us/fiehnlab-slurm-cluster.git /root/cluster'
+
+# option (b) — no GitHub access from the head; push from the workstation:
+ssh root@192.168.5.31 'dnf -y install git && git init --bare /root/cluster.git && git clone /root/cluster.git /root/cluster'
+git remote add head root@192.168.5.31:/root/cluster.git && git push head HEAD
+# later "git pull" steps on the head then require a prior `git push head HEAD` from here
 ```
 
 - [ ] **Step 2: Verify wwctl flag names against installed version, then build the image**
@@ -1976,9 +2010,10 @@ Expected: 2 meta nodes, 2 storage nodes, 2 targets (101, 201).
 ssh root@192.168.5.31 '
   beegfs-ctl --addmirrorbuddygroup --automatic --nodetype=storage &&
   beegfs-ctl --addmirrorbuddygroup --automatic --nodetype=meta &&
-  beegfs-ctl --mirrormd &&
-  ssh kvm-node-10 systemctl restart beegfs-meta &&
-  ssh kvm-node-11 systemctl restart beegfs-meta'
+  beegfs-ctl --mirrormd'
+# restart metas via ansible — the head's root key is NOT authorized on the
+# kickstarted storage nodes (only Warewulf-provisioned compute nodes trust it)
+cd ansible && ansible storage -m ansible.builtin.systemd -a "name=beegfs-meta state=restarted"
 ```
 
 Expected: one storage buddy group, one meta buddy group; `--mirrormd` reports root dir mirrored.
