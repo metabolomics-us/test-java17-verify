@@ -14,7 +14,7 @@ CPU family:          6
 Model:               45
 Model name:          Intel(R) Xeon(R) CPU E5-2630 0 @ 2.30GHz
 Stepping:            7
-CPU MHz:             1222.850
+CPU MHz:             1199.988
 CPU max MHz:         2800.0000
 CPU min MHz:         1200.0000
 BogoMIPS:            4599.96
@@ -28,7 +28,7 @@ NUMA node1 CPU(s):   6-11,18-23
 Flags:               fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx smx est tm2 ssse3 cx16 xtpr pdcm pcid dca sse4_1 sse4_2 x2apic popcnt tsc_deadline_timer aes xsave avx lahf_lm epb pti ssbd ibrs ibpb stibp tpr_shadow vnmi flexpriority ept vpid xsaveopt dtherm ida arat pln pts md_clear flush_l1d
 --- free -h ---
               total        used        free      shared  buff/cache   available
-Mem:           251G        710M        249G        1.9M        1.2G        249G
+Mem:           251G        736M        249G        1.9M        1.4G        249G
 Swap:          199G          0B        199G
 --- lsblk ---
 NAME        SIZE ROTA TYPE  MOUNTPOINT       MODEL

@@ -16,8 +16,8 @@ PXE MAC is the **permanent (burned-in)** address where it differs from the runti
 | kvm-node-7 | — | — | — | — | unreachable — collect when node returns |
 | kvm-node-8 | ens2f0 | `28:92:4a:d1:e2:c0` | 10000Mb | 192.168.5.27/24 |  |
 | kvm-node-9 | enp7s0f0 | `00:25:90:4f:51:0c` | 1000Mb | — | no physical NIC holds 192.168.5.x (IP on bond0) — PXE NIC is a guess, confirm against BIOS PXE port |
-| kvm-node-10 | eno2 | `0c:c4:7a:78:a0:03` | 100Mb | 192.168.5.29/24 | WARNING: 100Mb link on eno2 — check cable/switch port |
-| kvm-node-11 | eno2 | `0c:c4:7a:7c:30:d5` | 1000Mb | 192.168.5.30/24 |  |
+| kvm-node-10 | eno4 | `0c:c4:7a:78:a4:b7` | 10000Mb | 192.168.5.29/24 |  |
+| kvm-node-11 | eno4 | `0c:c4:7a:7c:35:5d` | 10000Mb | 192.168.5.30/24 |  |
 | kvm-node-12 | eno2 | `0c:c4:7a:6b:70:db` | 1000Mb | 192.168.5.31/24 |  |
 
 ## All physical NICs
@@ -66,12 +66,12 @@ PXE MAC is the **permanent (burned-in)** address where it differs from the runti
 | kvm-node-9 | enp7s0f2 | `00:25:90:4f:51:0e` | `aa:04:45:88:8e:aa` | up | 1000Mb | — |
 | kvm-node-9 | enp7s0f3 | `00:25:90:4f:51:0f` | `aa:04:45:88:8e:aa` | up | 1000Mb | — |
 | kvm-node-10 | eno1 | `0c:c4:7a:78:a0:02` | `0c:c4:7a:78:a0:02` | down | -1Mb | — |
-| kvm-node-10 ← | eno2 | `0c:c4:7a:78:a0:03` | `0c:c4:7a:78:a0:03` | up | 100Mb | 192.168.5.29/24 |
+| kvm-node-10 | eno2 | `0c:c4:7a:78:a0:03` | `0c:c4:7a:78:a0:03` | down | -1Mb | — |
 | kvm-node-10 | eno3 | `0c:c4:7a:78:a4:b6` | `0c:c4:7a:78:a4:b6` | down | -1Mb | — |
-| kvm-node-10 | eno4 | `0c:c4:7a:78:a4:b7` | `0c:c4:7a:78:a4:b7` | down | -1Mb | — |
+| kvm-node-10 ← | eno4 | `0c:c4:7a:78:a4:b7` | `0c:c4:7a:78:a4:b7` | up | 10000Mb | 192.168.5.29/24 |
 | kvm-node-11 | eno1 | `0c:c4:7a:7c:30:d4` | `0c:c4:7a:7c:30:d4` | down | -1Mb | — |
-| kvm-node-11 ← | eno2 | `0c:c4:7a:7c:30:d5` | `0c:c4:7a:7c:30:d5` | up | 1000Mb | 192.168.5.30/24 |
+| kvm-node-11 | eno2 | `0c:c4:7a:7c:30:d5` | `0c:c4:7a:7c:30:d5` | down | -1Mb | — |
 | kvm-node-11 | eno3 | `0c:c4:7a:7c:35:5c` | `0c:c4:7a:7c:35:5c` | down | -1Mb | — |
-| kvm-node-11 | eno4 | `0c:c4:7a:7c:35:5d` | `0c:c4:7a:7c:35:5d` | down | -1Mb | — |
+| kvm-node-11 ← | eno4 | `0c:c4:7a:7c:35:5d` | `0c:c4:7a:7c:35:5d` | up | 10000Mb | 192.168.5.30/24 |
 | kvm-node-12 | eno1 | `0c:c4:7a:6b:70:da` | `0c:c4:7a:6b:70:da` | down | -1Mb | — |
 | kvm-node-12 ← | eno2 | `0c:c4:7a:6b:70:db` | `0c:c4:7a:6b:70:db` | up | 1000Mb | 192.168.5.31/24 |

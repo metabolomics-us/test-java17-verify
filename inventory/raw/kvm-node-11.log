@@ -14,7 +14,7 @@ CPU family:          6
 Model:               79
 Model name:          Intel(R) Xeon(R) CPU E5-2620 v4 @ 2.10GHz
 Stepping:            1
-CPU MHz:             1200.255
+CPU MHz:             1200.369
 CPU max MHz:         3000.0000
 CPU min MHz:         1200.0000
 BogoMIPS:            4199.98
@@ -28,7 +28,7 @@ NUMA node1 CPU(s):   8-15,24-31
 Flags:               fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx smx est tm2 ssse3 sdbg fma cx16 xtpr pdcm pcid dca sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand lahf_lm abm 3dnowprefetch cpuid_fault epb cat_l3 cdp_l3 invpcid_single pti intel_ppin ssbd ibrs ibpb stibp tpr_shadow vnmi flexpriority ept vpid fsgsbase tsc_adjust bmi1 hle avx2 smep bmi2 erms invpcid rtm cqm rdt_a rdseed adx smap intel_pt xsaveopt cqm_llc cqm_occup_llc cqm_mbm_total cqm_mbm_local dtherm ida arat pln pts md_clear flush_l1d
 --- free -h ---
               total        used        free      shared  buff/cache   available
-Mem:           125G        5.6G        119G        2.2M        1.1G        119G
+Mem:           125G        8.1G        115G        2.3M        2.0G        116G
 Swap:          8.0G          0B        8.0G
 --- lsblk ---
 NAME          SIZE ROTA TYPE MOUNTPOINT       MODEL
@@ -43,20 +43,20 @@ nvme0n1     931.5G    0 disk                  CT1000P1SSD8
 lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP> 
 eno1             DOWN           0c:c4:7a:7c:30:d4 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
 eno3             DOWN           0c:c4:7a:7c:35:5c <NO-CARRIER,BROADCAST,MULTICAST,UP> 
-eno2             UP             0c:c4:7a:7c:30:d5 <BROADCAST,MULTICAST,UP,LOWER_UP> 
-eno4             DOWN           0c:c4:7a:7c:35:5d <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+eno2             DOWN           0c:c4:7a:7c:30:d5 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+eno4             UP             0c:c4:7a:7c:35:5d <BROADCAST,MULTICAST,UP,LOWER_UP> 
 br.test          UP             5e:51:cc:a4:01:53 <BROADCAST,MULTICAST,UP,LOWER_UP> 
 br.prod          UP             7a:41:42:db:22:7b <BROADCAST,MULTICAST,UP,LOWER_UP> 
-br.nvme          UP             fe:1d:ab:44:9e:5f <BROADCAST,MULTICAST,UP,LOWER_UP> 
-br.nas           UP             46:7f:8e:a8:9c:12 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+br.nvme          DOWN           fe:1d:ab:44:9e:5f <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+br.nas           DOWN           46:7f:8e:a8:9c:12 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
 br.dev           UP             92:95:78:ea:17:b9 <BROADCAST,MULTICAST,UP,LOWER_UP> 
-vlan.dev@eno2    UP             0c:c4:7a:7c:30:d5 <BROADCAST,MULTICAST,UP,LOWER_UP> 
-vlan.nas@eno2    UP             0c:c4:7a:7c:30:d5 <BROADCAST,MULTICAST,UP,LOWER_UP> 
-vlan.prod@eno2   UP             0c:c4:7a:7c:30:d5 <BROADCAST,MULTICAST,UP,LOWER_UP> 
-vlan.nvme@eno2   UP             0c:c4:7a:7c:30:d5 <BROADCAST,MULTICAST,UP,LOWER_UP> 
-vlan.test@eno2   UP             0c:c4:7a:7c:30:d5 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vlan.dev@eno2    LOWERLAYERDOWN 0c:c4:7a:7c:30:d5 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+vlan.nas@eno2    LOWERLAYERDOWN 0c:c4:7a:7c:30:d5 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+vlan.prod@eno2   LOWERLAYERDOWN 0c:c4:7a:7c:30:d5 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+vlan.nvme@eno2   LOWERLAYERDOWN 0c:c4:7a:7c:30:d5 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+vlan.test@eno2   LOWERLAYERDOWN 0c:c4:7a:7c:30:d5 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
 virbr0           DOWN           52:54:00:ac:58:a0 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
-virbr0-nic       DOWN           52:54:00:ac:58:a0 <BROADCAST,MULTICAST> 
+virbr0-nic       DOWN           52:54:00:ac:58:a0 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
 docker_gwbridge  DOWN           02:42:ce:20:cc:59 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
 docker0          DOWN           02:42:62:42:d4:06 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
 vnet0            UNKNOWN        fe:54:00:78:69:f9 <BROADCAST,MULTICAST,UP,LOWER_UP> 
@@ -67,18 +67,18 @@ vnet3            UNKNOWN        fe:54:00:ec:3a:20 <BROADCAST,MULTICAST,UP,LOWER_
 lo               UNKNOWN        127.0.0.1/8 ::1/128 
 eno1             DOWN           
 eno3             DOWN           
-eno2             UP             192.168.5.30/24 fe80::ec4:7aff:fe7c:30d5/64 
-eno4             DOWN           
+eno2             DOWN           fe80::ec4:7aff:fe7c:30d5/64 
+eno4             UP             192.168.5.30/24 fe80::ec4:7aff:fe7c:355d/64 
 br.test          UP             192.168.31.30/24 fe80::5c51:ccff:fea4:153/64 
 br.prod          UP             192.168.30.30/24 fe80::7841:42ff:fedb:227b/64 
-br.nvme          UP             192.168.110.30/24 fe80::fc1d:abff:fe44:9e5f/64 
-br.nas           UP             192.168.111.30/24 fe80::447f:8eff:fea8:9c12/64 
+br.nvme          DOWN           192.168.110.30/24 fe80::fc1d:abff:fe44:9e5f/64 
+br.nas           DOWN           192.168.111.30/24 fe80::447f:8eff:fea8:9c12/64 
 br.dev           UP             192.168.32.30/24 fe80::9095:78ff:feea:17b9/64 
-vlan.dev@eno2    UP             
-vlan.nas@eno2    UP             
-vlan.prod@eno2   UP             
-vlan.nvme@eno2   UP             
-vlan.test@eno2   UP             
+vlan.dev@eno2    LOWERLAYERDOWN 
+vlan.nas@eno2    LOWERLAYERDOWN 
+vlan.prod@eno2   LOWERLAYERDOWN 
+vlan.nvme@eno2   LOWERLAYERDOWN 
+vlan.test@eno2   LOWERLAYERDOWN 
 virbr0           DOWN           192.168.122.1/24 
 virbr0-nic       DOWN           
 docker_gwbridge  DOWN           172.18.0.1/16 
