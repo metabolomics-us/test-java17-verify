@@ -10,3 +10,7 @@ secrets/
 
 # transient SSH error logs from collect-inventory.sh
 inventory/raw/*.err
+
+# ansible runtime
+ansible/*.retry
+ansible/collections/
