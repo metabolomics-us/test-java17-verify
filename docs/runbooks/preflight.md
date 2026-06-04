@@ -22,7 +22,10 @@ Record every captured value **in this file and in `ansible/group_vars/all/main.y
 - [ ] Confirm BIOS PXE NIC: enter BIOS/iLO, check which NIC has PXE enabled; or PXE-boot it
       once with head dhcpd in known-MACs mode and watch `journalctl -u dhcpd -f` for the MAC.
       If it differs from `enp7s0f0` / `00:25:90:4f:51:0c`: correct `inventory/macs.csv`
-      (proposed row) and re-run `scripts/test-ww-register-nodes.sh`. Confirmed MAC = ______
+      (proposed row) and re-run `scripts/test-ww-register-nodes.sh`.
+      (Head node must be installed with dhcpd running — section E + Task 16 — before
+      the PXE-probe method works; the BIOS-inspection method works any time.)
+      Confirmed MAC = ______
 
 ## D. All compute nodes (1,3,4,5,6,8,9)
 - [ ] Set BIOS boot order: **PXE (on the provisioning NIC) first**, disk second.
@@ -30,8 +33,14 @@ Record every captured value **in this file and in `ansible/group_vars/all/main.y
 
 ## E. Head node (kvm-node-12)
 - [ ] Cable eno1 (`0c:c4:7a:6b:70:da`) to the campus/public VLAN.
-- [ ] Confirm BIOS vs UEFI (Setup screen). If UEFI: swap `biosboot` line in kickstarts
-      for `part /boot/efi --fstype=efi --size=600`.
+- [x] BIOS (legacy) mode confirmed from live inventory (no EFI partition on any node's
+      lsblk) — kickstart `biosboot` lines are correct as written. If a reinstalled BIOS
+      gets switched to UEFI later: swap `biosboot` for `part /boot/efi --fstype=efi --size=600`.
+- [ ] Before serving the head kickstart: `ls -l /dev/disk/by-id/` on kvm-node-12 and
+      confirm 74G MegaRAID vol = sda, 697G vol = sdb. If reversed, swap the
+      `--ondisk`/`ignoredisk` targets in head-kvm-node-12.ks. Note: cluster name
+      resolution (`ssh kvm-node-10` etc.) only works after the Ansible common role
+      runs — use IPs immediately after first boot.
 
 ## F. kvm-node-7
 - [ ] Diagnose via iLO / physical check. Not a blocker — rejoins later via

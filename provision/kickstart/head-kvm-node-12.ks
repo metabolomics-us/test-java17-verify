@@ -8,7 +8,7 @@ timezone America/Los_Angeles --utc
 rootpw --lock
 # FILL-IN (Task 15/16): root pubkey, gateway, nameserver
 sshkey --username=root "FILL_ROOT_SSH_PUBKEY"
-network --device=eno2 --bootproto=static --ip=192.168.5.31 --netmask=255.255.255.0 --gateway=FILL_GATEWAY --nameserver=FILL_DNS --hostname=kvm-node-12 --onboot=yes
+network --device=0c:c4:7a:6b:70:db --bootproto=static --ip=192.168.5.31 --netmask=255.255.255.0 --gateway=FILL_GATEWAY --nameserver=FILL_DNS --hostname=kvm-node-12 --onboot=yes
 firewall --enabled --ssh
 selinux --permissive
 services --enabled=sshd,chronyd
