@@ -1,0 +1,22 @@
+---
+- name: Common baseline (all stateful nodes)
+  hosts: cluster
+  pre_tasks:
+    - name: Refuse to run with unfilled preflight inputs
+      ansible.builtin.assert:
+        that:
+          - cluster_gateway | length > 0
+          - cluster_dns | length > 0
+        fail_msg: "Fill cluster_gateway / cluster_dns in group_vars/all/main.yml (Task 15 preflight) first."
+  roles:
+    - common
+
+- name: Head node (Warewulf, Slurm control plane, BeeGFS mgmtd)
+  hosts: head
+  roles:
+    - head
+
+- name: Storage nodes (BeeGFS meta + storage)
+  hosts: storage
+  roles:
+    - storage

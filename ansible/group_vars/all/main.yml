@@ -1,0 +1,43 @@
+---
+ansible_user: root
+
+cluster_name: fiehnlab
+cluster_subnet: 192.168.5.0/24
+cluster_netmask: 255.255.255.0
+head_ip: 192.168.5.31
+
+# ---- Filled in Task 15 (preflight) — site.yml asserts these are non-empty ----
+cluster_gateway: ""        # `ip route show default` on a pre-wipe node
+cluster_dns: []            # resolvers from a pre-wipe node, e.g. ["128.120.x.y"]
+head_public_ip: ""         # kvm-node-12 eno1 on campus VLAN, e.g. 128.120.143.x/24
+head_public_gateway: ""
+
+# Full node->IP map (spec §5.2: node-N -> 192.168.5.(19+N)); drives /etc/hosts
+cluster_nodes:
+  - { name: kvm-node-1,  ip: 192.168.5.20 }
+  - { name: kvm-node-3,  ip: 192.168.5.22 }
+  - { name: kvm-node-4,  ip: 192.168.5.23 }
+  - { name: kvm-node-5,  ip: 192.168.5.24 }
+  - { name: kvm-node-6,  ip: 192.168.5.25 }
+  - { name: kvm-node-7,  ip: 192.168.5.26 }   # reserved, currently unreachable
+  - { name: kvm-node-8,  ip: 192.168.5.27 }
+  - { name: kvm-node-9,  ip: 192.168.5.28 }
+  - { name: kvm-node-10, ip: 192.168.5.29 }
+  - { name: kvm-node-11, ip: 192.168.5.30 }
+  - { name: kvm-node-12, ip: 192.168.5.31 }
+
+# ---- Filled in Task 19 ----
+cluster_users: []
+# cluster_users:
+#   - { name: dpedrosa, uid: 2001, comment: "Diego Pedrosa",
+#       pubkey: "ssh-ed25519 AAAA... dpedrosa@ucdavis.edu" }
+
+# ---- Filled in Task 20 ----
+ecr_account_id: ""
+ecr_region: ""
+
+# Flipped to true in Task 18 once BeeGFS storage tier is up
+beegfs_storage_ready: false
+
+ohpc_release_rpm: "http://repos.openhpc.community/OpenHPC/3/EL_9/x86_64/ohpc-release-3-1.el9.x86_64.rpm"
+beegfs_repo_url: "https://www.beegfs.io/release/beegfs_7.4.6/dists/beegfs-rhel9.repo"
