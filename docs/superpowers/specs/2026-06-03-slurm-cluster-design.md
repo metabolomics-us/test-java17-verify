@@ -1,6 +1,7 @@
 # Slurm Cluster Design — Fiehnlab `kvm-node` Fleet
 
-**Date:** 2026-06-03
+**Date:** 2026-06-03 (rev. 2026-06-04: node roles assigned from hardware
+inventory; network/distro/identity decided — design complete)
 **Status:** Approved design (pre-implementation)
 **Author:** Diego Pedrosa (dpedrosa@ucdavis.edu) with Claude
 
@@ -17,6 +18,14 @@ installation and updates.** The guiding principle: manage *one* OS image and
   … `kvm-node-12` (note: no `kvm-node-2`). Despite the `kvm` hostnames, these
   run as bare metal — **no VM layer** (better for tightly-coupled MPI: no
   virtualization jitter).
+  - **`kvm-node-7` is unreachable** (2026-06-04). Decision: **design for the
+    10 reachable nodes**; node-7 joins later as a trivial Warewulf add
+    (register MAC, PXE boot) if it comes back.
+  - Inventory collected 2026-06-04 (`inventory/nodes.md`): six identical HP
+    DL360 G7 (12c/63 GB/1 TB NVMe/10G), two Silicon Mechanics R308.v6
+    (16c/126 GB/1 TB NVMe/dual 10G), one Supermicro outlier `kvm-node-9`
+    (12c/**252 GB**/2×1.8 TB + 2×232 GB SSD/10G bond), and one R335.v5
+    `kvm-node-12` (12c/126 GB/RAID HDD + 1 TB NVMe/**1G NICs only**).
 - **Network:** We own the subnet/DHCP/switch → PXE/network-boot is available.
 - **Starting state:** Wipe & repurpose. The previous Docker Swarm workloads
   (MONA, binvestigate, splash, registry, etc.) are retired/moved off these
@@ -53,13 +62,17 @@ Rejected alternatives (recorded for posterity):
 |----------|--------|-----------|
 | Provisioning | Warewulf 4 (PXE) | One golden image for all compute nodes |
 | Compute boot mode | **Thin-on-disk (persistent)** | Robust, low RAM footprint, local disk reusable as scratch |
-| Package source | **OpenHPC 3.x** on **Rocky/Alma Linux 9** | Version-matched prebuilt Slurm/MPI RPMs — no compiling |
-| Head node | **`HEAD_NODE` = smallest box** (TBD from inventory) | Save high-core/RAM boxes for compute |
+| Package source | **OpenHPC 3.x** on **Rocky Linux 9** | Version-matched prebuilt Slurm/MPI RPMs — no compiling. Rocky over Alma: same ecosystem as Warewulf (CIQ), and the OpenHPC reference recipes use it |
+| Cluster network | **Reuse `192.168.5.0/24`**, node-N → `.19+N` (as today) | Zero recabling/renumbering; G7s already on it at 10G. Warewulf dhcpd on head answers **known node MACs only**. Old swarm VLANs (prod/test/dev/nvme/nas) are deleted with the wipe |
+| User identity | **Local users via Ansible** (in git) | Right size for a lab user list; no external auth dependency. LDAP/sssd migration path if the lab grows |
+| Head node | **`kvm-node-12`** | Only box with **1G NICs** — unfit for BeeGFS/MPI data paths; its hardware RAID suits the one stateful node. Head duties (PXE, `slurmctld`, `mgmtd`) don't need 10G |
 | Control-plane shape | Single head node (collapsed roles) | YAGNI for 11 nodes; HA path noted for later |
 | Container runtime | **Apptainer** (primary) | Unprivileged, MPI-friendly, pulls `docker://` from AWS ECR |
 | Shared FS | **BeeGFS with HA (buddy mirroring), day one** | Parallel throughput + no SPOF + capacity pooling; chosen over GlusterFS (legacy, weak at parallel I/O & small files) |
 | Storage placement | **2 dedicated storage nodes** (not hyperconverged) | Keeps storage-daemon jitter off MPI compute nodes; clean failure domains for mirroring |
-| Node split | **1 head + 2 storage + 8 compute** | Minimum for full HA; storage grows additively (no migration) |
+| Storage nodes | **`kvm-node-10` + `kvm-node-11`** | Identical R308.v6 boxes: symmetric 1 TB NVMe buddy-mirror pair, dual 10G, 126 GB RAM. Symmetry beats raw capacity — pairing node-9's 3.6 TB against a 1 TB partner would strand ~2.6 TB (mirror bounded by the smaller node) |
+| Fat compute | **`kvm-node-9`** stays compute | Its 252 GB RAM serves big-memory jobs; its 2×1.8 TB SSDs become premium node-local scratch |
+| Node split | **1 head + 2 storage + 7 compute** (8 when node-7 returns) | Minimum for full HA; storage grows additively (no migration) |
 | MPI stack | **OpenMPI 5 + PMIx + UCX** (OpenHPC) | `srun`-launched MPI works across nodes out of the box |
 | Accounting | **slurmdbd + MariaDB** day one | Cheap to add now, painful to retrofit |
 | Head-node config mgmt | **Ansible** (in git) | The only stateful machine stays reproducible/rebuildable |
@@ -70,28 +83,38 @@ Rejected alternatives (recorded for posterity):
 
 | Role | Node(s) | Responsibilities |
 |------|---------|------------------|
-| **Head / login / provisioning** | `HEAD_NODE` (smallest of the 11) | Warewulf server (DHCP/TFTP/HTTP-iPXE + image store), `slurmctld`, `slurmdbd` + MariaDB, Munge key authority, **BeeGFS management daemon (`beegfs-mgmtd`)** (lightweight), chrony time source, user login/submit host |
-| **Storage** | **2 dedicated** (most/best disks — TBD from inventory) | BeeGFS **metadata (`beegfs-meta`) + storage (`beegfs-storage`)** services, configured as **buddy-mirror pairs** across the two nodes; also BeeGFS clients |
-| **Compute** | **8 nodes** | PXE-boot the shared image, provisioned thin-on-disk; run `slurmd` + `munged`; **BeeGFS client** (kernel module baked into the image); local disk exposed as node-local scratch |
+| **Head / login / provisioning** | **`kvm-node-12`** (1G-only NICs, hardware RAID) | Warewulf server (DHCP/TFTP/HTTP-iPXE + image store), `slurmctld`, `slurmdbd` + MariaDB, Munge key authority, **BeeGFS management daemon (`beegfs-mgmtd`)** (lightweight), chrony time source, user login/submit host |
+| **Storage** | **`kvm-node-10` + `kvm-node-11`** (identical R308.v6: 1 TB NVMe, dual 10G, 126 GB RAM) | BeeGFS **metadata (`beegfs-meta`) + storage (`beegfs-storage`)** services on the NVMe, configured as **buddy-mirror pairs** across the two nodes (symmetric → no stranded capacity); also BeeGFS clients |
+| **Compute** | **7 nodes**: `kvm-node-1,3,4,5,6,8` (G7) + **`kvm-node-9` (fat: 252 GB RAM, 3.6 TB SSD scratch)**; node-7 rejoins here if revived | PXE-boot the shared image, provisioned thin-on-disk; run `slurmd` + `munged`; **BeeGFS client** (kernel module baked into the image); local disk (1 TB NVMe on G7s; 2×1.8 TB SSD on node-9) exposed as node-local scratch |
 
 Collapsing the *control* roles (Slurm ctld/dbd, Warewulf, BeeGFS mgmtd) onto the
-single small `HEAD_NODE` is correct for this size (YAGNI). The **data** plane is
+single small `kvm-node-12` (head) is correct for this size (YAGNI). The **data** plane is
 made HA from day one via BeeGFS buddy mirroring across the 2 storage nodes —
 losing a whole storage node does not lose data. The remaining accepted risk is
-the *control* plane: `HEAD_NODE` is still a SPOF for scheduling/provisioning.
+the *control* plane: `kvm-node-12` (head) is still a SPOF for scheduling/provisioning.
 Mitigation path (not built day one): add a backup `slurmctld` and relocate
 `slurmdbd` to a storage node. Recorded as future work.
 
 ### 5.2 Network / PXE
 
-- **Cluster-internal network** on each node's provisioning NIC. Head serves
-  **DHCP + TFTP + HTTP (iPXE)**; compute nodes boot from it.
-- **Static-by-MAC** addressing so node names map cleanly to IPs, e.g.
-  `kvm-node-3 → 10.0.0.13` … `kvm-node-12 → 10.0.0.22` (final scheme set at
-  build time). Warewulf keys each node by its provisioning-NIC MAC.
-- **Uplink NIC** on `HEAD_NODE` to the campus network for user SSH, registry
-  pulls, and package mirrors. Compute nodes reach the internet (for image
-  builds / `apptainer pull`) via the head (NAT) only as needed.
+- **Cluster network = the existing `192.168.5.0/24`** (untagged on each
+  node's current NIC — `ens2f0` on G7s at 10G). Head serves **DHCP + TFTP +
+  HTTP (iPXE)** on it, with dhcpd restricted to **known node MACs only** (see
+  `inventory/macs.md`) so nothing else on the lab subnet is affected.
+- **Static-by-MAC** addressing keeps today's scheme: **node-N →
+  `192.168.5.(19+N)`** — `kvm-node-1 → .20` … `kvm-node-12 → .31`
+  (`kvm-node-7 → .26` reserved). No renumbering anywhere.
+- **Old swarm VLANs** (`vlan.prod/test/dev/nvme/nas` + their bridges) are
+  deleted with the wipe — the cluster uses the untagged subnet only.
+- **Uplink NIC** on `kvm-node-12` (head): cable its free `eno1` to the
+  campus/public VLAN (the range `br.public` uses today, 128.120.143.0/24)
+  for user SSH, registry pulls, and package mirrors. Compute nodes reach the
+  internet (for image builds / `apptainer pull`) via the head (NAT) only as
+  needed.
+- **Egress routing:** `192.168.5.0/24` already has a working gateway today
+  (the nodes' current default route) — it **stays** as the compute nodes'
+  egress path after the wipe. Head NAT (above) is the *fallback* only if
+  that router is retired; the two must not both be default routes.
 
 ### 5.3 Shared storage — BeeGFS (HA from day one)
 
@@ -101,10 +124,10 @@ workloads) and over a separate NFS tier (reintroduces a SPOF and a second
 system to maintain).
 
 - **Services:**
-  - `beegfs-mgmtd` (management/registry) on `HEAD_NODE` — lightweight.
+  - `beegfs-mgmtd` (management/registry) on `kvm-node-12` (head) — lightweight.
   - `beegfs-meta` + `beegfs-storage` on **both** dedicated storage nodes.
   - `beegfs-client` (kernel module) on compute nodes + head, baked into the
-    Warewulf image so all 8 compute nodes get it identically.
+    Warewulf image so all compute nodes get it identically.
 - **HA:** **buddy mirroring** on both metadata and storage — targets are paired
   across the two storage nodes, so a full node loss keeps the filesystem
   online (degraded, self-heals on return). This is what satisfies "no SPOF"
@@ -125,25 +148,34 @@ system to maintain).
 - **Object storage:** S3/ECR access available via the head uplink for jobs
   that stage data from buckets.
 
-**Pending node inventory:** the two storage nodes should be whichever boxes
-have the most/best data disks; confirm per-node disk layout and whether BeeGFS
-targets sit on raw disks (JBOD, relying on cross-node mirroring) or local RAID.
+**Resolved by inventory (2026-06-04):** storage nodes are `kvm-node-10` +
+`kvm-node-11` — identical 1 TB NVMe targets (JBOD, relying on cross-node buddy
+mirroring; no local RAID involved), dual 10G NICs. **Usable mirrored capacity:
+~1 TB** day one. `kvm-node-9`'s 2×1.8 TB SSDs were considered and rejected for
+the storage tier: buddy mirroring is bounded by the smaller partner, so pairing
+9 with a 1 TB box strands ~2.6 TB while costing compute its only 252 GB-RAM
+node. If capacity pressure arrives, the additive-growth path (§5.6) applies —
+add storage nodes/targets, no migration.
 
 ### 5.4 Slurm configuration
 
 - **Partitions:**
-  - `compute` (default) — all 8 compute nodes, for array/pipeline jobs.
-  - `mpi` — same 8 nodes, tuned for tightly-coupled jobs (`--exclusive`
-    allocation, topology-aware). Overlapping partitions on the same nodes is
+  - `compute` (default) — all compute nodes, for array/pipeline jobs.
+  - `mpi` — the 6 identical G7 nodes, tuned for tightly-coupled jobs
+    (`--exclusive` allocation, topology-aware). Homogeneous nodes keep MPI
+    ranks balanced; node-9 (different CPU/RAM) is excluded so it can't skew
+    tightly-coupled jobs. Overlapping partitions on the same nodes is
     intentional and supported.
+  - `bigmem` — `kvm-node-9` only (252 GB RAM, 3.6 TB local SSD scratch), for
+    memory-heavy single-node jobs.
 - **MPI:** OpenMPI 5 with **PMIx** + **UCX** from OpenHPC; `srun` launches MPI
   ranks directly. Tightly-coupled jobs request exclusive nodes.
 - **Resource enforcement:** Linux **cgroups** (cores/memory) via Slurm cgroup
   plugin.
 - **Auth:** **Munge** shared-secret across head + all compute (mandatory).
-- **Time:** **chrony** disciplined to `HEAD_NODE` (Munge requires close clock
+- **Time:** **chrony** disciplined to `kvm-node-12` (head) (Munge requires close clock
   sync).
-- **Accounting:** `slurmdbd` + MariaDB on `HEAD_NODE` from day one.
+- **Accounting:** `slurmdbd` + MariaDB on `kvm-node-12` (head) from day one.
 
 ### 5.5 Containers
 
@@ -161,7 +193,7 @@ targets sit on raw disks (JBOD, relying on cross-node mirroring) or local RAID.
 ### 5.6 The update/maintenance model (the payoff)
 
 - **Patch OS / add software to compute nodes:** edit the *one* Warewulf
-  container chroot → `wwctl container build` → reboot compute nodes. All 8
+  container chroot → `wwctl container build` → reboot compute nodes. All
   update identically. No per-node SSH.
 - **Head + storage nodes:** managed by a small **Ansible playbook** kept in
   this repo (the 3 stateful machines: head + 2 storage), so they are
@@ -195,16 +227,27 @@ targets sit on raw disks (JBOD, relying on cross-node mirroring) or local RAID.
 
 ## 7. Prerequisites / inputs needed before build
 
-- **Node inventory:** per node — CPU model/core count, RAM, **full disk
-  layout** (count/size/type of disks, RAID controller), and
-  **provisioning-NIC MAC address**. Used to (a) pick the smallest box as
-  `HEAD_NODE`, (b) pick the **two best-disk boxes as storage nodes**,
-  (c) populate Warewulf MAC mapping, (d) set Slurm node specs, (e) size
-  BeeGFS targets.
-- **IP plan:** confirm cluster subnet + uplink details.
+- **Node inventory:** ✅ **done** (2026-06-04, `inventory/nodes.md`) — drove
+  the role assignments in §5.1.
+- **Provisioning-NIC MACs:** ✅ **done** (2026-06-04, `inventory/macs.md` /
+  `macs.csv`, generated by `scripts/extract-macs.sh` from the collected
+  per-NIC permanent MACs). Two physical-layer items remain (not blockers):
+  - `kvm-node-9`: its IP rides `bond0` over 4 bonded I350 ports — the
+    proposed PXE MAC (`enp7s0f0`) is a guess; confirm the BIOS PXE port.
+  - `kvm-node-10`: its only live link (`eno2`) negotiated at **100 Mb** —
+    bad cable/switch port on a designated *storage* node; both storage
+    nodes' 10G X540 ports are currently uncabled and must be cabled for
+    BeeGFS anyway.
+- **`kvm-node-7`:** unreachable; diagnose via iLO/physical check at build
+  time (not a blocker).
+- **IP plan:** ✅ **decided** (2026-06-04) — reuse `192.168.5.0/24` with the
+  existing node-N → `.19+N` mapping; head uplink via `kvm-node-12 eno1` to
+  the campus VLAN (§5.2).
 - **Registry credentials:** AWS ECR access — region, account ID, and auth
   method (IAM role on head vs. access keys) for `aws ecr get-login-password`.
-- **User accounts source:** local users vs. campus LDAP/AD for `/home` + Slurm.
+- **User accounts source:** ✅ **decided** (2026-06-04) — local users defined
+  in the Ansible repo (single source in git), baked into head + compute
+  image; LDAP/sssd is the later migration path if needed.
 - **BeeGFS interconnect:** confirm NIC/bandwidth between storage and compute
   (BeeGFS rides TCP/IP; RDMA optional if the hardware supports it).
 
@@ -245,6 +288,13 @@ Per project standards, validate in layers (no "it should work"):
 
 ## 10. Open items to resolve during planning
 
-- Final IP/subnet scheme and VLAN choice for the provisioning network.
-- Rocky vs. Alma 9 (functionally equivalent; pick one).
-- User identity source (local vs. LDAP/AD).
+All design decisions are made (network scheme, Rocky 9, local identity —
+2026-06-04). What remains is **physical-layer work at build time**:
+
+- Confirm `kvm-node-9`'s BIOS PXE port (proposed `enp7s0f0` is a guess —
+  see `inventory/macs.md`).
+- Fix `kvm-node-10`'s 100 Mb link and cable both storage nodes' 10G X540
+  ports (required for BeeGFS throughput).
+- Cable `kvm-node-12 eno1` to the campus/public VLAN (head uplink, §5.2).
+- `kvm-node-7`: diagnose (iLO/physical) — rejoins as 8th compute node via
+  Warewulf MAC registration when available.

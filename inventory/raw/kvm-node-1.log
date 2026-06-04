@@ -1,0 +1,113 @@
+
+--- lscpu ---
+Architecture:        x86_64
+CPU op-mode(s):      32-bit, 64-bit
+Byte Order:          Little Endian
+CPU(s):              24
+On-line CPU(s) list: 0-23
+Thread(s) per core:  2
+Core(s) per socket:  6
+Socket(s):           2
+NUMA node(s):        2
+Vendor ID:           GenuineIntel
+CPU family:          6
+Model:               44
+Model name:          Intel(R) Xeon(R) CPU           X5650  @ 2.67GHz
+Stepping:            2
+CPU MHz:             1914.913
+CPU max MHz:         2666.0000
+CPU min MHz:         1600.0000
+BogoMIPS:            5333.85
+Virtualization:      VT-x
+L1d cache:           32K
+L1i cache:           32K
+L2 cache:            256K
+L3 cache:            12288K
+NUMA node0 CPU(s):   0,2,4,6,8,10,12,14,16,18,20,22
+NUMA node1 CPU(s):   1,3,5,7,9,11,13,15,17,19,21,23
+Flags:               fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx smx est tm2 ssse3 cx16 xtpr pdcm pcid dca sse4_1 sse4_2 popcnt aes lahf_lm epb pti ssbd ibrs ibpb stibp tpr_shadow vnmi flexpriority ept vpid dtherm ida arat flush_l1d
+--- free -h ---
+              total        used        free      shared  buff/cache   available
+Mem:            62G         18G         41G        2.0M        3.3G         43G
+Swap:          8.0G          0B        8.0G
+--- lsblk ---
+NAME          SIZE ROTA TYPE MOUNTPOINT       MODEL
+loop0       105.2M    1 loop /snap/core/17292 
+loop1       105.1M    1 loop /snap/core/17284 
+sda         136.7G    1 disk                  LOGICAL VOLUME  
+├─sda1          1M    1 part                  
+└─sda2      136.7G    1 part /                
+nvme0n1     931.5G    0 disk                  CT1000P1SSD8                            
+└─nvme0n1p1 903.6G    0 part /mnt/kvm         
+--- ip -br link ---
+lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP> 
+enp3s0f0         UP             0e:a9:04:e8:64:b8 <BROADCAST,MULTICAST,SLAVE,UP,LOWER_UP> 
+enp3s0f1         UP             0e:a9:04:e8:64:b8 <BROADCAST,MULTICAST,SLAVE,UP,LOWER_UP> 
+enp4s0f0         UP             0e:a9:04:e8:64:b8 <BROADCAST,MULTICAST,SLAVE,UP,LOWER_UP> 
+enp4s0f1         UP             0e:a9:04:e8:64:b8 <BROADCAST,MULTICAST,SLAVE,UP,LOWER_UP> 
+ens2f0           UP             78:e3:b5:f5:27:f0 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+ens2f1           DOWN           78:e3:b5:f5:27:f4 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+br.test          UP             92:1e:b9:a6:9f:be <BROADCAST,MULTICAST,UP,LOWER_UP> 
+br.public        UP             2a:d8:64:0b:4f:dc <BROADCAST,MULTICAST,UP,LOWER_UP> 
+br.prod          UP             36:3a:06:d5:5b:70 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+br.nvme          UP             2a:5d:9b:5f:ff:08 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+br.nas           UP             e2:24:37:f0:ae:37 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+br.dev           UP             b2:b7:34:b1:2f:58 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+bond0            UP             0e:a9:04:e8:64:b8 <BROADCAST,MULTICAST,MASTER,UP,LOWER_UP> 
+vlan.dev@bond0   UP             0e:a9:04:e8:64:b8 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vlan.prod@bond0  UP             0e:a9:04:e8:64:b8 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vlan.test@bond0  UP             0e:a9:04:e8:64:b8 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vlan.nvme@ens2f0 UP             78:e3:b5:f5:27:f0 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vlan.nas@ens2f0  UP             78:e3:b5:f5:27:f0 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+virbr0           DOWN           52:54:00:51:a9:37 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+virbr0-nic       DOWN           52:54:00:51:a9:37 <BROADCAST,MULTICAST> 
+docker_gwbridge  UP             02:42:ce:05:56:d9 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+docker0          DOWN           02:42:66:59:dd:e2 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+vnet0            UNKNOWN        fe:54:00:f7:d7:66 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vnet1            UNKNOWN        fe:54:00:69:a1:5c <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vnet2            UNKNOWN        fe:54:00:3d:98:37 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vnet3            UNKNOWN        fe:54:00:ce:b2:9f <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vethef16f6c@if32 UP             2a:6f:76:bd:c1:85 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vnet4            UNKNOWN        fe:54:00:c8:bc:c5 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vnet5            UNKNOWN        fe:54:00:18:c8:a3 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vnet6            UNKNOWN        fe:54:00:97:ce:9c <BROADCAST,MULTICAST,UP,LOWER_UP> 
+--- ip -br addr ---
+lo               UNKNOWN        127.0.0.1/8 
+enp3s0f0         UP             
+enp3s0f1         UP             
+enp4s0f0         UP             
+enp4s0f1         UP             
+ens2f0           UP             192.168.5.20/24 
+ens2f1           DOWN           
+br.test          UP             192.168.31.20/24 
+br.public        UP             128.120.143.175/24 
+br.prod          UP             192.168.30.20/24 
+br.nvme          UP             192.168.110.20/24 
+br.nas           UP             192.168.111.20/24 
+br.dev           UP             192.168.32.20/24 
+bond0            UP             
+vlan.dev@bond0   UP             
+vlan.prod@bond0  UP             
+vlan.test@bond0  UP             
+vlan.nvme@ens2f0 UP             
+vlan.nas@ens2f0  UP             
+virbr0           DOWN           192.168.122.1/24 
+virbr0-nic       DOWN           
+docker_gwbridge  UP             172.18.0.1/16 
+docker0          DOWN           172.17.0.1/16 
+vnet0            UNKNOWN        
+vnet1            UNKNOWN        
+vnet2            UNKNOWN        
+vnet3            UNKNOWN        
+vethef16f6c@if32 UP             
+vnet4            UNKNOWN        
+vnet5            UNKNOWN        
+vnet6            UNKNOWN        
+--- lspci (storage/net) ---
+03:00.0 Ethernet controller: Broadcom Inc. and subsidiaries NetXtreme II BCM5709 Gigabit Ethernet (rev 20)
+03:00.1 Ethernet controller: Broadcom Inc. and subsidiaries NetXtreme II BCM5709 Gigabit Ethernet (rev 20)
+04:00.0 Ethernet controller: Broadcom Inc. and subsidiaries NetXtreme II BCM5709 Gigabit Ethernet (rev 20)
+04:00.1 Ethernet controller: Broadcom Inc. and subsidiaries NetXtreme II BCM5709 Gigabit Ethernet (rev 20)
+05:00.0 RAID bus controller: Hewlett-Packard Company Smart Array G6 controllers (rev 01)
+09:00.0 Ethernet controller: NetXen Incorporated NX3031 Multifunction 1/10-Gigabit Server Adapter (rev 42)
+09:00.1 Ethernet controller: NetXen Incorporated NX3031 Multifunction 1/10-Gigabit Server Adapter (rev 42)

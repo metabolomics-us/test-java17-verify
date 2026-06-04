@@ -1,0 +1,100 @@
+
+--- lscpu ---
+Architecture:        x86_64
+CPU op-mode(s):      32-bit, 64-bit
+Byte Order:          Little Endian
+CPU(s):              24
+On-line CPU(s) list: 0-23
+Thread(s) per core:  2
+Core(s) per socket:  6
+Socket(s):           2
+NUMA node(s):        2
+Vendor ID:           GenuineIntel
+CPU family:          6
+Model:               45
+Model name:          Intel(R) Xeon(R) CPU E5-2630 0 @ 2.30GHz
+Stepping:            7
+CPU MHz:             1222.850
+CPU max MHz:         2800.0000
+CPU min MHz:         1200.0000
+BogoMIPS:            4599.96
+Virtualization:      VT-x
+L1d cache:           32K
+L1i cache:           32K
+L2 cache:            256K
+L3 cache:            15360K
+NUMA node0 CPU(s):   0-5,12-17
+NUMA node1 CPU(s):   6-11,18-23
+Flags:               fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx smx est tm2 ssse3 cx16 xtpr pdcm pcid dca sse4_1 sse4_2 x2apic popcnt tsc_deadline_timer aes xsave avx lahf_lm epb pti ssbd ibrs ibpb stibp tpr_shadow vnmi flexpriority ept vpid xsaveopt dtherm ida arat pln pts md_clear flush_l1d
+--- free -h ---
+              total        used        free      shared  buff/cache   available
+Mem:           251G        710M        249G        1.9M        1.2G        249G
+Swap:          199G          0B        199G
+--- lsblk ---
+NAME        SIZE ROTA TYPE  MOUNTPOINT       MODEL
+loop1       105M    1 loop  /snap/core/17272 
+loop2     105.2M    1 loop  /snap/core/17292 
+sda       232.9G    0 disk                   Samsung SSD 840 
+├─sda1        1M    0 part                   
+├─sda2        9G    0 part  /boot            
+└─sda3      200G    0 part  /                
+sdb         1.8T    0 disk                   Samsung SSD 860 
+└─md0       1.8T    0 raid1                  
+  └─md0p1   1.8T    0 md    /mnt/kvm         
+sdc       232.9G    0 disk                   Samsung SSD 840 
+└─sdc1      200G    0 part  [SWAP]           
+sdd         1.8T    0 disk                   Samsung SSD 860 
+└─md0       1.8T    0 raid1                  
+  └─md0p1   1.8T    0 md    /mnt/kvm         
+--- ip -br link ---
+lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP> 
+enp7s0f0         UP             aa:04:45:88:8e:aa <BROADCAST,MULTICAST,SLAVE,UP,LOWER_UP> 
+enp2s0           DOWN           00:1b:21:bf:02:7c <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+enp7s0f1         UP             aa:04:45:88:8e:aa <BROADCAST,MULTICAST,SLAVE,UP,LOWER_UP> 
+enp7s0f2         UP             aa:04:45:88:8e:aa <BROADCAST,MULTICAST,SLAVE,UP,LOWER_UP> 
+enp7s0f3         UP             aa:04:45:88:8e:aa <BROADCAST,MULTICAST,SLAVE,UP,LOWER_UP> 
+br.test          UP             de:6e:56:39:a1:ab <BROADCAST,MULTICAST,UP,LOWER_UP> 
+br.prod          UP             9a:35:d8:2a:80:5b <BROADCAST,MULTICAST,UP,LOWER_UP> 
+br.nvme          UP             fe:0e:07:85:23:d1 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+br.nas           UP             2a:28:30:58:d6:0d <BROADCAST,MULTICAST,UP,LOWER_UP> 
+br.dev           UP             ee:15:14:dd:63:1f <BROADCAST,MULTICAST,UP,LOWER_UP> 
+bond0            UP             aa:04:45:88:8e:aa <BROADCAST,MULTICAST,MASTER,UP,LOWER_UP> 
+vlan.nas@bond0   UP             aa:04:45:88:8e:aa <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vlan.prod@bond0  UP             aa:04:45:88:8e:aa <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vlan.test@bond0  UP             aa:04:45:88:8e:aa <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vlan.dev@bond0   UP             aa:04:45:88:8e:aa <BROADCAST,MULTICAST,UP,LOWER_UP> 
+vlan.nvme@bond0  UP             aa:04:45:88:8e:aa <BROADCAST,MULTICAST,UP,LOWER_UP> 
+docker_gwbridge  DOWN           02:42:18:ca:2e:de <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+virbr0           DOWN           52:54:00:74:75:02 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+virbr0-nic       DOWN           52:54:00:74:75:02 <BROADCAST,MULTICAST> 
+docker0          DOWN           02:42:d7:13:69:d1 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+--- ip -br addr ---
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+enp7s0f0         UP             
+enp2s0           DOWN           
+enp7s0f1         UP             
+enp7s0f2         UP             
+enp7s0f3         UP             
+br.test          UP             192.168.31.28/24 fe80::dc6e:56ff:fe39:a1ab/64 
+br.prod          UP             192.168.30.28/24 fe80::9835:d8ff:fe2a:805b/64 
+br.nvme          UP             192.168.110.28/24 fe80::fc0e:7ff:fe85:23d1/64 
+br.nas           UP             192.168.111.28/24 fe80::2828:30ff:fe58:d60d/64 
+br.dev           UP             192.168.32.28/24 fe80::ec15:14ff:fedd:631f/64 
+bond0            UP             192.168.5.28/24 fe80::a804:45ff:fe88:8eaa/64 
+vlan.nas@bond0   UP             
+vlan.prod@bond0  UP             
+vlan.test@bond0  UP             
+vlan.dev@bond0   UP             
+vlan.nvme@bond0  UP             
+docker_gwbridge  DOWN           172.18.0.1/16 
+virbr0           DOWN           192.168.122.1/24 
+virbr0-nic       DOWN           
+docker0          DOWN           172.17.0.1/16 
+--- lspci (storage/net) ---
+00:1f.2 SATA controller: Intel Corporation C600/X79 series chipset 6-Port SATA AHCI Controller (rev 06)
+02:00.0 Ethernet controller: Intel Corporation 82599ES 10-Gigabit SFI/SFP+ Network Connection (rev 01)
+06:00.0 Serial Attached SCSI controller: Intel Corporation C602 chipset 4-Port SATA Storage Control Unit (rev 06)
+07:00.0 Ethernet controller: Intel Corporation I350 Gigabit Network Connection (rev 01)
+07:00.1 Ethernet controller: Intel Corporation I350 Gigabit Network Connection (rev 01)
+07:00.2 Ethernet controller: Intel Corporation I350 Gigabit Network Connection (rev 01)
+07:00.3 Ethernet controller: Intel Corporation I350 Gigabit Network Connection (rev 01)
