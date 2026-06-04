@@ -1,0 +1,5 @@
+127.0.0.1   localhost localhost.localdomain
+::1         localhost localhost.localdomain
+{% for n in cluster_nodes %}
+{{ n.ip }}  {{ n.name }}
+{% endfor %}
