@@ -9,15 +9,15 @@
     dest: /etc/hosts
     mode: "0644"
 
+- name: Base packages
+  ansible.builtin.dnf:
+    name: [chrony, vim-enhanced, tmux, git, tar, lsof, python3-libselinux]
+    state: present
+
 - name: SELinux permissive (OpenHPC/Warewulf reference posture)
   ansible.posix.selinux:
     policy: targeted
     state: permissive
-
-- name: Base packages
-  ansible.builtin.dnf:
-    name: [chrony, vim-enhanced, tmux, git, tar, lsof, python3-PyMySQL]
-    state: present
 
 - name: Cluster groups
   ansible.builtin.group:
@@ -39,3 +39,4 @@
     user: "{{ item.name }}"
     key: "{{ item.pubkey }}"
   loop: "{{ cluster_users }}"
+  when: item.pubkey is defined and item.pubkey | length > 0
