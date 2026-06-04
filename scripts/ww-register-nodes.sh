@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+#
+# ww-register-nodes.sh — register compute nodes in Warewulf from inventory/macs.csv
+# (proposed_provisioning=yes rows). Stateful nodes (head + storage) are excluded.
+# IP rule (spec §5.2): kvm-node-N -> 192.168.5.(19+N).
+# Ignition disk layout per model:
+#   G7 (nodes 1,3,4,5,6,8) : /dev/nvme0n1 -> p1 swap 16GiB, p2 scratch (rest) ext4 /scratch/local
+#   kvm-node-9 (fat)       : /dev/sdb -> p1 swap 16GiB, p2 scratch; /dev/sdd -> p1 scratch2
+# Scratch filesystems are NOT wiped on reboot (persistent); recreated only if missing.
+#
+# Usage (on the head node):
+#   GATEWAY=<cluster gw> ./scripts/ww-register-nodes.sh
+# Env: CSV=inventory/macs.csv  EXCLUDE="kvm-node-10 kvm-node-11 kvm-node-12"
+#      IMAGE=rocky9  DRY_RUN=1 (print wwctl commands instead of executing)
+set -euo pipefail
+
+CSV="${CSV:-inventory/macs.csv}"
+EXCLUDE="${EXCLUDE:-kvm-node-10 kvm-node-11 kvm-node-12}"
+IMAGE="${IMAGE:-rocky9}"
+NETMASK="${NETMASK:-255.255.255.0}"
+: "${GATEWAY:?set GATEWAY to the 192.168.5.0/24 default gateway (preflight runbook)}"
+
+run(){ if [ "${DRY_RUN:-0}" = "1" ]; then echo "$@"; else "$@"; fi; }
+
+run wwctl profile set --yes default --container "$IMAGE"
+
+# Parse with a real CSV reader — quoted fields may contain commas (multi-IP
+# NICs, notes). Same approach as extract-macs.sh. Emits one TAB-separated
+# "node nic pxe_mac" line per usable proposed row; warns for nodes without one.
+parse_csv(){ python3 - "$1" <<'EOF'
+import csv, sys
+nodes, proposed = [], {}
+with open(sys.argv[1]) as f:
+    for row in csv.DictReader(f):
+        if row['node'] not in nodes:
+            nodes.append(row['node'])
+        if row['proposed_provisioning'] == 'yes' and row['pxe_mac']:
+            proposed[row['node']] = (row['nic'], row['pxe_mac'])
+for n in nodes:
+    if n in proposed:
+        print(f"{n}\t{proposed[n][0]}\t{proposed[n][1]}")
+    else:
+        print(f"WARN: {n} has no usable PXE MAC — skip", file=sys.stderr)
+EOF
+}
+
+parse_csv "$CSV" | while IFS=$'\t' read -r node nic pxe_mac; do
+  case " $EXCLUDE " in *" $node "*) continue ;; esac
+
+  n=${node##*-}
+  ip="192.168.5.$((19 + n))"
+
+  run wwctl node add "$node" \
+    --ipaddr "$ip" --hwaddr "$pxe_mac" --netdev "$nic" \
+    --netmask "$NETMASK" --gateway "$GATEWAY"
+
+  if [ "$node" = "kvm-node-9" ]; then
+    run wwctl node set "$node" --yes \
+      --diskname /dev/sdb --diskwipe \
+      --partname swap --partsize 16384 --partcreate --partnumber 1 \
+      --fsname swap --fsformat swap --fspath swap
+    run wwctl node set "$node" --yes \
+      --diskname /dev/sdb \
+      --partname scratch --partcreate --partnumber 2 \
+      --fsname scratch --fsformat ext4 --fspath /scratch/local
+    run wwctl node set "$node" --yes \
+      --diskname /dev/sdd --diskwipe \
+      --partname scratch2 --partcreate --partnumber 1 \
+      --fsname scratch2 --fsformat ext4 --fspath /scratch/local2
+  else
+    run wwctl node set "$node" --yes \
+      --diskname /dev/nvme0n1 --diskwipe \
+      --partname swap --partsize 16384 --partcreate --partnumber 1 \
+      --fsname swap --fsformat swap --fspath swap
+    run wwctl node set "$node" --yes \
+      --diskname /dev/nvme0n1 \
+      --partname scratch --partcreate --partnumber 2 \
+      --fsname scratch --fsformat ext4 --fspath /scratch/local
+  fi
+done
+
+run wwctl overlay build
+echo "done. verify with: wwctl node list -a" >&2
