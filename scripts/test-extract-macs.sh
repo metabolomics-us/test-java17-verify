@@ -24,10 +24,11 @@ check_not(){ # check_not <desc> <grep-pattern> <file>
 # --- fixture: same columns as collect-inventory.sh writes -------------------
 cat > "$TMP/nodes.csv" <<'EOF'
 node,reachable,fqdn,vendor,model,cpu_model,sockets,cores_per_socket,threads_per_core,logical_cpus,mem_gb,disk_count,disks,raid,default_nic,nics,has_10g,net_hw,os,kernel
-"test-g7","yes","test-g7.example","HP","DL360 G7","X5650","2","6","2","24","63","2","","","ens2f0","enp3s0f0=0e:a9:04:e8:64:b8/perm=44:1e:a1:5a:08:d4(up,1000Mb,none) ens2f0=78:e3:b5:f5:27:f0(up,10000Mb,192.168.5.20/24) ens2f1=78:e3:b5:f5:27:f4(down,-1Mb,none) ","yes","","Ubuntu","4.15"
+"test-g7","yes","test-g7.example","HP","DL360 G7","X5650","2","6","2","24","63","2","","","ens2f0","enp0decoy=aa:aa:aa:aa:aa:99(up,1000Mb,192.168.50.5/24) enp3s0f0=0e:a9:04:e8:64:b8/perm=44:1e:a1:5a:08:d4(up,1000Mb,none) ens2f0=78:e3:b5:f5:27:f0(up,10000Mb,192.168.5.20/24) ens2f1=78:e3:b5:f5:27:f4(down,-1Mb,none) ","yes","","Ubuntu","4.15"
 "test-bond","yes","test-bond.example","Supermicro","X9","E5-2630","2","6","2","24","252","4","","","bond0","enp2s0=00:1b:21:bf:02:7c(down,-1Mb,none) enp7s0f0=aa:04:45:88:8e:aa/perm=00:25:90:4f:51:0c(up,1000Mb,none) enp7s0f1=aa:04:45:88:8e:aa/perm=00:25:90:4f:51:0d(up,1000Mb,none) ","yes","","Ubuntu","4.15"
 "test-down","no",,,,,,,,,,,,,,,,,,
 "test-slow","yes","test-slow.example","SM","R308","E5-2620","2","8","2","32","126","2","","","eno2","eno1=0c:c4:7a:78:a0:02(down,-1Mb,none) eno2=0c:c4:7a:78:a0:03(up,100Mb,192.168.5.29/24) ","yes","","Ubuntu","4.15"
+"test-noet","yes","test-noet.example","HP","DL360 G7","X5650","2","6","2","24","63","2","","","eth0","NO_ETHTOOL eth0=aa:bb:cc:dd:ee:01(up,1000Mb,192.168.5.60/24) ","yes","","Ubuntu","4.15"
 EOF
 
 echo "running extract-macs.sh on fixture..."
@@ -51,6 +52,16 @@ check "non-proposed NICs also listed" '^"test-g7","ens2f1","78:e3:b5:f5:27:f4"' 
 check "unreachable node row exists" '^"test-down","","".*unreachable' "$MCSV"
 # 6. degraded link flagged
 check "100Mb link warned" '"test-slow".*100Mb link' "$MCSV"
+# 7. decoy subnet (192.168.50.x) never matches 192.168.5.
+check_not "decoy 192.168.50.x NIC not proposed" '^"test-g7","enp0decoy".*"yes"' "$MCSV"
+# 8. NO_ETHTOOL marker surfaces as a node warning
+check "no-ethtool node flagged" '"test-noet".*no ethtool' "$MCSV"
+
+# 9. PROV_SUBNET without trailing dot is normalized (same selections)
+CSV="$TMP/nodes.csv" OUTDIR="$TMP/out2" PROV_SUBNET=192.168.5 "$DIR/extract-macs.sh" >/dev/null \
+  || { echo "FAIL: extract-macs.sh (no-dot subnet) exited non-zero"; exit 1; }
+check "no-dot subnet still proposes ens2f0" '^"test-g7","ens2f0".*"yes"' "$TMP/out2/macs.csv"
+check_not "no-dot subnet does not propose decoy" '^"test-g7","enp0decoy".*"yes"' "$TMP/out2/macs.csv"
 
 echo "macs.md:"
 check "md has g7 proposed row" '\| test-g7 \| ens2f0 \| `78:e3:b5:f5:27:f0`' "$MMD"

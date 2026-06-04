@@ -26,6 +26,7 @@ set -uo pipefail
 CSV="${CSV:-inventory/nodes.csv}"
 OUTDIR="${OUTDIR:-inventory}"
 PROV_SUBNET="${PROV_SUBNET:-192.168.5.}"
+case "$PROV_SUBNET" in *.) ;; *) PROV_SUBNET="${PROV_SUBNET}." ;; esac  # require trailing dot so 192.168.5 can't match 192.168.50.x
 
 mkdir -p "$OUTDIR"
 
@@ -61,6 +62,10 @@ with open(csv_in) as f:
                 'proposed': None, 'notes': []}
         if node['reachable']:
             node['nics'] = parse_nics(row['nics'])
+            if 'NO_ETHTOOL' in row['nics']:
+                node['notes'].append(
+                    'WARNING: no ethtool on node — runtime MACs only, which '
+                    'may be bond/bridge-shared and wrong for PXE')
             on_subnet = [n for n in node['nics']
                          if any(ip.startswith(subnet) for ip in n['ip4'].split(','))]
             if on_subnet:

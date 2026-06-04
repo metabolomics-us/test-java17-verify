@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 #
 # collect-inventory.sh — gather hardware facts from every node in nodes.txt
-# over SSH, with zero dependencies on the remote nodes (only coreutils,
+# over SSH, with near-zero dependencies on the remote nodes (coreutils,
 # lscpu, lsblk, ip — present on any Linux, including the current Ubuntu 18.04).
+# Soft dependency: ethtool (for permanent/burned-in MACs — needed for PXE
+# mapping of bond/bridge-enslaved NICs). If absent, the nics fact carries a
+# NO_ETHTOOL marker and falls back to runtime MACs.
 #
 # Produces:
 #   inventory/nodes.csv        one row per node (machine-readable)
@@ -52,6 +55,7 @@ emit disks       "$(lsblk -dn -o NAME,SIZE,ROTA,MODEL,TYPE 2>/dev/null | awk '$N
 emit raid        "$(lspci 2>/dev/null | grep -iE 'raid|megaraid|smart array|perc' | sed 's/^[^:]*: //' | paste -sd'; ' -)"
 emit default_nic "$(ip route show default 2>/dev/null | awk '{print $5; exit}')"
 nics=""
+command -v ethtool >/dev/null 2>&1 || nics="NO_ETHTOOL "   # perm MACs unavailable — see extract-macs.sh
 for n in /sys/class/net/*; do
   dev=${n##*/}; [ "$dev" = "lo" ] && continue
   [ -e "$n/device" ] || continue   # skip virtual (bridges/veth) — physical NICs only
@@ -99,7 +103,8 @@ empty_tail=$(printf ',%.0s' $(seq 1 $((ncols-2))))   # commas for every column a
 ssh_run() {
   local host="$1"
   if [ "$PASSWORD_AUTH" = "1" ]; then
-    sshpass -p "${SSH_PASSWORD:-}" ssh $SSH_OPTS "${SSH_USER}@${host}" 'bash -s'
+    # sshpass -e reads the password from $SSHPASS — keeps it out of `ps`/cmdline
+    SSHPASS="${SSH_PASSWORD:-}" sshpass -e ssh $SSH_OPTS "${SSH_USER}@${host}" 'bash -s'
   else
     ssh $SSH_OPTS "${SSH_USER}@${host}" 'bash -s'
   fi

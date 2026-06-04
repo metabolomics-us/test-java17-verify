@@ -111,6 +111,10 @@ Mitigation path (not built day one): add a backup `slurmctld` and relocate
   for user SSH, registry pulls, and package mirrors. Compute nodes reach the
   internet (for image builds / `apptainer pull`) via the head (NAT) only as
   needed.
+- **Egress routing:** `192.168.5.0/24` already has a working gateway today
+  (the nodes' current default route) — it **stays** as the compute nodes'
+  egress path after the wipe. Head NAT (above) is the *fallback* only if
+  that router is retired; the two must not both be default routes.
 
 ### 5.3 Shared storage — BeeGFS (HA from day one)
 
