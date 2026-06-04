@@ -1,0 +1,6 @@
+---
+# Encrypted twin lives at group_vars/all/vault.yml (ansible-vault,
+# password file: ~/.fiehnlab-vault-pass). Recreate with:
+#   ansible-vault create group_vars/all/vault.yml
+vault_slurmdbd_db_password: "CHANGE-ME-hex"
+vault_beegfs_conn_auth: "CHANGE-ME-64-hex-chars"
