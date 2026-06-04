@@ -1,6 +1,7 @@
 # Slurm Cluster Design — Fiehnlab `kvm-node` Fleet
 
-**Date:** 2026-06-03 (rev. 2026-06-04: node roles assigned from hardware inventory)
+**Date:** 2026-06-03 (rev. 2026-06-04: node roles assigned from hardware
+inventory; network/distro/identity decided — design complete)
 **Status:** Approved design (pre-implementation)
 **Author:** Diego Pedrosa (dpedrosa@ucdavis.edu) with Claude
 
@@ -61,7 +62,9 @@ Rejected alternatives (recorded for posterity):
 |----------|--------|-----------|
 | Provisioning | Warewulf 4 (PXE) | One golden image for all compute nodes |
 | Compute boot mode | **Thin-on-disk (persistent)** | Robust, low RAM footprint, local disk reusable as scratch |
-| Package source | **OpenHPC 3.x** on **Rocky/Alma Linux 9** | Version-matched prebuilt Slurm/MPI RPMs — no compiling |
+| Package source | **OpenHPC 3.x** on **Rocky Linux 9** | Version-matched prebuilt Slurm/MPI RPMs — no compiling. Rocky over Alma: same ecosystem as Warewulf (CIQ), and the OpenHPC reference recipes use it |
+| Cluster network | **Reuse `192.168.5.0/24`**, node-N → `.19+N` (as today) | Zero recabling/renumbering; G7s already on it at 10G. Warewulf dhcpd on head answers **known node MACs only**. Old swarm VLANs (prod/test/dev/nvme/nas) are deleted with the wipe |
+| User identity | **Local users via Ansible** (in git) | Right size for a lab user list; no external auth dependency. LDAP/sssd migration path if the lab grows |
 | Head node | **`kvm-node-12`** | Only box with **1G NICs** — unfit for BeeGFS/MPI data paths; its hardware RAID suits the one stateful node. Head duties (PXE, `slurmctld`, `mgmtd`) don't need 10G |
 | Control-plane shape | Single head node (collapsed roles) | YAGNI for 11 nodes; HA path noted for later |
 | Container runtime | **Apptainer** (primary) | Unprivileged, MPI-friendly, pulls `docker://` from AWS ECR |
@@ -94,14 +97,20 @@ Mitigation path (not built day one): add a backup `slurmctld` and relocate
 
 ### 5.2 Network / PXE
 
-- **Cluster-internal network** on each node's provisioning NIC. Head serves
-  **DHCP + TFTP + HTTP (iPXE)**; compute nodes boot from it.
-- **Static-by-MAC** addressing so node names map cleanly to IPs, e.g.
-  `kvm-node-3 → 10.0.0.13` … `kvm-node-12 → 10.0.0.22` (final scheme set at
-  build time). Warewulf keys each node by its provisioning-NIC MAC.
-- **Uplink NIC** on `kvm-node-12` (head) to the campus network for user SSH, registry
-  pulls, and package mirrors. Compute nodes reach the internet (for image
-  builds / `apptainer pull`) via the head (NAT) only as needed.
+- **Cluster network = the existing `192.168.5.0/24`** (untagged on each
+  node's current NIC — `ens2f0` on G7s at 10G). Head serves **DHCP + TFTP +
+  HTTP (iPXE)** on it, with dhcpd restricted to **known node MACs only** (see
+  `inventory/macs.md`) so nothing else on the lab subnet is affected.
+- **Static-by-MAC** addressing keeps today's scheme: **node-N →
+  `192.168.5.(19+N)`** — `kvm-node-1 → .20` … `kvm-node-12 → .31`
+  (`kvm-node-7 → .26` reserved). No renumbering anywhere.
+- **Old swarm VLANs** (`vlan.prod/test/dev/nvme/nas` + their bridges) are
+  deleted with the wipe — the cluster uses the untagged subnet only.
+- **Uplink NIC** on `kvm-node-12` (head): cable its free `eno1` to the
+  campus/public VLAN (the range `br.public` uses today, 128.120.143.0/24)
+  for user SSH, registry pulls, and package mirrors. Compute nodes reach the
+  internet (for image builds / `apptainer pull`) via the head (NAT) only as
+  needed.
 
 ### 5.3 Shared storage — BeeGFS (HA from day one)
 
@@ -227,10 +236,14 @@ add storage nodes/targets, no migration.
     BeeGFS anyway.
 - **`kvm-node-7`:** unreachable; diagnose via iLO/physical check at build
   time (not a blocker).
-- **IP plan:** confirm cluster subnet + uplink details.
+- **IP plan:** ✅ **decided** (2026-06-04) — reuse `192.168.5.0/24` with the
+  existing node-N → `.19+N` mapping; head uplink via `kvm-node-12 eno1` to
+  the campus VLAN (§5.2).
 - **Registry credentials:** AWS ECR access — region, account ID, and auth
   method (IAM role on head vs. access keys) for `aws ecr get-login-password`.
-- **User accounts source:** local users vs. campus LDAP/AD for `/home` + Slurm.
+- **User accounts source:** ✅ **decided** (2026-06-04) — local users defined
+  in the Ansible repo (single source in git), baked into head + compute
+  image; LDAP/sssd is the later migration path if needed.
 - **BeeGFS interconnect:** confirm NIC/bandwidth between storage and compute
   (BeeGFS rides TCP/IP; RDMA optional if the hardware supports it).
 
@@ -271,12 +284,13 @@ Per project standards, validate in layers (no "it should work"):
 
 ## 10. Open items to resolve during planning
 
-- Final IP/subnet scheme and VLAN choice for the provisioning network.
-- Rocky vs. Alma 9 (functionally equivalent; pick one).
-- User identity source (local vs. LDAP/AD).
+All design decisions are made (network scheme, Rocky 9, local identity —
+2026-06-04). What remains is **physical-layer work at build time**:
+
 - Confirm `kvm-node-9`'s BIOS PXE port (proposed `enp7s0f0` is a guess —
   see `inventory/macs.md`).
 - Fix `kvm-node-10`'s 100 Mb link and cable both storage nodes' 10G X540
   ports (required for BeeGFS throughput).
+- Cable `kvm-node-12 eno1` to the campus/public VLAN (head uplink, §5.2).
 - `kvm-node-7`: diagnose (iLO/physical) — rejoins as 8th compute node via
   Warewulf MAC registration when available.
