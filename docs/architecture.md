@@ -235,14 +235,21 @@ flowchart TB
     ans["ansible/ — roles: common · head · storage"]
     img["scripts/ww-build-image.sh — golden image"]
     reg["scripts/ww-register-nodes.sh — MAC→node map"]
-    ks["provision/kickstart/ — Rocky 9 installers"]
+    ks["provision/kickstart/ — Rocky 9 installers<br/>(%pre --erroronfail MAC guard)"]
   end
 
+  guard{"%pre guard:<br/>expected NIC MAC<br/>present on this box?"}
+
   ans -->|"declarative, idempotent"| stateful["HEAD + 2 STORAGE<br/>(stateful, persistent OS)"]
-  ks -->|"first OS install"| stateful
+  ks -->|"boot installer"| guard
+  guard -->|"yes → first OS install"| stateful
+  guard -->|"no → ABORT before clearpart<br/>(wrong box not wiped)"| abort["Install halted"]
   img -->|"one chroot → all"| computeimg["COMPUTE golden image"]
-  reg -->|"PXE identity"| computenodes["7 COMPUTE nodes<br/>(stateless, image-booted)"]
+  reg -->|"PXE identity (MAC allowlist)"| computenodes["7 COMPUTE nodes<br/>(stateless, image-booted)"]
   computeimg --> computenodes
+
+  style guard fill:#FCF3CF,stroke:#B7950B
+  style abort fill:#F5B7B1,stroke:#943126
 ```
 
 **Rule of thumb:** stateful nodes are **Ansible** (3 machines kept reproducible);
@@ -250,3 +257,9 @@ compute nodes are **Warewulf** (one image, booted N times). Secrets
 (`vault_slurmdbd_db_password`, `vault_beegfs_conn_auth`) live in an
 ansible-vault file; the munge key and BeeGFS connauth are distributed into the
 image at build time.
+
+**Safety net:** each kickstart's `%pre --erroronfail` guard checks the expected
+provisioning-NIC MAC is present and **halts the install before any `clearpart`**
+if it isn't — a wrong-chassis boot refuses to wipe rather than nuking it. The
+compute side has the matching guarantee at the network layer: Warewulf's dhcpd
+runs `deny unknown-clients;`, so only the registered MACs are ever provisioned.
