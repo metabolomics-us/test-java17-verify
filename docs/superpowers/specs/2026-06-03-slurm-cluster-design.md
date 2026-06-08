@@ -63,7 +63,7 @@ Rejected alternatives (recorded for posterity):
 | Provisioning | Warewulf 4 (PXE) | One golden image for all compute nodes |
 | Compute boot mode | **Thin-on-disk (persistent)** | Robust, low RAM footprint, local disk reusable as scratch |
 | Package source | **OpenHPC 3.x** on **Rocky Linux 9** | Version-matched prebuilt Slurm/MPI RPMs — no compiling. Rocky over Alma: same ecosystem as Warewulf (CIQ), and the OpenHPC reference recipes use it |
-| Cluster network | **Reuse `192.168.5.0/24`**, node-N → `.19+N` (as today) | Zero recabling/renumbering; G7s already on it at 10G. Warewulf dhcpd on head answers **known node MACs only**. Old swarm VLANs (prod/test/dev/nvme/nas) are deleted with the wipe |
+| Cluster network | **Reuse `192.168.5.0/24`**, node-N → `.19+N` (as today) | Zero recabling/renumbering; G7s already on it at 10G. The `.1` router owns DHCP (not ours) and reserves node IPs by MAC; head runs **proxyDHCP (dnsmasq)** for PXE boot info only — see §5.2 (rev. 2026-06-08). Old swarm VLANs (prod/test/dev/nvme/nas) are deleted with the wipe |
 | User identity | **Local users via Ansible** (in git) | Right size for a lab user list; no external auth dependency. LDAP/sssd migration path if the lab grows |
 | Head node | **`kvm-node-12`** | Only box with **1G NICs** — unfit for BeeGFS/MPI data paths; its hardware RAID suits the one stateful node. Head duties (PXE, `slurmctld`, `mgmtd`) don't need 10G |
 | Control-plane shape | Single head node (collapsed roles) | YAGNI for 11 nodes; HA path noted for later |
@@ -98,12 +98,20 @@ Mitigation path (not built day one): add a backup `slurmctld` and relocate
 ### 5.2 Network / PXE
 
 - **Cluster network = the existing `192.168.5.0/24`** (untagged on each
-  node's current NIC — `ens2f0` on G7s at 10G). Head serves **DHCP + TFTP +
-  HTTP (iPXE)** on it, with dhcpd restricted to **known node MACs only** (see
-  `inventory/macs.md`) so nothing else on the lab subnet is affected.
+  node's current NIC — `ens2f0` on G7s at 10G). **DHCP correction (2026-06-08):**
+  the subnet's DHCP server is the `192.168.5.1` router, which we do **not**
+  control and cannot turn off. It already reserves each node's IP by MAC and
+  serves gateway+DNS, but sends no PXE bootfile. So the head runs **proxyDHCP
+  (dnsmasq)** — it supplies **PXE boot info only** and never assigns an address,
+  coexisting with `.1` by design (no race, no second address server). The head
+  also serves **TFTP (iPXE bootloader) + HTTP (warewulfd image/overlays)**.
+  Warewulf's bundled ISC dhcpd is disabled.
 - **Static-by-MAC** addressing keeps today's scheme: **node-N →
   `192.168.5.(19+N)`** — `kvm-node-1 → .20` … `kvm-node-12 → .31`
-  (`kvm-node-7 → .26` reserved). No renumbering anywhere.
+  (`kvm-node-7 → .26` reserved). These come from the **`.1` router's existing
+  per-MAC reservations** (verified live); no renumbering anywhere. The
+  "known-MACs-only" safety now lives at the warewulfd layer (only registered
+  MACs receive a node profile/image) plus the kickstart `%pre` MAC guard.
 - **Old swarm VLANs** (`vlan.prod/test/dev/nvme/nas` + their bridges) are
   deleted with the wipe — the cluster uses the untagged subnet only.
 - **Uplink NIC** on `kvm-node-12` (head): cable its free `eno1` to the
