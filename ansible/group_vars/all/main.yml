@@ -4,6 +4,7 @@ ansible_user: root
 cluster_name: fiehnlab
 cluster_subnet: 192.168.5.0/24
 cluster_netmask: 255.255.255.0
+cluster_network: 192.168.5.0   # network address (warewulf.conf); pairs with cluster_subnet
 head_ip: 192.168.5.31
 
 # ---- Filled in Task 15 (preflight) — site.yml asserts these are non-empty ----

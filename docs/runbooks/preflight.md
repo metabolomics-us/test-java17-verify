@@ -45,3 +45,17 @@ Record every captured value **in this file and in `ansible/group_vars/all/main.y
 ## F. kvm-node-7
 - [ ] Diagnose via iLO / physical check. Not a blocker — rejoins later via
       `docs/runbooks/operations.md` § "Add a compute node".
+
+## G. Warewulf hardening verification (Task 17, at the head node)
+- [ ] Replace the `lineinfile` deny-unknown-clients edit with a fully Ansible-managed
+      template: `rpm -ql warewulf-ohpc | grep dhcpd.conf.ww`, copy it to
+      `ansible/roles/head/templates/dhcpd.conf.ww.j2` with `deny unknown-clients;` inside
+      the subnet block, and swap the warewulf.yml lineinfile task for an
+      `ansible.builtin.template` task. (lineinfile is fine pre-hardware but brittle against
+      `dnf reinstall warewulf-ohpc` / template format changes.)
+- [ ] Confirm tftp unit name: `systemctl list-unit-files | grep tftp` (expect `tftp.socket`).
+      If warewulfd serves TFTP itself (`ss -ulnp | grep :69` shows warewulfd), the
+      `systemd name` field is a no-op — note which is true.
+- [ ] Confirm `deny unknown-clients;` is in the RENDERED `/etc/dhcp/dhcpd.conf` (not just .ww):
+      `grep deny /etc/dhcp/dhcpd.conf`
+- [ ] Confirm dhcpd enabled for reboot survival: `systemctl is-enabled dhcpd`

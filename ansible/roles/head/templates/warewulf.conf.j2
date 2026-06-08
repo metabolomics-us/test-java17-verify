@@ -1,6 +1,7 @@
+# {{ ansible_managed }} — accepted risk: secure:false (unauthenticated HTTP image delivery); see plan security posture note
 ipaddr: {{ head_ip }}
 netmask: {{ cluster_netmask }}
-network: 192.168.5.0
+network: {{ cluster_network }}
 warewulf:
   port: 9873
   secure: false
@@ -16,6 +17,6 @@ dhcp:
   systemd name: dhcpd
 tftp:
   enabled: true
-  systemd name: tftp
+  systemd name: tftp.socket
 nfs:
   enabled: false

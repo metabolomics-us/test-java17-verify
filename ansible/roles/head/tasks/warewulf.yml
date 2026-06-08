@@ -26,3 +26,10 @@
 - name: Configure provisioning services (dhcpd, tftp, hosts, ssh keys)
   ansible.builtin.command: wwctl configure --all
   changed_when: true
+
+- name: dhcpd + tftp enabled and running (survive head reboot)
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [dhcpd, tftp.socket]
