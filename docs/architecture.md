@@ -29,7 +29,7 @@ flowchart TB
 
   subgraph cluster["Cluster network — 192.168.5.0/24 · untagged · 10G data plane"]
     direction TB
-    head["<b>kvm-node-12 — HEAD / login</b><br/>1G NICs + HW RAID (only non-10G box)<br/>Warewulf · slurmctld · slurmdbd + MariaDB<br/>munge authority · beegfs-mgmtd · chrony source"]
+    head["<b>kvm-node-12 — HEAD / login</b><br/>2× 1G NICs (Intel I350, only non-10G box) + HW RAID<br/>eno2 → cluster fabric · eno1 → campus uplink<br/>Warewulf · slurmctld · slurmdbd + MariaDB<br/>munge authority · beegfs-mgmtd · chrony source"]
     subgraph storage["Storage tier — dedicated, HA"]
       direction LR
       s10["<b>kvm-node-10</b><br/>R308 · 1TB NVMe · dual 10G<br/>beegfs-meta + beegfs-storage"]
@@ -63,7 +63,7 @@ flowchart TB
     h2["slurmctld · slurmdbd → MariaDB · munge (key authority) · chrony server"]
     h3["dhcpd · tftp · HTTP/iPXE image store"]
     h4["Rocky Linux 9 (kickstart install on HW RAID)"]
-    h5["Bare metal · 1G NICs · HW RAID + NVMe"]
+    h5["Bare metal · 2× 1G NICs (I350: eno1 uplink + eno2 cluster) · HW RAID + NVMe"]
     h1 --> h2 --> h3 --> h4 --> h5
   end
 
