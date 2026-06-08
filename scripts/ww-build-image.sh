@@ -10,7 +10,7 @@ set -euo pipefail
 IMAGE="${IMAGE:-rocky9}"
 : "${HEAD_IP:?set HEAD_IP (cluster IP of kvm-node-12)}"
 : "${DNS:?set DNS (space-separated resolvers, from preflight)}"
-OHPC_RPM="${OHPC_RPM:-http://repos.openhpc.community/OpenHPC/3/EL_9/x86_64/ohpc-release-3-1.el9.x86_64.rpm}"
+OHPC_RPM="${OHPC_RPM:-https://repos.openhpc.community/OpenHPC/3/EL_9/x86_64/ohpc-release-3-1.el9.x86_64.rpm}"
 CHROOT="/var/lib/warewulf/chroots/${IMAGE}/rootfs"
 
 # On a real run the head must already have these (head Ansible: Task 8 munge, Task 10 connauth)
