@@ -1,0 +1,48 @@
+# Operations runbook — the §5.6 maintenance model
+
+## Patch OS / add software to ALL compute nodes
+    wwctl container exec rocky9 -- dnf -y update        # or install <pkg>
+    scontrol reboot nextstate=resume ASAP kvm-node-[1,3-6,8],kvm-node-9
+No per-node SSH, ever.
+
+## Add a compute node (e.g. kvm-node-7 returns)
+1. Get its PXE MAC (BIOS or watch `journalctl -u dhcpd -f` during a PXE attempt).
+2. Add a proposed row to `inventory/macs.csv`, commit.
+3. `GATEWAY=<gw> ./scripts/ww-register-nodes.sh` (idempotent; or single `wwctl node add ...`).
+4. Set BIOS to PXE-first, boot. Node appears in `sinfo`.
+5. Add it to `NodeName=`/partitions in `ansible/roles/head/templates/slurm.conf.j2`,
+   re-run `ansible-playbook site.yml --limit head`, `scontrol reconfigure`.
+
+## Add a user
+1. Append to `cluster_users` in `ansible/group_vars/all/main.yml`, commit.
+2. `ansible-playbook site.yml` (creates on head+storage)
+3. `wwctl container syncuser --write rocky9 && wwctl container build rocky9`
+   (compute nodes pick it up on next reboot; until then `scontrol reboot nextstate=resume` as convenient)
+4. `sacctmgr -i add user <name> Account=fiehnlab`
+
+## Add storage capacity (no migration — spec §5.3)
+1. Rack node, kickstart `provision/kickstart/storage-node.ks`, add to `[storage]` inventory + `beegfs_ids`.
+2. `ansible-playbook site.yml --limit storage`
+3. New targets join the pool; rebalance is optional (`beegfs-ctl --migrate` for old data).
+   Buddy-mirror new targets in pairs: `beegfs-ctl --addmirrorbuddygroup --automatic --nodetype=storage`.
+
+## ECR token expired (pull failures: 401)
+    ecr-login          # any user, on the head; token lives in BeeGFS $HOME
+Optional per-user cron: `0 */8 * * * /usr/local/bin/ecr-login`
+
+## Rebuild the head node (disaster)
+1. Kickstart `provision/kickstart/head-kvm-node-12.ks`
+2. Restore `/etc/munge/munge.key` + mariadb dump from backup (see below), or accept a new
+   munge key (then rebuild image to distribute it).
+3. `ansible-playbook site.yml --limit head` + `ww-build-image.sh` + `ww-register-nodes.sh`.
+
+## Backups (head is the only stateful control machine)
+    mysqldump slurm_acct_db | gzip > /mnt/beegfs/admin/backups/slurm_acct_db-$(date +%F).sql.gz
+    cp -a /etc/munge/munge.key /mnt/beegfs/admin/backups/
+(cron on head; /mnt/beegfs/admin is root-only)
+
+## Security posture (accepted; revisit if subnet trust changes)
+The compute image embeds `munge.key` + BeeGFS `connauthfile` and is served over
+unauthenticated HTTP by Warewulf; known-MACs-only DHCP does not defeat MAC spoofing
+on 192.168.5.0/24. Accepted on the lab-controlled subnet. Hardening path:
+`secure: true` (Warewulf asset keys) in `warewulf.conf` + secrets via per-node overlays.
