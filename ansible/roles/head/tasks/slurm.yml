@@ -67,3 +67,11 @@
     enabled: true
     state: started
   loop: [slurmdbd, slurmctld]
+
+- name: Register cluster in slurmdbd accounting (idempotent — day-one accounting)
+  ansible.builtin.command: "sacctmgr --immediate add cluster {{ cluster_name }}"
+  register: sacctmgr_addcluster
+  changed_when: "'already exists' not in sacctmgr_addcluster.stdout"
+  failed_when:
+    - sacctmgr_addcluster.rc != 0
+    - "'already exists' not in sacctmgr_addcluster.stdout"
