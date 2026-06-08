@@ -3,8 +3,11 @@
 Record every captured value **in this file and in `ansible/group_vars/all/main.yml`**, then commit.
 
 ## A. Capture from the running (pre-wipe) machines — do FIRST
-- [ ] `ip route show default` on any 192.168.5.x node → `cluster_gateway = ______`
-- [ ] `cat /etc/resolv.conf` on the same node → `cluster_dns = ______`
+- [x] `cluster_gateway = 192.168.5.1` — captured 2026-06-08 from kvm-node-1/-3
+      (`default via 192.168.5.1 dev ens2f0 proto dhcp`). Filled in group_vars.
+- [x] `cluster_dns = [192.168.5.1]` — effective resolver on the fabric; verified it
+      resolves repos.openhpc.community / www.beegfs.io / amazonaws.com. Filled in group_vars.
+      (resolv.conf shows the 127.0.0.53 systemd-resolved stub; the real upstream is .1.)
 - [ ] Campus uplink plan for kvm-node-12 eno1 (IP/prefix/gw on 128.120.143.0/24,
       from lab IT): `head_public_ip = ______`, `head_public_gateway = ______`
 - [ ] Back up anything still wanted from the old swarm nodes (spec says clean slate — confirm).
@@ -69,11 +72,17 @@ Record every captured value **in this file and in `ansible/group_vars/all/main.y
 Phase 1 touches hardware three ways; verify each is scoped before running it.
 
 ### H.1 Single DHCP authority on 192.168.5.0/24 (before starting Warewulf dhcpd)
-- [ ] From a node on the subnet, confirm **nothing else** already answers DHCP:
-      `sudo nmap --script broadcast-dhcp-discover -e <iface>` — expect no rogue server
-      (or `sudo tcpdump -ni <iface> udp port 67 or 68` while another box PXE-boots —
-      only the head should reply once it's up). A second DHCP server on the subnet
-      is the one thing that can hand cluster nodes the wrong boot/lease.
+- [!] **FINDING (2026-06-08): the 192.168.5.1 router IS currently a DHCP server**
+      (live nodes hold `proto dhcp` leases with `dhcp-server-identifier 192.168.5.1`).
+      It is also the fabric's gateway + DNS. **This must be reconciled before Warewulf's
+      dhcpd goes live** — two DHCP servers answering the cluster MACs will race and break
+      PXE (a node could get .1's plain lease instead of Warewulf's boot info).
+      Resolution (coordinate with whoever controls .1 — "we own the subnet/DHCP" per spec):
+      **disable DHCP on .1 and let Warewulf be sole DHCP authority**, while .1 stays as
+      gateway + DNS (cluster_gateway / cluster_dns above). Do NOT also keep .1 serving DHCP.
+- [ ] After reconciling, re-verify nothing but the head answers:
+      `sudo nmap --script broadcast-dhcp-discover -e <iface>` or
+      `sudo tcpdump -ni <iface> udp port 67` while a node PXE-boots — only the head replies.
 
 ### H.2 Kickstart wipes the RIGHT box (before booting any installer)
 - [ ] The `%pre` guard is the machine-side net: it aborts the install (no `clearpart`)
