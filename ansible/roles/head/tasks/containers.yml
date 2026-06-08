@@ -1,0 +1,30 @@
+---
+- name: Apptainer + unzip
+  ansible.builtin.dnf:
+    name: [apptainer, unzip]
+    state: present
+
+- name: AWS CLI v2 (not packaged for EL9)
+  ansible.builtin.unarchive:
+    src: https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
+    dest: /opt
+    remote_src: true
+    creates: /opt/aws/install
+
+- name: Install AWS CLI
+  ansible.builtin.command: /opt/aws/install --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli
+  args:
+    creates: /usr/local/bin/aws
+
+- name: ECR environment
+  ansible.builtin.template:
+    src: ecr.sh.j2
+    dest: /etc/profile.d/ecr.sh
+    mode: "0644"
+  when: ecr_account_id | length > 0
+
+- name: ecr-login helper
+  ansible.builtin.copy:
+    src: ecr-login
+    dest: /usr/local/bin/ecr-login
+    mode: "0755"
