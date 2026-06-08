@@ -13,6 +13,12 @@ IMAGE="${IMAGE:-rocky9}"
 OHPC_RPM="${OHPC_RPM:-http://repos.openhpc.community/OpenHPC/3/EL_9/x86_64/ohpc-release-3-1.el9.x86_64.rpm}"
 CHROOT="/var/lib/warewulf/chroots/${IMAGE}/rootfs"
 
+# On a real run the head must already have these (head Ansible: Task 8 munge, Task 10 connauth)
+if [ "${DRY_RUN:-0}" != "1" ]; then
+  [ -f /etc/munge/munge.key ]      || { echo "ERROR: /etc/munge/munge.key missing — run head Ansible first" >&2; exit 1; }
+  [ -f /etc/beegfs/connauthfile ]  || { echo "ERROR: /etc/beegfs/connauthfile missing — run head Ansible first" >&2; exit 1; }
+fi
+
 run(){ if [ "${DRY_RUN:-0}" = "1" ]; then echo "$@"; else "$@"; fi; }
 # write <path-in-chroot> <<EOF ... — in dry-run, echo a marker line with the content
 write(){ local p="$1"; local c; c="$(cat)"
@@ -79,6 +85,8 @@ Options=bind
 WantedBy=multi-user.target
 EOF
 done
+# bind-mount targets must exist in the image or the .mount units fail to activate
+run wwctl container exec "$IMAGE" -- mkdir -p /home /scratch /opt/ohpc/pub
 
 # 8. Build beegfs kernel module against the IMAGE kernel (not the head's),
 #    then disable on-boot autobuild so nodes never need gcc at runtime.
