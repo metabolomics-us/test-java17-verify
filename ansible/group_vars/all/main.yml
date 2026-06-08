@@ -37,7 +37,7 @@ cluster_users: []
 ecr_account_id: ""
 ecr_region: ""
 
-# Flipped to true in Task 18 once BeeGFS storage tier is up
+# Flipped to true in Task 18 once BeeGFS storage tier is up (gates beegfs client mounts in head + storage roles)
 beegfs_storage_ready: false
 
 ohpc_release_rpm: "https://repos.openhpc.community/OpenHPC/3/EL_9/x86_64/ohpc-release-3-1.el9.x86_64.rpm"

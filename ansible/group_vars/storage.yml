@@ -3,3 +3,4 @@
 beegfs_ids:
   kvm-node-10: 1
   kvm-node-11: 2
+# Keep IDs single-digit (1-9): storage target id is <id>01 (101, 201, ...); a 2-digit id would make a 4-digit target.
