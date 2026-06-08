@@ -30,6 +30,20 @@
     name: slurm
     host: localhost
     password: "{{ vault_slurmdbd_db_password }}"
+    update_password: on_create
     priv: "slurm_acct_db.*:ALL"
     state: present
+    login_unix_socket: /var/lib/mysql/mysql.sock
+
+- name: Remove anonymous MariaDB users
+  community.mysql.mysql_user:
+    name: ''
+    host_all: true
+    state: absent
+    login_unix_socket: /var/lib/mysql/mysql.sock
+
+- name: Remove test database
+  community.mysql.mysql_db:
+    name: test
+    state: absent
     login_unix_socket: /var/lib/mysql/mysql.sock
