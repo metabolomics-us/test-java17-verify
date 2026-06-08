@@ -19,7 +19,8 @@ All diagrams are Mermaid — they render inline on GitHub.
 
 Two networks: the existing **`192.168.5.0/24`** cluster fabric (untagged, 10G on the
 data-plane nodes) and the **campus VLAN** reached only through the head node's `eno1`
-uplink. `dhcpd` on the head answers **known node MACs only**.
+uplink. The subnet's DHCP/gateway/DNS is the `192.168.5.1` router (not ours); the head
+runs **proxyDHCP** (boot info only) so PXE works without controlling that DHCP server.
 
 ```mermaid
 flowchart TB
@@ -43,7 +44,8 @@ flowchart TB
   head -.->|"NAT — fallback only"| gw
   compute -->|"default route"| gw
   s10 <-->|"buddy mirror (no SPOF for data)"| s11
-  head -. "PXE: DHCP + TFTP + HTTP/iPXE" .-> compute
+  head -. "PXE: proxyDHCP boot + TFTP + HTTP/iPXE" .-> compute
+  gw -. "DHCP: reserved IP/gw/DNS (node-N→.19+N)" .-> compute
   compute -->|"BeeGFS client mounts"| storage
   head -->|"beegfs-mgmtd registry"| storage
 ```
@@ -61,7 +63,7 @@ flowchart TB
     direction TB
     h1["Warewulf 4 · Slurm control · BeeGFS mgmtd · ECR/Apptainer login"]
     h2["slurmctld · slurmdbd → MariaDB · munge (key authority) · chrony server"]
-    h3["dhcpd · tftp · HTTP/iPXE image store"]
+    h3["dnsmasq proxyDHCP · TFTP (iPXE) · warewulfd HTTP image store"]
     h4["Rocky Linux 9 (kickstart install on HW RAID)"]
     h5["Bare metal · 2× 1G NICs (I350: eno1 uplink + eno2 cluster) · HW RAID + NVMe"]
     h1 --> h2 --> h3 --> h4 --> h5
@@ -104,16 +106,19 @@ A compute node holds **no persistent OS** — it PXE-boots the one image every t
 ```mermaid
 sequenceDiagram
     participant N as Compute node (bare metal)
-    participant D as Head — dhcpd (known MACs only)
+    participant R as 192.168.5.1 router (DHCP, not ours)
+    participant D as Head — dnsmasq proxyDHCP
     participant T as Head — TFTP / iPXE
     participant W as Head — warewulfd (image + overlays)
     participant CT as Head — slurmctld
     participant B as Storage — BeeGFS
 
-    N->>D: PXE DHCPDISCOVER (burned-in MAC)
-    D-->>N: fixed IP 192.168.5.(19+N) + iPXE boot
-    N->>T: fetch iPXE / kernel
-    N->>W: fetch golden image (tmpfs root) + node overlay
+    N->>R: PXE DHCPDISCOVER (burned-in MAC)
+    R-->>N: reserved IP 192.168.5.(19+N) + gateway + DNS (no bootfile)
+    N->>D: PXE request (option 60 PXEClient)
+    D-->>N: boot info only — next-server + iPXE filename (no IP)
+    N->>T: fetch iPXE bootloader (undionly.kpxe)
+    N->>W: iPXE chainloads → fetch golden image (tmpfs root) + node overlay
     Note over N: ignition lays down swap + /scratch/local on local NVMe
     N->>N: boot Rocky 9 in RAM · start munge, chrony, beegfs-client
     N->>CT: slurmd --conf-server HEAD → pull slurm.conf et al.
@@ -261,5 +266,7 @@ image at build time.
 **Safety net:** each kickstart's `%pre --erroronfail` guard checks the expected
 provisioning-NIC MAC is present and **halts the install before any `clearpart`**
 if it isn't — a wrong-chassis boot refuses to wipe rather than nuking it. The
-compute side has the matching guarantee at the network layer: Warewulf's dhcpd
-runs `deny unknown-clients;`, so only the registered MACs are ever provisioned.
+compute side's guarantee is at the **warewulfd layer**: the head runs proxyDHCP
+(boot info only, coexisting with the `192.168.5.1` DHCP server we don't control),
+and only **registered MACs** receive a node profile/image from warewulfd — an
+unknown machine that PXE-boots gets iPXE but no image.

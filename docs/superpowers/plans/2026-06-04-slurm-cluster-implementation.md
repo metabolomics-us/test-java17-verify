@@ -485,7 +485,7 @@ Record every captured value **in this file and in `ansible/group_vars/all/main.y
 
 ## C. kvm-node-9 (fat compute)
 - [ ] Confirm BIOS PXE NIC: enter BIOS/iLO, check which NIC has PXE enabled; or PXE-boot it
-      once with head dhcpd in known-MACs mode and watch `journalctl -u dhcpd -f` for the MAC.
+      once with head dnsmasq proxyDHCP active and watch `journalctl -u dnsmasq -f` for the MAC.
       If it differs from `enp7s0f0` / `00:25:90:4f:51:0c`: correct `inventory/macs.csv`
       (proposed row) and re-run `scripts/test-ww-register-nodes.sh`. Confirmed MAC = ______
 
@@ -1036,6 +1036,8 @@ git commit -m "feat(ansible): head role — OpenHPC slurmctld/slurmdbd, munge, p
 ```
 
 ### Task 9: `head` role — Warewulf
+
+> **⚠️ SUPERSEDED (2026-06-08): the DHCP design changed to proxyDHCP via dnsmasq** (the `192.168.5.1` router owns DHCP and can't be disabled; it reserves node IPs by MAC). The code blocks below are the original ISC-dhcpd version; the **merged `ansible/roles/head/` files are authoritative** (dnsmasq proxyDHCP, `dhcp/tftp enabled: false`, no `deny unknown-clients`). See spec §5.2 and preflight §H.1.
 
 **Files:**
 - Create: `ansible/roles/head/tasks/warewulf.yml`
@@ -1803,7 +1805,7 @@ meaningfully exceeds one stream run alone (striping works). Result: ____
 No per-node SSH, ever.
 
 ## Add a compute node (e.g. kvm-node-7 returns)
-1. Get its PXE MAC (BIOS or watch `journalctl -u dhcpd -f` during a PXE attempt).
+1. Get its PXE MAC (BIOS or watch `journalctl -u dnsmasq -f` during a PXE attempt).
 2. Add a proposed row to `inventory/macs.csv`, commit.
 3. `GATEWAY=<gw> ./scripts/ww-register-nodes.sh` (idempotent; or single `wwctl node add ...`).
 4. Set BIOS to PXE-first, boot. Node appears in `sinfo`.
@@ -1908,18 +1910,18 @@ Expected: `failed=0`.
 - [ ] **Step 5: Verify all control-plane services**
 
 ```bash
-ssh root@192.168.5.31 'systemctl is-active munge mariadb slurmdbd slurmctld warewulfd dhcpd tftp beegfs-mgmtd chronyd; sinfo'
+ssh root@192.168.5.31 'systemctl is-active munge mariadb slurmdbd slurmctld warewulfd dnsmasq beegfs-mgmtd chronyd; sinfo'
 ```
 
 Expected: every service `active`; `sinfo` lists partitions `compute*`, `mpi`, `bigmem` with all nodes `down`/`unk` (nothing booted yet — that's correct).
 
-- [ ] **Step 6: Verify dhcpd is known-MACs-only**
+- [ ] **Step 6: Verify dnsmasq proxyDHCP is up (not a full DHCP server)**
 
 ```bash
-ssh root@192.168.5.31 'grep -n "deny unknown-clients" /etc/dhcp/dhcpd.conf'
+ssh root@192.168.5.31 'ss -ulnp | grep -E ":(67|69)" ; ls /var/lib/tftpboot/undionly.kpxe'
 ```
 
-Expected: the line is present in the rendered config.
+Expected: dnsmasq listed on ports 67 and 69; `undionly.kpxe` present. No `dhcpd` process.
 
 - [ ] **Step 7: Commit any drift fixes made during the run**
 
@@ -1963,7 +1965,7 @@ Expected: 7 nodes listed with correct IPs (`.20 .22 .23 .24 .25 .27 .28`), MACs,
 - [ ] **Step 4: PXE-boot kvm-node-8** (BIOS already PXE-first from preflight). Watch:
 
 ```bash
-ssh root@192.168.5.31 'journalctl -u dhcpd -u warewulfd -f'
+ssh root@192.168.5.31 'journalctl -u dnsmasq -u warewulfd -f'
 ```
 
 Expected: DHCPDISCOVER from `28:92:4a:d1:e2:c0` → fixed-address 192.168.5.27 → image + overlays served.
@@ -2059,7 +2061,7 @@ git add -A && git commit -m "feat(beegfs): buddy-mirrored HA filesystem live; sh
 
 ### Task 19: Full fleet boot, users, accounting
 
-- [ ] **Step 1:** PXE-boot the remaining compute nodes (1, 3, 4, 5, 6, 9 — BIOS PXE-first from preflight). For node-9, confirm the dhcpd journal shows the MAC you recorded; if a different MAC appears, fix `inventory/macs.csv`, re-run register script for node-9, re-boot.
+- [ ] **Step 1:** PXE-boot the remaining compute nodes (1, 3, 4, 5, 6, 9 — BIOS PXE-first from preflight). For node-9, confirm the dnsmasq journal shows the MAC you recorded; if a different MAC appears, fix `inventory/macs.csv`, re-run register script for node-9, re-boot.
 - [ ] **Step 2: Verify the whole fleet**
 
 ```bash

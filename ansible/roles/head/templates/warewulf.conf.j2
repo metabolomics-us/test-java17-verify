@@ -9,14 +9,12 @@ warewulf:
   autobuild overlays: true
   host overlay: true
 dhcp:
-  enabled: true
-  # dummy range — dhcpd requires one, but unknown clients are denied (below);
-  # real nodes get fixed-address host entries from their registered MACs
-  range start: 192.168.5.240
-  range end: 192.168.5.244
-  systemd name: dhcpd
+  # Disabled: the {{ cluster_gateway }} router owns DHCP on this subnet (we cannot
+  # turn it off). We run dnsmasq in proxyDHCP mode instead — see
+  # roles/head/templates/dnsmasq-proxy.conf.j2 — which supplies PXE boot info only.
+  enabled: false
 tftp:
-  enabled: true
-  systemd name: tftp.socket
+  # Disabled: dnsmasq serves the iPXE bootloader via TFTP (proxyDHCP setup).
+  enabled: false
 nfs:
   enabled: false
