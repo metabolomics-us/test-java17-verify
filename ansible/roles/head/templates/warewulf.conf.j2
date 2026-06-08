@@ -1,0 +1,21 @@
+ipaddr: {{ head_ip }}
+netmask: {{ cluster_netmask }}
+network: 192.168.5.0
+warewulf:
+  port: 9873
+  secure: false
+  update interval: 60
+  autobuild overlays: true
+  host overlay: true
+dhcp:
+  enabled: true
+  # dummy range — dhcpd requires one, but unknown clients are denied (below);
+  # real nodes get fixed-address host entries from their registered MACs
+  range start: 192.168.5.240
+  range end: 192.168.5.244
+  systemd name: dhcpd
+tftp:
+  enabled: true
+  systemd name: tftp
+nfs:
+  enabled: false
