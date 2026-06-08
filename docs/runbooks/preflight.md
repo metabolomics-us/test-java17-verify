@@ -27,10 +27,11 @@ Record every captured value **in this file and in `ansible/group_vars/all/main.y
 
 ## C. kvm-node-9 (fat compute)
 - [ ] Confirm BIOS PXE NIC: enter BIOS/iLO, check which NIC has PXE enabled; or PXE-boot it
-      once with head dhcpd in known-MACs mode and watch `journalctl -u dhcpd -f` for the MAC.
+      once with the head's dnsmasq proxyDHCP running and watch `journalctl -u dnsmasq -f`
+      for the MAC (the config sets `log-dhcp`).
       If it differs from `enp7s0f0` / `00:25:90:4f:51:0c`: correct `inventory/macs.csv`
       (proposed row) and re-run `scripts/test-ww-register-nodes.sh`.
-      (Head node must be installed with dhcpd running — section E + Task 16 — before
+      (Head node must be installed with dnsmasq running — section E + Task 16 — before
       the PXE-probe method works; the BIOS-inspection method works any time.)
       Confirmed MAC = ______
 
@@ -53,36 +54,40 @@ Record every captured value **in this file and in `ansible/group_vars/all/main.y
 - [ ] Diagnose via iLO / physical check. Not a blocker — rejoins later via
       `docs/runbooks/operations.md` § "Add a compute node".
 
-## G. Warewulf hardening verification (Task 17, at the head node)
-- [ ] Replace the `lineinfile` deny-unknown-clients edit with a fully Ansible-managed
-      template: `rpm -ql warewulf-ohpc | grep dhcpd.conf.ww`, copy it to
-      `ansible/roles/head/templates/dhcpd.conf.ww.j2` with `deny unknown-clients;` inside
-      the subnet block, and swap the warewulf.yml lineinfile task for an
-      `ansible.builtin.template` task. (lineinfile is fine pre-hardware but brittle against
-      `dnf reinstall warewulf-ohpc` / template format changes.)
-- [ ] Confirm tftp unit name: `systemctl list-unit-files | grep tftp` (expect `tftp.socket`).
-      If warewulfd serves TFTP itself (`ss -ulnp | grep :69` shows warewulfd), the
-      `systemd name` field is a no-op — note which is true.
-- [ ] Confirm `deny unknown-clients;` is in the RENDERED `/etc/dhcp/dhcpd.conf` (not just .ww):
-      `grep deny /etc/dhcp/dhcpd.conf`
-- [ ] Confirm dhcpd enabled for reboot survival: `systemctl is-enabled dhcpd`
+## G. proxyDHCP / Warewulf verification (Task 17, at the head node)
+- [ ] dnsmasq is the ONLY DHCP-ish responder on the head and is NOT a full DHCP server:
+      `ss -ulnp | grep -E ':(67|69|4011)'` shows dnsmasq (proxyDHCP/TFTP), and there is
+      no `dhcpd` process (`systemctl status dhcpd` → not-found is expected).
+- [ ] `systemctl is-active dnsmasq` and `systemctl is-enabled dnsmasq` (reboot survival).
+- [ ] `ls -l /var/lib/tftpboot/undionly.kpxe` exists (staged by the head role).
+- [ ] Confirm the warewulfd iPXE URL for the installed version and fix the
+      `dhcp-boot=tag:ipxe,...` line in `dnsmasq-proxy.conf.j2` if needed:
+      `curl -sS http://192.168.5.31:9873/ipxe/<mac-hexhyp>` returns an iPXE script.
+- [ ] PXE-boot ONE node; in `journalctl -u dnsmasq -f` confirm the proxyDHCP offer and
+      that the node's ROM merges it with .1's address offer (it boots iPXE → fetches image).
 
 ## H. Blast-radius verification — PROVE targeting before any destructive step
 
 Phase 1 touches hardware three ways; verify each is scoped before running it.
 
-### H.1 Single DHCP authority on 192.168.5.0/24 (before starting Warewulf dhcpd)
-- [!] **FINDING (2026-06-08): the 192.168.5.1 router IS currently a DHCP server**
-      (live nodes hold `proto dhcp` leases with `dhcp-server-identifier 192.168.5.1`).
-      It is also the fabric's gateway + DNS. **This must be reconciled before Warewulf's
-      dhcpd goes live** — two DHCP servers answering the cluster MACs will race and break
-      PXE (a node could get .1's plain lease instead of Warewulf's boot info).
-      Resolution (coordinate with whoever controls .1 — "we own the subnet/DHCP" per spec):
-      **disable DHCP on .1 and let Warewulf be sole DHCP authority**, while .1 stays as
-      gateway + DNS (cluster_gateway / cluster_dns above). Do NOT also keep .1 serving DHCP.
-- [ ] After reconciling, re-verify nothing but the head answers:
-      `sudo nmap --script broadcast-dhcp-discover -e <iface>` or
-      `sudo tcpdump -ni <iface> udp port 67` while a node PXE-boots — only the head replies.
+### H.1 DHCP coexistence — proxyDHCP (we do NOT control the subnet's DHCP)
+- [x] **FINDING (2026-06-08): 192.168.5.1 is the subnet's DHCP server** AND its
+      gateway + DNS. We cannot turn it off. But it already does exactly what we need
+      for addressing: it **reserves each node's IP by MAC** (node-N → .19+N, verified
+      on nodes 1/3/5/11) and sends gateway+DNS — it just sends **no PXE bootfile**.
+- [x] **SOLUTION (implemented): proxyDHCP via dnsmasq on the head.** dnsmasq supplies
+      PXE boot info ONLY and never assigns an address, so it cannot race/conflict with
+      .1. .1 keeps handing out the reserved IPs; the head supplies the iPXE chain.
+      Built into the head role (`dnsmasq-proxy.conf.j2`, `warewulf.yml`); Warewulf's
+      own dhcpd/tftp are disabled (`warewulf.conf` dhcp/tftp `enabled: false`).
+- [ ] Hardware-time verification (Task 17):
+      - confirm the warewulfd iPXE URL for the installed Warewulf version and fix the
+        `dhcp-boot=tag:ipxe,...` line in `dnsmasq-proxy.conf.j2` if it differs
+        (`curl http://192.168.5.31:9873/ipxe/<mac-hexhyp>` should return an iPXE script);
+      - PXE-boot ONE node and confirm its ROM merges the proxyDHCP boot offer with
+        .1's address offer (watch `journalctl -u dnsmasq -f` for the PXE request);
+      - `ls /var/lib/tftpboot/undionly.kpxe` exists; `systemctl is-enabled dnsmasq`.
+      - Do NOT also run a second DHCP server on the head — proxyDHCP only.
 
 ### H.2 Kickstart wipes the RIGHT box (before booting any installer)
 - [ ] The `%pre` guard is the machine-side net: it aborts the install (no `clearpart`)
@@ -98,9 +103,10 @@ Phase 1 touches hardware three ways; verify each is scoped before running it.
       `DRY_RUN=1 GATEWAY=<gw> ./scripts/ww-register-nodes.sh`
 - [ ] After the real run: `wwctl node list -a` shows exactly the 10 known nodes with
       correct IPs (`.20 .22 .23 .24 .25 .27 .28 .29 .30 .31`) and burned-in MACs.
-- [ ] `grep -c '^host ' /etc/dhcp/dhcpd.conf` equals the number of registered nodes,
-      and `grep deny /etc/dhcp/dhcpd.conf` shows `deny unknown-clients;` — so an
-      unregistered machine PXE-booting on the subnet gets **no lease, no image**.
+- [ ] `wwctl node list` shows exactly the registered nodes — the safety layer is now
+      warewulfd: a proxyDHCP boot offer goes to any PXE client, but **only registered
+      MACs receive a node profile/image** (an unknown machine boots iPXE then gets nothing).
+      Combined with the kickstart `%pre` guard, an unintended machine is never imaged or wiped.
 
 ### H.4 Ansible touches ONLY the 3 stateful nodes (before `ansible-playbook site.yml`)
 - [ ] `cd ansible && ansible all --list-hosts` → exactly `kvm-node-10/11/12` (3 hosts).

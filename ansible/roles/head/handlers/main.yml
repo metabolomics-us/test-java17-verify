@@ -7,3 +7,5 @@
   ansible.builtin.systemd: { name: slurmdbd, state: restarted }
 - name: restart mariadb
   ansible.builtin.systemd: { name: mariadb, state: restarted }
+- name: restart dnsmasq
+  ansible.builtin.systemd: { name: dnsmasq, state: restarted }
