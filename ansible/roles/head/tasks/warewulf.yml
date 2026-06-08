@@ -1,37 +1,21 @@
 ---
-- name: Warewulf 4 (OpenHPC) + dnsmasq (proxyDHCP) + iPXE bootloader
+- name: Warewulf 4 (OpenHPC build) + dhcp/tftp
   ansible.builtin.dnf:
-    name: [warewulf-ohpc, dnsmasq, ipxe-bootimgs]
+    name: [warewulf-ohpc, dhcp-server, tftp-server, ipxe-bootimgs]
     state: present
 
-- name: warewulf.conf (Warewulf's own dhcp/tftp disabled — dnsmasq handles PXE)
+- name: warewulf.conf
   ansible.builtin.template:
     src: warewulf.conf.j2
     dest: /etc/warewulf/warewulf.conf
     mode: "0644"
 
-- name: TFTP root for the proxyDHCP bootloader
-  ansible.builtin.file:
-    path: /var/lib/tftpboot
-    state: directory
-    mode: "0755"
-
-- name: Stage iPXE bootloader (undionly.kpxe) into the TFTP root
-  ansible.builtin.shell: |
-    set -e
-    src=$(ls /usr/share/ipxe/undionly.kpxe /usr/share/ipxe/undionly.kpxe.0 \
-             /usr/share/ipxe/ipxe-undionly.kpxe 2>/dev/null | head -1)
-    [ -n "$src" ] || { echo "undionly.kpxe not found under /usr/share/ipxe (ipxe-bootimgs)"; exit 1; }
-    install -m 0644 "$src" /var/lib/tftpboot/undionly.kpxe
-  args:
-    creates: /var/lib/tftpboot/undionly.kpxe
-
-- name: dnsmasq proxyDHCP config (coexists with the {{ cluster_gateway }} DHCP server)
-  ansible.builtin.template:
-    src: dnsmasq-proxy.conf.j2
-    dest: /etc/dnsmasq.d/warewulf-proxy.conf
-    mode: "0644"
-  notify: restart dnsmasq
+- name: dhcpd answers known node MACs only (spec §5.2)
+  ansible.builtin.lineinfile:
+    path: /etc/warewulf/dhcp/dhcpd.conf.ww
+    line: "    deny unknown-clients;"
+    insertafter: '^\s*subnet .* \{'
+    state: present
 
 - name: warewulfd running
   ansible.builtin.systemd:
@@ -39,13 +23,13 @@
     enabled: true
     state: started
 
-- name: Configure Warewulf services (overlays, hosts, ssh keys — dhcp/tftp are disabled)
+- name: Configure provisioning services (dhcpd, tftp, hosts, ssh keys)
   ansible.builtin.command: wwctl configure --all
   changed_when: true
 
-- name: dnsmasq + warewulfd enabled and running (survive head reboot)
+- name: dhcpd + tftp enabled and running (survive head reboot)
   ansible.builtin.systemd:
     name: "{{ item }}"
     enabled: true
     state: started
-  loop: [dnsmasq, warewulfd]
+  loop: [dhcpd, tftp.socket]
