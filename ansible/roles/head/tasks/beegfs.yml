@@ -1,0 +1,70 @@
+---
+- name: BeeGFS repo
+  ansible.builtin.get_url:
+    url: "{{ beegfs_repo_url }}"
+    dest: /etc/yum.repos.d/beegfs.repo
+    mode: "0644"
+
+- name: BeeGFS mgmtd + tools (+client bits for the head mount)
+  ansible.builtin.dnf:
+    name: [beegfs-mgmtd, beegfs-utils, beegfs-client, beegfs-helperd, kernel-devel, gcc, make]
+    state: present
+
+- name: Connection auth secret (all beegfs services require it)
+  ansible.builtin.template:
+    src: connauthfile.j2
+    dest: /etc/beegfs/connauthfile
+    mode: "0400"
+
+- name: Initialize mgmtd store
+  ansible.builtin.command: /opt/beegfs/sbin/beegfs-setup-mgmtd -p /var/lib/beegfs/mgmtd
+  args:
+    creates: /var/lib/beegfs/mgmtd/format.conf
+
+- name: Point services at the connauth file
+  ansible.builtin.lineinfile:
+    path: "/etc/beegfs/{{ item }}"
+    regexp: '^connAuthFile\s*='
+    line: "connAuthFile = /etc/beegfs/connauthfile"
+  loop: [beegfs-mgmtd.conf, beegfs-client.conf, beegfs-helperd.conf]
+
+- name: mgmtd running
+  ansible.builtin.systemd:
+    name: beegfs-mgmtd
+    enabled: true
+    state: started
+
+# ---- Client side: only once the storage tier exists (Task 18 flips the var) ----
+- name: Configure head as beegfs client
+  ansible.builtin.command: "/opt/beegfs/sbin/beegfs-setup-client -m {{ head_ip }}"
+  args:
+    creates: /etc/beegfs/beegfs-mounts.conf.bak
+  when: beegfs_storage_ready | bool
+
+- name: Mountpoint config
+  ansible.builtin.copy:
+    dest: /etc/beegfs/beegfs-mounts.conf
+    content: "/mnt/beegfs /etc/beegfs/beegfs-client.conf\n"
+    mode: "0644"
+  when: beegfs_storage_ready | bool
+
+- name: helperd + client running
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [beegfs-helperd, beegfs-client]
+  when: beegfs_storage_ready | bool
+
+- name: Bind shared trees over local paths (head)
+  ansible.posix.mount:
+    src: "/mnt/beegfs/{{ item.sub }}"
+    path: "{{ item.path }}"
+    fstype: none
+    opts: bind,nofail,x-systemd.requires=beegfs-client.service
+    state: mounted
+  loop:
+    - { sub: home, path: /home }
+    - { sub: scratch, path: /scratch }
+    - { sub: opt-ohpc-pub, path: /opt/ohpc/pub }
+  when: beegfs_storage_ready | bool
