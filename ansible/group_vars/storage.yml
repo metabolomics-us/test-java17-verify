@@ -1,0 +1,5 @@
+---
+# BeeGFS numeric service IDs must be unique and stable per node
+beegfs_ids:
+  kvm-node-10: 1
+  kvm-node-11: 2
