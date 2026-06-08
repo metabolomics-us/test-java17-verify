@@ -1,0 +1,6 @@
+pool 2.rocky.pool.ntp.org iburst
+driftfile /var/lib/chrony/drift
+makestep 1.0 3
+rtcsync
+allow {{ cluster_subnet }}
+local stratum 10

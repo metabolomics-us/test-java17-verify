@@ -1,0 +1,13 @@
+---
+- name: Chrony server config (cluster time source — Munge needs sync)
+  ansible.builtin.template:
+    src: chrony-server.conf.j2
+    dest: /etc/chrony.conf
+    mode: "0644"
+  notify: restart chronyd
+
+- name: Chrony enabled
+  ansible.builtin.systemd:
+    name: chronyd
+    enabled: true
+    state: started

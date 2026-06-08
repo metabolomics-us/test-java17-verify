@@ -1,2 +1,3 @@
 ---
-# Populated in later tasks.
+- ansible.builtin.import_tasks: network.yml
+- ansible.builtin.import_tasks: chrony.yml

@@ -1,0 +1,9 @@
+---
+- name: restart chronyd
+  ansible.builtin.systemd: { name: chronyd, state: restarted }
+- name: restart slurmctld
+  ansible.builtin.systemd: { name: slurmctld, state: restarted }
+- name: restart slurmdbd
+  ansible.builtin.systemd: { name: slurmdbd, state: restarted }
+- name: restart mariadb
+  ansible.builtin.systemd: { name: mariadb, state: restarted }
