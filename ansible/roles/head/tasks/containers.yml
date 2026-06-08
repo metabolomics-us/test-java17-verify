@@ -11,6 +11,7 @@
     remote_src: true
     creates: /opt/aws/install
 
+# To upgrade AWS CLI: rm -rf /opt/aws/install /usr/local/bin/aws, then re-run (creates: guards skip otherwise).
 - name: Install AWS CLI
   ansible.builtin.command: /opt/aws/install --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli
   args:
