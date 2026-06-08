@@ -12,6 +12,8 @@
 #   GATEWAY=<cluster gw> ./scripts/ww-register-nodes.sh
 # Env: CSV=inventory/macs.csv  EXCLUDE="kvm-node-10 kvm-node-11 kvm-node-12"
 #      IMAGE=rocky9  DRY_RUN=1 (print wwctl commands instead of executing)
+# Re-running: `wwctl node add` errors on an already-registered node (set -e aborts).
+# Remove first (`wwctl node delete <name>`) or set EXCLUDE to skip done nodes.
 set -euo pipefail
 
 CSV="${CSV:-inventory/macs.csv}"
@@ -44,10 +46,13 @@ for n in nodes:
 EOF
 }
 
-parse_csv "$CSV" | while IFS=$'\t' read -r node nic pxe_mac; do
+mapfile -t rows < <(parse_csv "$CSV")
+for line in "${rows[@]}"; do
+  IFS=$'\t' read -r node nic pxe_mac <<< "$line"
   case " $EXCLUDE " in *" $node "*) continue ;; esac
 
   n=${node##*-}
+  [[ $n =~ ^[0-9]+$ ]] || { echo "WARN: cannot derive IP for $node — unexpected name format" >&2; continue; }
   ip="192.168.5.$((19 + n))"
 
   run wwctl node add "$node" \

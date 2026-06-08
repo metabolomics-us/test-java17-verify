@@ -43,6 +43,7 @@ check_not "head node-12 never registered" 'wwctl node add kvm-node-12' "$OUT"
 check_not "MAC-less node-7 not registered" 'wwctl node add kvm-node-7' "$OUT"
 check "node-7 skip is reported" 'kvm-node-7.*skip' "$TMP/err.txt"
 check_not "non-proposed NIC rows ignored" 'ens2f1' "$OUT"
+check_not "multi-IP comma not leaked into wwctl args" '10\.0\.0\.5' "$OUT"
 
 # gateway is mandatory
 if CSV="$TMP/macs.csv" DRY_RUN=1 "$DIR/ww-register-nodes.sh" >/dev/null 2>&1; then
