@@ -14,6 +14,8 @@
   ansible.builtin.template:
     src: connauthfile.j2
     dest: /etc/beegfs/connauthfile
+    owner: root
+    group: root
     mode: "0400"
 
 - name: Initialize mgmtd store
