@@ -1,0 +1,77 @@
+---
+- name: EPEL + OpenHPC release
+  ansible.builtin.dnf:
+    name:
+      - epel-release
+      - "{{ ohpc_release_rpm }}"
+    state: present
+    disable_gpg_check: true
+
+- name: OpenHPC server stack (slurmctld, slurmdbd, munge) + dev toolchain for users
+  ansible.builtin.dnf:
+    name:
+      - ohpc-base
+      - ohpc-slurm-server
+      - lmod-ohpc
+      - gnu13-compilers-ohpc
+      - openmpi5-pmix-gnu13-ohpc
+    state: present
+
+- name: Generate munge key (authority for the whole cluster)
+  ansible.builtin.command: /usr/sbin/mungekey --create --keyfile=/etc/munge/munge.key
+  args:
+    creates: /etc/munge/munge.key
+
+- name: Munge key permissions
+  ansible.builtin.file:
+    path: /etc/munge/munge.key
+    owner: munge
+    group: munge
+    mode: "0400"
+
+- name: Munge running
+  ansible.builtin.systemd:
+    name: munge
+    enabled: true
+    state: started
+
+- name: Slurm dirs
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: slurm
+    group: slurm
+    mode: "0755"
+  loop: [/var/spool/slurmctld, /var/log/slurm]
+
+- name: slurm.conf / cgroup.conf / job_container.conf
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/slurm/{{ item }}"
+    mode: "0644"
+  loop: [slurm.conf, cgroup.conf, job_container.conf]
+  notify: restart slurmctld
+
+- name: slurmdbd.conf (0600, owner slurm — slurmdbd refuses otherwise)
+  ansible.builtin.template:
+    src: slurmdbd.conf.j2
+    dest: /etc/slurm/slurmdbd.conf
+    owner: slurm
+    group: slurm
+    mode: "0600"
+  notify: restart slurmdbd
+
+- name: slurmdbd then slurmctld running
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [slurmdbd, slurmctld]
+
+- name: Register cluster in slurmdbd accounting (idempotent — day-one accounting)
+  ansible.builtin.command: "sacctmgr --immediate add cluster {{ cluster_name }}"
+  register: sacctmgr_addcluster
+  changed_when: "'already exists' not in sacctmgr_addcluster.stdout"
+  failed_when:
+    - sacctmgr_addcluster.rc != 0
+    - "'already exists' not in sacctmgr_addcluster.stdout"

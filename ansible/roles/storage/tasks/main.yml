@@ -1,0 +1,121 @@
+---
+- name: Chrony client (sync to head)
+  ansible.builtin.template:
+    src: chrony-client.conf.j2
+    dest: /etc/chrony.conf
+    mode: "0644"
+  notify: restart chronyd
+
+- name: BeeGFS repo
+  ansible.builtin.get_url:
+    url: "{{ beegfs_repo_url }}"
+    dest: /etc/yum.repos.d/beegfs.repo
+    mode: "0644"
+
+- name: BeeGFS meta + storage + client
+  ansible.builtin.dnf:
+    name: [beegfs-meta, beegfs-storage, beegfs-utils, beegfs-client, beegfs-helperd,
+           kernel-devel, gcc, make]
+    state: present
+
+# ---- NVMe layout (spec §5.3): p1 meta 100GiB ext4, p2 storage rest xfs ----
+- name: GPT label on nvme0n1 (only when disk is unpartitioned — guards against data loss on rerun)
+  community.general.parted:
+    device: /dev/nvme0n1
+    label: gpt
+    state: present
+  when: ansible_devices.nvme0n1.partitions | default({}) | length == 0
+
+- name: Partition nvme0n1 — meta (p1, 100GiB ext4 metadata)
+  community.general.parted:
+    device: /dev/nvme0n1
+    number: 1
+    state: present
+    part_start: 0%
+    part_end: 100GiB
+
+- name: Partition nvme0n1 — storage (p2, rest, xfs)
+  community.general.parted:
+    device: /dev/nvme0n1
+    number: 2
+    state: present
+    part_start: 100GiB
+    part_end: 100%
+
+- name: Filesystems (non-destructive if already formatted)
+  community.general.filesystem:
+    dev: "{{ item.dev }}"
+    fstype: "{{ item.fs }}"
+  loop:
+    - { dev: /dev/nvme0n1p1, fs: ext4 }   # ext4 recommended for beegfs metadata
+    - { dev: /dev/nvme0n1p2, fs: xfs }
+
+- name: Mounts
+  ansible.posix.mount:
+    src: "{{ item.dev }}"
+    path: "{{ item.path }}"
+    fstype: "{{ item.fs }}"
+    opts: noatime
+    state: mounted
+  loop:
+    - { dev: /dev/nvme0n1p1, path: /data/beegfs/meta, fs: ext4 }
+    - { dev: /dev/nvme0n1p2, path: /data/beegfs/storage, fs: xfs }
+
+- name: Connection auth secret
+  ansible.builtin.template:
+    src: connauthfile.j2
+    dest: /etc/beegfs/connauthfile
+    owner: root
+    group: root
+    mode: "0400"
+
+- name: Initialize meta service
+  ansible.builtin.command: >
+    /opt/beegfs/sbin/beegfs-setup-meta -p /data/beegfs/meta
+    -s {{ beegfs_ids[inventory_hostname] }} -m {{ head_ip }}
+  args:
+    creates: /data/beegfs/meta/format.conf
+
+- name: Initialize storage service (target id = <node-id>01)
+  ansible.builtin.command: >
+    /opt/beegfs/sbin/beegfs-setup-storage -p /data/beegfs/storage
+    -s {{ beegfs_ids[inventory_hostname] }}
+    -i {{ beegfs_ids[inventory_hostname] }}01 -m {{ head_ip }}
+  args:
+    creates: /data/beegfs/storage/format.conf
+
+- name: Point services at the connauth file
+  ansible.builtin.lineinfile:
+    path: "/etc/beegfs/{{ item }}"
+    regexp: '^connAuthFile\s*='
+    line: "connAuthFile = /etc/beegfs/connauthfile"
+  loop: [beegfs-meta.conf, beegfs-storage.conf, beegfs-client.conf, beegfs-helperd.conf]
+
+- name: meta + storage running
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [beegfs-meta, beegfs-storage]
+
+# Storage nodes are also clients (spec §5.1)
+- name: Configure as beegfs client
+  ansible.builtin.command: "/opt/beegfs/sbin/beegfs-setup-client -m {{ head_ip }}"
+  args:
+    creates: /etc/beegfs/beegfs-mounts.conf.bak
+  when: beegfs_storage_ready | bool
+
+- name: Mountpoint config
+  ansible.builtin.copy:
+    dest: /etc/beegfs/beegfs-mounts.conf
+    content: "/mnt/beegfs /etc/beegfs/beegfs-client.conf\n"
+    mode: "0644"
+  when: beegfs_storage_ready | bool
+
+- name: helperd + client running
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [beegfs-helperd, beegfs-client]
+  when: beegfs_storage_ready | bool

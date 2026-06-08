@@ -1,0 +1,29 @@
+---
+- name: Public uplink eno1 (campus VLAN) — static
+  community.general.nmcli:
+    conn_name: eno1-public
+    ifname: eno1
+    type: ethernet
+    ip4: "{{ head_public_ip }}"
+    gw4: "{{ head_public_gateway }}"
+    dns4: "{{ cluster_dns | join(',') }}"
+    state: present
+    autoconnect: true
+  when: head_public_ip | length > 0
+
+- name: Cluster NIC eno2 in trusted firewalld zone (PXE/DHCP/TFTP/slurm/beegfs)
+  ansible.posix.firewalld:
+    zone: trusted
+    interface: eno2
+    permanent: true
+    immediate: true
+    state: enabled
+
+- name: Public NIC eno1 in public zone (ssh only)
+  ansible.posix.firewalld:
+    zone: public
+    interface: eno1
+    permanent: true
+    immediate: true
+    state: enabled
+  when: head_public_ip | length > 0

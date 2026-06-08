@@ -1,0 +1,49 @@
+---
+- name: MariaDB server
+  ansible.builtin.dnf:
+    name:
+      - mariadb-server
+      - python3-PyMySQL
+    state: present
+
+- name: MariaDB tuning for slurmdbd
+  ansible.builtin.template:
+    src: slurmdbd-mariadb.cnf.j2
+    dest: /etc/my.cnf.d/slurmdbd.cnf
+    mode: "0644"
+  notify: restart mariadb
+
+- name: MariaDB running
+  ansible.builtin.systemd:
+    name: mariadb
+    enabled: true
+    state: started
+
+- name: Accounting database
+  community.mysql.mysql_db:
+    name: slurm_acct_db
+    state: present
+    login_unix_socket: /var/lib/mysql/mysql.sock
+
+- name: Slurm DB user
+  community.mysql.mysql_user:
+    name: slurm
+    host: localhost
+    password: "{{ vault_slurmdbd_db_password }}"
+    update_password: on_create
+    priv: "slurm_acct_db.*:ALL"
+    state: present
+    login_unix_socket: /var/lib/mysql/mysql.sock
+
+- name: Remove anonymous MariaDB users
+  community.mysql.mysql_user:
+    name: ''
+    host_all: true
+    state: absent
+    login_unix_socket: /var/lib/mysql/mysql.sock
+
+- name: Remove test database
+  community.mysql.mysql_db:
+    name: test
+    state: absent
+    login_unix_socket: /var/lib/mysql/mysql.sock

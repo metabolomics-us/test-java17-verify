@@ -1,0 +1,8 @@
+---
+- ansible.builtin.import_tasks: network.yml
+- ansible.builtin.import_tasks: chrony.yml
+- ansible.builtin.import_tasks: mariadb.yml
+- ansible.builtin.import_tasks: slurm.yml
+- ansible.builtin.import_tasks: warewulf.yml
+- ansible.builtin.import_tasks: beegfs.yml
+- ansible.builtin.import_tasks: containers.yml

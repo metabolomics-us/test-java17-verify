@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# ecr-login — refresh the ~12h ECR token for apptainer pulls (spec §5.5).
+# Token lands in $HOME/.apptainer — /home is on BeeGFS, so one login on the
+# head is visible to every compute node. Re-run when pulls start failing,
+# or from cron: 0 */8 * * * /usr/local/bin/ecr-login
+set -euo pipefail
+[ -r /etc/profile.d/ecr.sh ] && . /etc/profile.d/ecr.sh
+: "${ECR_ACCOUNT:?ECR_ACCOUNT unset — fill ecr_account_id in ansible group_vars}"
+: "${ECR_REGION:?ECR_REGION unset — fill ecr_region in ansible group_vars}"
+aws ecr get-login-password --region "$ECR_REGION" |
+  apptainer registry login --username AWS --password-stdin \
+    "docker://${ECR_ACCOUNT}.dkr.ecr.${ECR_REGION}.amazonaws.com"
+echo "ECR token refreshed for ${ECR_ACCOUNT}/${ECR_REGION} (valid ~12h)"

@@ -1,0 +1,43 @@
+---
+- name: Set hostname
+  ansible.builtin.hostname:
+    name: "{{ inventory_hostname }}"
+
+- name: Cluster /etc/hosts
+  ansible.builtin.template:
+    src: hosts.j2
+    dest: /etc/hosts
+    mode: "0644"
+
+- name: Base packages
+  ansible.builtin.dnf:
+    name: [chrony, vim-enhanced, tmux, git, tar, lsof, python3-libselinux]
+    state: present
+
+- name: SELinux permissive (OpenHPC/Warewulf reference posture)
+  ansible.posix.selinux:
+    policy: targeted
+    state: permissive
+
+- name: Cluster groups
+  ansible.builtin.group:
+    name: "{{ item.name }}"
+    gid: "{{ item.uid }}"
+  loop: "{{ cluster_users }}"
+
+- name: Cluster users (fixed uid/gid so BeeGFS files agree across nodes)
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    uid: "{{ item.uid }}"
+    group: "{{ item.name }}"
+    comment: "{{ item.comment | default('') }}"
+    shell: /bin/bash
+    home_mode: "0700"
+  loop: "{{ cluster_users }}"
+
+- name: Authorized keys
+  ansible.posix.authorized_key:
+    user: "{{ item.name }}"
+    key: "{{ item.pubkey }}"
+  loop: "{{ cluster_users }}"
+  when: item.pubkey is defined and item.pubkey | length > 0
