@@ -6,7 +6,7 @@
     type: ethernet
     ip4: "{{ head_public_ip }}"
     gw4: "{{ head_public_gateway }}"
-    dns4: "{{ cluster_dns }}"
+    dns4: "{{ cluster_dns | join(',') }}"
     state: present
     autoconnect: true
   when: head_public_ip | length > 0
