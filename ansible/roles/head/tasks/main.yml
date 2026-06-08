@@ -2,3 +2,4 @@
 - ansible.builtin.import_tasks: network.yml
 - ansible.builtin.import_tasks: chrony.yml
 - ansible.builtin.import_tasks: mariadb.yml
+- ansible.builtin.import_tasks: slurm.yml

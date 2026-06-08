@@ -1,0 +1,38 @@
+# {{ ansible_managed }} — single source of truth; compute nodes fetch it via configless slurmd
+ClusterName={{ cluster_name }}
+SlurmctldHost=kvm-node-12({{ head_ip }})
+SlurmctldParameters=enable_configless
+AuthType=auth/munge
+SlurmUser=slurm
+StateSaveLocation=/var/spool/slurmctld
+SlurmdSpoolDir=/var/spool/slurmd
+ReturnToService=2
+RebootProgram=/usr/sbin/reboot
+
+# Scheduling / enforcement
+SelectType=select/cons_tres
+SelectTypeParameters=CR_Core_Memory
+ProctrackType=proctrack/cgroup
+TaskPlugin=task/affinity,task/cgroup
+JobAcctGatherType=jobacct_gather/cgroup
+JobContainerType=job_container/tmpfs
+PrologFlags=contain
+MpiDefault=pmix
+TmpFS=/scratch/local
+
+# Accounting (spec: slurmdbd day one)
+AccountingStorageType=accounting_storage/slurmdbd
+AccountingStorageHost=kvm-node-12
+JobAcctGatherFrequency=30
+
+SlurmctldLogFile=/var/log/slurm/slurmctld.log
+SlurmdLogFile=/var/log/slurm/slurmd.log
+
+# ---- Nodes (RealMemory conservative; true values from `slurmd -C` in Task 17) ----
+NodeName=kvm-node-[1,3-6,8] Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=57000 TmpDisk=900000 Feature=g7
+NodeName=kvm-node-9 Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=245000 TmpDisk=1800000 Feature=bigmem
+
+# ---- Partitions (spec §5.4) ----
+PartitionName=compute Nodes=kvm-node-[1,3-6,8],kvm-node-9 Default=YES MaxTime=7-00:00:00 State=UP
+PartitionName=mpi Nodes=kvm-node-[1,3-6,8] OverSubscribe=EXCLUSIVE MaxTime=2-00:00:00 State=UP
+PartitionName=bigmem Nodes=kvm-node-9 MaxTime=7-00:00:00 State=UP
