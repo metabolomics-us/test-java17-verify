@@ -8,6 +8,10 @@ Record every captured value **in this file and in `ansible/group_vars/all/main.y
 - [ ] Campus uplink plan for kvm-node-12 eno1 (IP/prefix/gw on 128.120.143.0/24,
       from lab IT): `head_public_ip = ______`, `head_public_gateway = ______`
 - [ ] Back up anything still wanted from the old swarm nodes (spec says clean slate — confirm).
+- [ ] In each kickstart, fill the `%pre` guard MAC: head uses `0c:c4:7a:6b:70:db`
+      (already set); each storage copy sets `FILL_GUARD_MAC` = that node's 10G MAC
+      (node-10 `0c:c4:7a:78:a4:b7`, node-11 `0c:c4:7a:7c:35:5d`). The guard halts
+      the installer **before any disk wipe** if booted on the wrong machine.
 
 ## B. Storage nodes (kvm-node-10/11) — ✅ DONE 2026-06-04 (inventory re-collection)
 - [x] X540 10G ports identified and cabled (verified 10000Mb/s links):
@@ -59,3 +63,38 @@ Record every captured value **in this file and in `ansible/group_vars/all/main.y
 - [ ] Confirm `deny unknown-clients;` is in the RENDERED `/etc/dhcp/dhcpd.conf` (not just .ww):
       `grep deny /etc/dhcp/dhcpd.conf`
 - [ ] Confirm dhcpd enabled for reboot survival: `systemctl is-enabled dhcpd`
+
+## H. Blast-radius verification — PROVE targeting before any destructive step
+
+Phase 1 touches hardware three ways; verify each is scoped before running it.
+
+### H.1 Single DHCP authority on 192.168.5.0/24 (before starting Warewulf dhcpd)
+- [ ] From a node on the subnet, confirm **nothing else** already answers DHCP:
+      `sudo nmap --script broadcast-dhcp-discover -e <iface>` — expect no rogue server
+      (or `sudo tcpdump -ni <iface> udp port 67 or 68` while another box PXE-boots —
+      only the head should reply once it's up). A second DHCP server on the subnet
+      is the one thing that can hand cluster nodes the wrong boot/lease.
+
+### H.2 Kickstart wipes the RIGHT box (before booting any installer)
+- [ ] The `%pre` guard is the machine-side net: it aborts the install (no `clearpart`)
+      unless the expected provisioning-NIC MAC is present. Confirm each kickstart's
+      `EXPECT=` MAC matches the machine you're about to boot (`grep EXPECT= <ks>`).
+- [ ] Procedural double-check: you are physically booting the installer USB / iLO
+      virtual media on the intended chassis (the guard catches mistakes, but verify anyway).
+- [ ] `ignoredisk --only-use=` scopes which disks; confirm it lists only the OS disk(s)
+      for that role (head: `sda,sdb`; storage: `sda`) — the data NVMe must NOT be listed.
+
+### H.3 Warewulf provisions ONLY registered nodes (after head is up, before PXE-booting compute)
+- [ ] Dry-run the registration and eyeball every IP/MAC/NIC before the real run:
+      `DRY_RUN=1 GATEWAY=<gw> ./scripts/ww-register-nodes.sh`
+- [ ] After the real run: `wwctl node list -a` shows exactly the 10 known nodes with
+      correct IPs (`.20 .22 .23 .24 .25 .27 .28 .29 .30 .31`) and burned-in MACs.
+- [ ] `grep -c '^host ' /etc/dhcp/dhcpd.conf` equals the number of registered nodes,
+      and `grep deny /etc/dhcp/dhcpd.conf` shows `deny unknown-clients;` — so an
+      unregistered machine PXE-booting on the subnet gets **no lease, no image**.
+
+### H.4 Ansible touches ONLY the 3 stateful nodes (before `ansible-playbook site.yml`)
+- [ ] `cd ansible && ansible all --list-hosts` → exactly `kvm-node-10/11/12` (3 hosts).
+- [ ] `ansible all -m ping` → 3 SUCCESS, no more. Inventory pins each by IP, so a
+      name-resolution mistake can't redirect it. Use `--limit head` / `--limit storage`
+      to stage the rollout one tier at a time.

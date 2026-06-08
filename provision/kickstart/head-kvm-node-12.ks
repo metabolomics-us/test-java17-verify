@@ -13,6 +13,20 @@ firewall --enabled --ssh
 selinux --permissive
 services --enabled=sshd,chronyd
 
+# SAFETY GUARD — runs before any partitioning; halts the install (no disk wipe)
+# unless this machine carries kvm-node-12's provisioning NIC MAC. Turns
+# "wipes whatever box you booted" into "refuses to wipe the wrong box".
+%pre --erroronfail --log=/tmp/ks-guard.log
+EXPECT="0c:c4:7a:6b:70:db"   # kvm-node-12 eno2 (see inventory/macs.csv)
+if ! grep -qix "$EXPECT" /sys/class/net/*/address; then
+  echo "FATAL: NIC MAC $EXPECT not present — this kickstart is for kvm-node-12 ONLY."
+  echo "Refusing to partition/wipe this machine. MACs present:"
+  cat /sys/class/net/*/address
+  exit 1
+fi
+echo "Guard OK: $EXPECT present — proceeding with kvm-node-12 install."
+%end
+
 # Disks: sda(74G RAID vol)=OS, sdb(697G RAID vol)=/var/lib/warewulf, nvme untouched (spare)
 ignoredisk --only-use=sda,sdb
 zerombr
