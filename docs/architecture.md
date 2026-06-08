@@ -1,0 +1,252 @@
+# Cluster Architecture — How the Technologies Stack & Interact
+
+Visual companion to the design spec
+(`docs/superpowers/specs/2026-06-03-slurm-cluster-design.md`) and the
+implementation plan (`docs/superpowers/plans/2026-06-04-slurm-cluster-implementation.md`).
+All diagrams are Mermaid — they render inline on GitHub.
+
+- [1. Physical & network topology](#1-physical--network-topology)
+- [2. Software stack per node role](#2-software-stack-per-node-role)
+- [3. Provisioning & boot flow (Warewulf)](#3-provisioning--boot-flow-warewulf)
+- [4. Shared storage — BeeGFS HA](#4-shared-storage--beegfs-ha)
+- [5. Scheduling & control plane (Slurm)](#5-scheduling--control-plane-slurm)
+- [6. The one-image maintenance model](#6-the-one-image-maintenance-model)
+- [7. Config management split](#7-config-management-split)
+
+---
+
+## 1. Physical & network topology
+
+Two networks: the existing **`192.168.5.0/24`** cluster fabric (untagged, 10G on the
+data-plane nodes) and the **campus VLAN** reached only through the head node's `eno1`
+uplink. `dhcpd` on the head answers **known node MACs only**.
+
+```mermaid
+flowchart TB
+  internet["Internet · AWS ECR<br/>(container images, package mirrors)"]
+  campus["Campus VLAN<br/>128.120.143.0/24"]
+  gw["Existing gateway<br/>(compute default egress)"]
+
+  subgraph cluster["Cluster network — 192.168.5.0/24 · untagged · 10G data plane"]
+    direction TB
+    head["<b>kvm-node-12 — HEAD / login</b><br/>1G NICs + HW RAID (only non-10G box)<br/>Warewulf · slurmctld · slurmdbd + MariaDB<br/>munge authority · beegfs-mgmtd · chrony source"]
+    subgraph storage["Storage tier — dedicated, HA"]
+      direction LR
+      s10["<b>kvm-node-10</b><br/>R308 · 1TB NVMe · dual 10G<br/>beegfs-meta + beegfs-storage"]
+      s11["<b>kvm-node-11</b><br/>R308 · 1TB NVMe · dual 10G<br/>beegfs-meta + beegfs-storage"]
+    end
+    compute["<b>7× COMPUTE</b><br/>kvm-node-1,3,4,5,6,8 (HP G7)  +  kvm-node-9 (fat: 252GB RAM, 3.6TB SSD)<br/>slurmd · munge · Apptainer · BeeGFS client<br/>node-7 rejoins here when revived"]
+  end
+
+  internet --- campus
+  campus -->|"eno1 uplink: SSH in · ECR pulls · mirrors"| head
+  head -.->|"NAT — fallback only"| gw
+  compute -->|"default route"| gw
+  s10 <-->|"buddy mirror (no SPOF for data)"| s11
+  head -. "PXE: DHCP + TFTP + HTTP/iPXE" .-> compute
+  compute -->|"BeeGFS client mounts"| storage
+  head -->|"beegfs-mgmtd registry"| storage
+```
+
+---
+
+## 2. Software stack per node role
+
+Each role is a vertical stack — top = workload, bottom = bare metal. The compute
+stack is **one golden image**; the head and storage stacks are **Ansible-managed**.
+
+```mermaid
+flowchart TB
+  subgraph H["HEAD — kvm-node-12 (stateful, Ansible)"]
+    direction TB
+    h1["Warewulf 4 · Slurm control · BeeGFS mgmtd · ECR/Apptainer login"]
+    h2["slurmctld · slurmdbd → MariaDB · munge (key authority) · chrony server"]
+    h3["dhcpd · tftp · HTTP/iPXE image store"]
+    h4["Rocky Linux 9 (kickstart install on HW RAID)"]
+    h5["Bare metal · 1G NICs · HW RAID + NVMe"]
+    h1 --> h2 --> h3 --> h4 --> h5
+  end
+
+  subgraph C["COMPUTE — 7 nodes (stateless, golden image)"]
+    direction TB
+    c1["User jobs · MPI ranks · Apptainer (docker://ECR)"]
+    c2["OpenMPI 5 + PMIx + UCX · Lmod<br/>(loaded from shared /opt/ohpc/pub)"]
+    c3["slurmd (configless → head) · munge · cgroups enforcement"]
+    c4["BeeGFS client (kmod baked in) · chrony client"]
+    c5["Rocky 9 golden image — tmpfs root (OpenHPC chroot)"]
+    c6["Local NVMe → 16GiB swap + /scratch/local · 10G PXE NIC"]
+    c1 --> c2 --> c3 --> c4 --> c5 --> c6
+  end
+
+  subgraph S["STORAGE — kvm-node-10/11 (stateful, Ansible)"]
+    direction TB
+    s1["beegfs-meta + beegfs-storage (buddy-mirrored pair)"]
+    s2["BeeGFS client · chrony client · munge-independent (own connauth)"]
+    s3["XFS storage target + ext4 metadata target"]
+    s4["Rocky Linux 9 (kickstart install)"]
+    s5["Bare metal · 1TB NVMe · dual 10G (X540)"]
+    s1 --> s2 --> s3 --> s4 --> s5
+  end
+```
+
+**Cross-cutting glue (every node):** `munge` shared-secret auth (head + compute),
+`chrony` time sync to the head (Munge requires tight clocks), and the BeeGFS
+`connauthfile` secret (all BeeGFS services).
+
+---
+
+## 3. Provisioning & boot flow (Warewulf)
+
+A compute node holds **no persistent OS** — it PXE-boots the one image every time.
+`slurmd` is **configless**: it fetches `slurm.conf` / `cgroup.conf` /
+`job_container.conf` from `slurmctld` at startup.
+
+```mermaid
+sequenceDiagram
+    participant N as Compute node (bare metal)
+    participant D as Head — dhcpd (known MACs only)
+    participant T as Head — TFTP / iPXE
+    participant W as Head — warewulfd (image + overlays)
+    participant CT as Head — slurmctld
+    participant B as Storage — BeeGFS
+
+    N->>D: PXE DHCPDISCOVER (burned-in MAC)
+    D-->>N: fixed IP 192.168.5.(19+N) + iPXE boot
+    N->>T: fetch iPXE / kernel
+    N->>W: fetch golden image (tmpfs root) + node overlay
+    Note over N: ignition lays down swap + /scratch/local on local NVMe
+    N->>N: boot Rocky 9 in RAM · start munge, chrony, beegfs-client
+    N->>CT: slurmd --conf-server HEAD → pull slurm.conf et al.
+    N->>B: mount /home /scratch /opt/ohpc/pub
+    CT-->>N: node registered → appears "idle" in sinfo
+```
+
+---
+
+## 4. Shared storage — BeeGFS HA
+
+One namespace serves `/home`, `/scratch`, and `/opt/ohpc/pub`. **Buddy mirroring**
+across the two storage nodes means losing a whole node keeps the filesystem online.
+
+```mermaid
+flowchart TB
+  mgmtd["beegfs-mgmtd<br/>(registry / management)<br/>on HEAD — lightweight"]
+
+  subgraph mirror["Buddy-mirrored storage tier"]
+    direction LR
+    subgraph n10["kvm-node-10"]
+      m10["beegfs-meta #1"]
+      st10["beegfs-storage #101"]
+    end
+    subgraph n11["kvm-node-11"]
+      m11["beegfs-meta #2"]
+      st11["beegfs-storage #201"]
+    end
+    m10 <-->|"meta buddy group"| m11
+    st10 <-->|"storage buddy group<br/>(files stripe + replicate)"| st11
+  end
+
+  clients["BeeGFS clients<br/>(all 7 compute + head)<br/>kmod baked into the image"]
+
+  mgmtd -. "registers targets" .-> mirror
+  clients -->|"single mount → /mnt/beegfs<br/>bind: /home /scratch /opt/ohpc/pub"| mirror
+
+  note["Throughput: files stripe across both targets (parallel BW)<br/>Capacity: ~1TB usable mirrored day one · grows additively, no migration<br/>Per-job fast scratch stays node-local at /scratch/local"]
+  mirror -.- note
+```
+
+---
+
+## 5. Scheduling & control plane (Slurm)
+
+`slurmctld` schedules; `slurmdbd` + MariaDB record accounting from day one; `munge`
+authenticates every RPC. Three overlapping partitions target different hardware.
+
+```mermaid
+flowchart TB
+  user["User on head (login/submit)"]
+
+  subgraph ctl["Control plane — HEAD (kvm-node-12)"]
+    direction TB
+    ctld["slurmctld (scheduler)"]
+    dbd["slurmdbd → MariaDB<br/>(accounting · sacctmgr)"]
+    munge["munge (shared-secret auth)"]
+    ctld <--> dbd
+    ctld --- munge
+  end
+
+  subgraph parts["Partitions (overlap intentional)"]
+    direction TB
+    pc["<b>compute</b> (default)<br/>all 7 nodes · array/pipeline jobs"]
+    pm["<b>mpi</b><br/>6 identical G7 · --exclusive · tightly-coupled"]
+    pb["<b>bigmem</b><br/>kvm-node-9 only · 252GB RAM jobs"]
+  end
+
+  nodes["slurmd on each compute node<br/>cgroups (cores/mem) · PMIx launch · job_container/tmpfs"]
+
+  user -->|"sbatch / srun"| ctld
+  ctld -->|"munge-authenticated dispatch"| nodes
+  ctld --- parts
+  parts --- nodes
+  nodes -->|"job records"| dbd
+```
+
+---
+
+## 6. The one-image maintenance model
+
+The payoff: **manage one OS image, not eleven machines.**
+
+```mermaid
+flowchart LR
+  edit["Edit the ONE Warewulf<br/>container chroot<br/>(dnf install / update)"]
+  build["wwctl container build"]
+  reboot["scontrol reboot<br/>nextstate=resume"]
+  fleet["All 7 compute nodes<br/>come back identical"]
+  edit --> build --> reboot --> fleet
+
+  ans["Ansible playbook<br/>(site.yml in git)"]
+  stateful["3 stateful nodes<br/>head + 2 storage<br/>reproducible / rebuildable"]
+  ans --> stateful
+
+  addnode["Rack new node →<br/>register MAC → PXE"]
+  joins["Joins as compute<br/>(a non-event)"]
+  addnode --> joins
+```
+
+| Operation | Mechanism | Per-node SSH? |
+|-----------|-----------|---------------|
+| Patch/add software to compute | edit image → `wwctl container build` → reboot | No |
+| Change head/storage config | `ansible-playbook site.yml` (in git) | No (Ansible) |
+| Add a compute node | register MAC in Warewulf → PXE boot | No |
+| Add storage capacity | Ansible + BeeGFS target add → rebalance | No |
+| Compute node hardware failure | reprovision identically (cattle, not pets) | No |
+
+---
+
+## 7. Config management split
+
+Two regimes, by node statefulness:
+
+```mermaid
+flowchart TB
+  subgraph git["This git repo"]
+    direction LR
+    ans["ansible/ — roles: common · head · storage"]
+    img["scripts/ww-build-image.sh — golden image"]
+    reg["scripts/ww-register-nodes.sh — MAC→node map"]
+    ks["provision/kickstart/ — Rocky 9 installers"]
+  end
+
+  ans -->|"declarative, idempotent"| stateful["HEAD + 2 STORAGE<br/>(stateful, persistent OS)"]
+  ks -->|"first OS install"| stateful
+  img -->|"one chroot → all"| computeimg["COMPUTE golden image"]
+  reg -->|"PXE identity"| computenodes["7 COMPUTE nodes<br/>(stateless, image-booted)"]
+  computeimg --> computenodes
+```
+
+**Rule of thumb:** stateful nodes are **Ansible** (3 machines kept reproducible);
+compute nodes are **Warewulf** (one image, booted N times). Secrets
+(`vault_slurmdbd_db_password`, `vault_beegfs_conn_auth`) live in an
+ansible-vault file; the munge key and BeeGFS connauth are distributed into the
+image at build time.
