@@ -15,8 +15,10 @@ Run after Task 21 setup; record output snippets under each drill.
 `sbatch validation/jobs/hello-array.sbatch` → `sacct -j <id> | grep -c COMPLETED` ≥ 16. Result: ____
 
 ## 4. MPI job
-On head: `module load gnu13 openmpi5 && make -C validation/src && cp validation/src/mpi_hello /scratch/$USER/`
-`sbatch validation/jobs/mpi-hello.sbatch` → output has `rank 0/24` … on **two distinct hostnames**. Result: ____
+1. Build + stage the binary (on head): `module load gnu13 openmpi5 && make -C validation/src && cp validation/src/mpi_hello /scratch/$USER/`
+2. Submit: `sbatch validation/jobs/mpi-hello.sbatch`
+3. Check: output has `rank 0/24` … on **two distinct hostnames**.
+Result: ____
 
 ## 5. Container job
 `ecr-login && sbatch validation/jobs/ecr-pull.sbatch` → `apptainer inspect` output present. Result: ____
@@ -27,7 +29,7 @@ On head: `module load gnu13 openmpi5 && make -C validation/src && cp validation/
 
 ## 7. Storage throughput
 `sbatch validation/jobs/beegfs-throughput.sbatch` → sum of 4 concurrent streams
-meaningfully exceeds one stream run alone (striping works). Result: ____
+meaningfully exceeds one stream run alone (striping works). If the job fails with "Invalid argument", O_DIRECT is unsupported on this BeeGFS client build — drop `oflag=direct` from the sbatch and resubmit. Check the `node:` lines across the output files to confirm tasks spread across nodes. Result: ____
 
 ## 8. Storage HA failover (the no-SPOF proof)
 1. Start a long writer job: `srun -p compute bash -c 'dd if=/dev/zero of=/scratch/$USER/ha.dat bs=1M count=20000 conv=fsync'`
