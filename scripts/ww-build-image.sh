@@ -29,21 +29,21 @@ write(){ local p="$1"; local c; c="$(cat)"
 run wwctl container import "docker://ghcr.io/warewulf/warewulf-rockylinux:9" "$IMAGE" || true
 
 # 2. Repos inside the chroot (EPEL, OpenHPC, BeeGFS — beegfs repo copied from head)
-run wwctl container exec "$IMAGE" bash -c "dnf -y install epel-release && dnf -y install ${OHPC_RPM}"
+run wwctl container exec "$IMAGE" /bin/bash -c "dnf -y install epel-release && dnf -y install ${OHPC_RPM}"
 run cp /etc/yum.repos.d/beegfs.repo "${CHROOT}/etc/yum.repos.d/beegfs.repo"
 
 # 3. Packages: kernel + slurm client (configless) + lmod + apptainer + beegfs client + chrony
 #    MPI toolchain (gnu13/openmpi5/ucx) is NOT baked in — it arrives via the shared
 #    /opt/ohpc/pub (BeeGFS), same tree the head installs. Lmod in the image reads it.
-run wwctl container exec "$IMAGE" dnf -y install \
+run wwctl container exec "$IMAGE" /usr/bin/dnf -y install \
   kernel ohpc-base-compute ohpc-slurm-client lmod-ohpc chrony apptainer \
   beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make
 
 # 4. Cluster auth + identity
 run cp /etc/munge/munge.key "${CHROOT}/etc/munge/munge.key"
-run wwctl container exec "$IMAGE" bash -c "chown munge:munge /etc/munge/munge.key && chmod 0400 /etc/munge/munge.key"
+run wwctl container exec "$IMAGE" /bin/bash -c "chown munge:munge /etc/munge/munge.key && chmod 0400 /etc/munge/munge.key"
 run cp /etc/beegfs/connauthfile "${CHROOT}/etc/beegfs/connauthfile"
-run wwctl container exec "$IMAGE" chmod 0400 /etc/beegfs/connauthfile
+run wwctl container exec "$IMAGE" /usr/bin/chmod 0400 /etc/beegfs/connauthfile
 
 # 5. Configless slurmd -> head
 write /etc/sysconfig/slurmd <<EOF
@@ -65,7 +65,7 @@ EOF
 
 # 7. BeeGFS client config + mounts (units tolerate the storage tier being down)
 run wwctl container exec "$IMAGE" /opt/beegfs/sbin/beegfs-setup-client -m "$HEAD_IP"
-run wwctl container exec "$IMAGE" bash -c "sed -i 's|^connAuthFile.*|connAuthFile = /etc/beegfs/connauthfile|' /etc/beegfs/beegfs-client.conf /etc/beegfs/beegfs-helperd.conf"
+run wwctl container exec "$IMAGE" /bin/bash -c "sed -i 's|^connAuthFile.*|connAuthFile = /etc/beegfs/connauthfile|' /etc/beegfs/beegfs-client.conf /etc/beegfs/beegfs-helperd.conf"
 write /etc/beegfs/beegfs-mounts.conf <<EOF
 /mnt/beegfs /etc/beegfs/beegfs-client.conf
 EOF
@@ -86,11 +86,11 @@ WantedBy=multi-user.target
 EOF
 done
 # bind-mount targets must exist in the image or the .mount units fail to activate
-run wwctl container exec "$IMAGE" mkdir -p /home /scratch /opt/ohpc/pub
+run wwctl container exec "$IMAGE" /usr/bin/mkdir -p /home /scratch /opt/ohpc/pub
 
 # 8. Build beegfs kernel module against the IMAGE kernel (not the head's),
 #    then disable on-boot autobuild so nodes never need gcc at runtime.
-run wwctl container exec "$IMAGE" bash -c '
+run wwctl container exec "$IMAGE" /bin/bash -c '
   KVER=$(rpm -q kernel --qf "%{VERSION}-%{RELEASE}.%{ARCH}\n" | sort -V | tail -1)
   make -j -C /opt/beegfs/src/client/client_module_7/build KDIR=/usr/src/kernels/$KVER || exit 1
   install -D /opt/beegfs/src/client/client_module_7/build/beegfs.ko \
@@ -99,7 +99,7 @@ run wwctl container exec "$IMAGE" bash -c '
   sed -i "s/^buildEnabled.*/buildEnabled=false/" /etc/beegfs/beegfs-client-autobuild.conf || true'
 
 # 9. Services
-run wwctl container exec "$IMAGE" bash -c 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client home.mount scratch.mount opt-ohpc-pub.mount; systemctl disable firewalld 2>/dev/null || true'
+run wwctl container exec "$IMAGE" /bin/bash -c 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client home.mount scratch.mount opt-ohpc-pub.mount; systemctl disable firewalld 2>/dev/null || true'
 
 # 10. Users (from head /etc/passwd — created by ansible) then final build
 run wwctl container syncuser --write "$IMAGE"
