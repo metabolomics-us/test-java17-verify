@@ -53,6 +53,62 @@ part /var/lib/warewulf --fstype=xfs --grow --ondisk=sdb
 %packages
 @^minimal-environment
 chrony
+nmstate
+%end
+
+# First-boot network: the head's real layout is the 10G card (ens1f0=campus,
+# ens1f1=cluster), not the 1G eno2 used during install. Apply it once on first
+# boot via nmstate (NM isn't running in %post, so we can't apply here directly).
+# Mirrors provision/nmstate/head-kvm-node-12.yml and the Ansible head role.
+%post
+mkdir -p /etc/nmstate
+cat > /etc/nmstate/head.yml <<'NMEOF'
+dns-resolver:
+  config:
+    search:
+      - server.fiehnlab.ucdavis.edu
+    server:
+      - 128.120.136.129
+      - 128.120.136.133
+      - 128.120.136.134
+routes:
+  config:
+    - destination: 0.0.0.0/0
+      next-hop-address: 128.120.143.1
+      next-hop-interface: ens1f0
+interfaces:
+  - name: ens1f0
+    type: ethernet
+    state: up
+    ipv4: {enabled: true, dhcp: false, address: [{ip: 128.120.143.172, prefix-length: 24}]}
+    ipv6: {enabled: false}
+  - name: ens1f1
+    type: ethernet
+    state: up
+    ipv4: {enabled: true, dhcp: false, address: [{ip: 192.168.5.31, prefix-length: 24}]}
+    ipv6: {enabled: false}
+  - name: eno2
+    type: ethernet
+    state: down
+  - name: eno1
+    type: ethernet
+    state: down
+NMEOF
+cat > /etc/systemd/system/head-netstate.service <<'SVCEOF'
+[Unit]
+Description=Apply head nmstate network on first boot
+After=NetworkManager.service
+Wants=NetworkManager.service
+ConditionPathExists=/etc/nmstate/head.yml
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nmstatectl apply /etc/nmstate/head.yml
+ExecStartPost=/bin/rm -f /etc/nmstate/head.yml
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+SVCEOF
+systemctl enable head-netstate.service
 %end
 
 reboot

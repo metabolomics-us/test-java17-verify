@@ -1,29 +1,35 @@
 ---
-- name: Public uplink eno1 (campus VLAN) — static
-  community.general.nmcli:
-    conn_name: eno1-public
-    ifname: eno1
-    type: ethernet
-    ip4: "{{ head_public_ip }}"
-    gw4: "{{ head_public_gateway }}"
-    dns4: "{{ cluster_dns | join(',') }}"
+# Head networking is declarative via nmstate (Rocky-native). The head has a 2-port
+# 10G card: ens1f1 = cluster fabric (head_ip), ens1f0 = campus uplink (default route).
+# The 1G onboard NICs (eno1/eno2) are disabled. See provision/nmstate/ + memory.
+- name: nmstate present
+  ansible.builtin.dnf:
+    name: nmstate
     state: present
-    autoconnect: true
-  when: head_public_ip | length > 0
 
-- name: Cluster NIC eno2 in trusted firewalld zone (PXE/DHCP/TFTP/slurm/beegfs)
+- name: Render head network desired-state
+  ansible.builtin.template:
+    src: head-nmstate.yml.j2
+    dest: /etc/nmstate/head.yml
+    mode: "0644"
+
+- name: Apply network state (idempotent — re-applying the same state is a no-op)
+  ansible.builtin.command: nmstatectl apply /etc/nmstate/head.yml
+  register: nmstate_apply
+  changed_when: "'No changes' not in (nmstate_apply.stdout | default(''))"
+
+- name: Cluster NIC in trusted firewalld zone (PXE/proxyDHCP/TFTP/slurm/beegfs)
   ansible.posix.firewalld:
     zone: trusted
-    interface: eno2
+    interface: "{{ head_cluster_nic }}"
     permanent: true
     immediate: true
     state: enabled
 
-- name: Public NIC eno1 in public zone (ssh only)
+- name: Campus NIC in public firewalld zone (ssh in only)
   ansible.posix.firewalld:
     zone: public
-    interface: eno1
+    interface: "{{ head_campus_nic }}"
     permanent: true
     immediate: true
     state: enabled
-  when: head_public_ip | length > 0

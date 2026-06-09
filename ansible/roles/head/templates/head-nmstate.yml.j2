@@ -1,0 +1,46 @@
+# {{ ansible_managed }}
+# Declarative head network (nmstate). Rendered from group_vars; applied by
+# roles/head/tasks/network.yml via `nmstatectl apply`. Mirrors the committed
+# reference at provision/nmstate/head-kvm-node-12.yml.
+---
+dns-resolver:
+  config:
+    search:
+      - {{ head_public_search }}
+    server:
+{% for s in head_public_dns %}
+      - {{ s }}
+{% endfor %}
+routes:
+  config:
+    - destination: 0.0.0.0/0
+      next-hop-address: {{ head_public_gateway }}
+      next-hop-interface: {{ head_campus_nic }}
+interfaces:
+  - name: {{ head_campus_nic }}
+    type: ethernet
+    state: up
+    ipv4:
+      enabled: true
+      dhcp: false
+      address:
+        - ip: {{ head_public_ip }}
+          prefix-length: {{ head_public_prefix }}
+    ipv6:
+      enabled: false
+  - name: {{ head_cluster_nic }}
+    type: ethernet
+    state: up
+    ipv4:
+      enabled: true
+      dhcp: false
+      address:
+        - ip: {{ head_ip }}
+          prefix-length: {{ cluster_prefix }}
+    ipv6:
+      enabled: false
+{% for nic in head_disabled_nics %}
+  - name: {{ nic }}
+    type: ethernet
+    state: down
+{% endfor %}
