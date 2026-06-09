@@ -5,15 +5,26 @@ cluster_name: fiehnlab
 cluster_subnet: 192.168.5.0/24
 cluster_netmask: 255.255.255.0
 cluster_network: 192.168.5.0   # network address (warewulf.conf); pairs with cluster_subnet
+cluster_prefix: 24
 head_ip: 192.168.5.31
 
-# ---- Filled in Task 15 (preflight) — site.yml asserts these are non-empty ----
-# Captured 2026-06-08 from live nodes kvm-node-1/-3 (pre-wipe): the 192.168.5.1
-# router is gateway + DNS + DHCP for the fabric, and resolves public repo/ECR names.
-cluster_gateway: "192.168.5.1"     # next-hop on the .5 fabric (proto dhcp default route)
-cluster_dns: ["192.168.5.1"]       # effective resolver; resolves openhpc/beegfs/amazonaws
-head_public_ip: ""         # kvm-node-12 eno1 on campus VLAN, e.g. 128.120.143.x/24 — from lab IT
-head_public_gateway: ""    # no assert guard — head/network.yml tasks skip when head_public_ip is empty
+# ---- Head NIC mapping (confirmed at hardware time 2026-06-09) ----
+# kvm-node-12 has a 2-port 10G card (i40e) the inventory missed. The cluster
+# fabric is the 10G side; the 1G onboard ports (eno1/eno2) are disabled.
+head_cluster_nic: ens1f1   # 10G -> head_ip on the cluster fabric (no default route)
+head_campus_nic: ens1f0    # 10G -> campus uplink (default route + DNS)
+head_disabled_nics: [eno1, eno2]
+
+# ---- Filled in Task 15 (preflight) — site.yml asserts cluster_gateway/dns non-empty ----
+# 192.168.5.1 router = gateway + DNS + DHCP for the fabric (captured 2026-06-08).
+cluster_gateway: "192.168.5.1"     # next-hop on the .5 fabric (compute/storage egress)
+cluster_dns: ["192.168.5.1"]       # cluster-side resolver; resolves openhpc/beegfs/amazonaws
+# Head campus uplink (the head's own default route + DNS), confirmed 2026-06-09:
+head_public_ip: "128.120.143.172"        # on head_campus_nic (ens1f0)
+head_public_prefix: 24
+head_public_gateway: "128.120.143.1"
+head_public_dns: ["128.120.136.129", "128.120.136.133", "128.120.136.134"]  # UC Davis campus
+head_public_search: server.fiehnlab.ucdavis.edu
 
 # Full node->IP map (spec §5.2: node-N -> 192.168.5.(19+N)); drives /etc/hosts
 cluster_nodes:
