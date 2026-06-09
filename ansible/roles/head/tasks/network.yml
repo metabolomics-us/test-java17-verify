@@ -13,10 +13,12 @@
     dest: /etc/nmstate/head.yml
     mode: "0644"
 
-- name: Apply network state (idempotent — re-applying the same state is a no-op)
+- name: Apply network state (declarative, idempotent, reboot-proven)
   ansible.builtin.command: nmstatectl apply /etc/nmstate/head.yml
-  register: nmstate_apply
-  changed_when: "'No changes' not in (nmstate_apply.stdout | default(''))"
+  # nmstatectl apply always exits 0 and prints the desired state whether or not it
+  # changed anything, so there's no reliable "changed" signal — and the apply is a
+  # no-op when state already matches. Report not-changed to keep --check runs honest.
+  changed_when: false
 
 - name: Cluster NIC in trusted firewalld zone (PXE/proxyDHCP/TFTP/slurm/beegfs)
   ansible.posix.firewalld:

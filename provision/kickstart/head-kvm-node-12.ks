@@ -103,7 +103,11 @@ ConditionPathExists=/etc/nmstate/head.yml
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/nmstatectl apply /etc/nmstate/head.yml
+# Only remove the state file once apply succeeded (ExecStartPost is skipped if
+# ExecStart fails), so a failed first-boot apply is retried on the next boot.
 ExecStartPost=/bin/rm -f /etc/nmstate/head.yml
+StandardOutput=journal
+StandardError=journal
 RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
