@@ -6,6 +6,9 @@ lang en_US.UTF-8
 keyboard us
 timezone America/Los_Angeles --utc
 rootpw --lock
+# Local admin account for console/recovery + sudo (root stays key-only SSH).
+# Password is SHA-512 hashed (plaintext "changeme" not committed) — CHANGE AFTER FIRST LOGIN.
+user --name=diego --groups=wheel --gecos="Diego Pedrosa" --iscrypted --password=$6$YkLgiqlV6PG0ZusV$nhuf7p8O/KVzzVcPnKwtqmS0z65/AbXb9vtsY66n5EEoc4ZMHdAttP5yFw9dgOJw89ncg5meWQ9KMYW/Ji5wc.
 # Filled 2026-06-09: dedicated cluster key (priv on workstation); gateway+DNS = .1 router
 sshkey --username=root "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOmSiTTnqe3Dpnzr/BJBtFZ9CvLZymmwXVbJge06pXEG fiehnlab-cluster-root 20260608"
 network --device=0c:c4:7a:6b:70:db --bootproto=static --ip=192.168.5.31 --netmask=255.255.255.0 --gateway=192.168.5.1 --nameserver=192.168.5.1 --hostname=kvm-node-12 --onboot=yes
