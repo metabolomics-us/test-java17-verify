@@ -23,7 +23,7 @@ run(){ if [ "${DRY_RUN:-0}" = "1" ]; then echo "$@"; else "$@"; fi; }
 # write <path-in-chroot> <<EOF ... — in dry-run, echo a marker line with the content
 write(){ local p="$1"; local c; c="$(cat)"
   if [ "${DRY_RUN:-0}" = "1" ]; then echo "WRITE ${CHROOT}${p}: ${c}"
-  else printf '%s\n' "$c" > "${CHROOT}${p}"; fi; }
+  else mkdir -p "$(dirname "${CHROOT}${p}")"; printf '%s\n' "$c" > "${CHROOT}${p}"; fi; }
 
 # 1. Base image
 run wwctl container import "docker://ghcr.io/warewulf/warewulf-rockylinux:9" "$IMAGE" || true
@@ -35,9 +35,10 @@ run cp /etc/yum.repos.d/beegfs.repo "${CHROOT}/etc/yum.repos.d/beegfs.repo"
 # 3. Packages: kernel + slurm client (configless) + lmod + apptainer + beegfs client + chrony
 #    MPI toolchain (gnu13/openmpi5/ucx) is NOT baked in — it arrives via the shared
 #    /opt/ohpc/pub (BeeGFS), same tree the head installs. Lmod in the image reads it.
-run wwctl container exec "$IMAGE" /bin/bash -c "dnf -y install kernel ohpc-base-compute ohpc-slurm-client lmod-ohpc chrony apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make"
+run wwctl container exec "$IMAGE" /bin/bash -c "dnf -y install kernel ohpc-base-compute ohpc-slurm-client munge lmod-ohpc chrony apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make"
 
 # 4. Cluster auth + identity
+run mkdir -p "${CHROOT}/etc/munge" "${CHROOT}/etc/beegfs"
 run cp /etc/munge/munge.key "${CHROOT}/etc/munge/munge.key"
 run wwctl container exec "$IMAGE" /bin/bash -c "chown munge:munge /etc/munge/munge.key && chmod 0400 /etc/munge/munge.key"
 run cp /etc/beegfs/connauthfile "${CHROOT}/etc/beegfs/connauthfile"
