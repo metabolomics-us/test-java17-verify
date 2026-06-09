@@ -37,10 +37,11 @@ echo "Guard OK: $EXPECT present — proceeding with kvm-node-12 install."
 ignoredisk --only-use=sda,sdb
 zerombr
 clearpart --all --initlabel --drives=sda,sdb
-# Install GRUB to sda's MBR explicitly — without this, anaconda left the boot drive
-# ambiguous across the two wiped disks and the box came up to a blank blinking cursor.
-bootloader --location=mbr --boot-drive=sda
-part biosboot --fstype=biosboot --size=1 --ondisk=sda
+# UEFI install (2026-06-09): firmware is in UEFI mode (F11 menu shows a UEFI EFI
+# Shell), so a Legacy/MBR install gave a blank blinking cursor. Use an EFI System
+# Partition; anaconda installs grub2-efi to it and adds the UEFI NVRAM boot entry.
+bootloader --boot-drive=sda
+part /boot/efi --fstype=efi --size=600 --ondisk=sda
 part /boot --fstype=xfs --size=1024 --ondisk=sda
 part swap --size=8192 --ondisk=sda
 part / --fstype=xfs --grow --ondisk=sda

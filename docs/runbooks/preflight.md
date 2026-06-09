@@ -44,9 +44,12 @@ Record every captured value **in this file and in `ansible/group_vars/all/main.y
 
 ## E. Head node (kvm-node-12)
 - [ ] Cable eno1 (`0c:c4:7a:6b:70:da`) to the campus/public VLAN.
-- [x] BIOS (legacy) mode confirmed from live inventory (no EFI partition on any node's
-      lsblk) — kickstart `biosboot` lines are correct as written. If a reinstalled BIOS
-      gets switched to UEFI later: swap `biosboot` for `part /boot/efi --fstype=efi --size=600`.
+- [x] CORRECTION 2026-06-09: kvm-node-12 firmware is **UEFI** (F11 boot menu shows a
+      "UEFI: Built-in EFI Shell" entry). The earlier "legacy" guess from the old Ubuntu
+      layout was wrong. A Legacy/MBR install gave a blank blinking cursor; head kickstart
+      now uses an **EFI System Partition** (`part /boot/efi`). **Boot the install media
+      via its `UEFI:` F11 entry** so anaconda performs a UEFI install. NOTE: storage
+      nodes (R308) likely need the same — verify their F11 menu before installing them.
 - [ ] Before serving the head kickstart: `ls -l /dev/disk/by-id/` on kvm-node-12 and
       confirm 74G MegaRAID vol = sda, 697G vol = sdb. If reversed, swap the
       `--ondisk`/`ignoredisk` targets in head-kvm-node-12.ks. Note: cluster name
