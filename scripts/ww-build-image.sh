@@ -35,15 +35,13 @@ run cp /etc/yum.repos.d/beegfs.repo "${CHROOT}/etc/yum.repos.d/beegfs.repo"
 # 3. Packages: kernel + slurm client (configless) + lmod + apptainer + beegfs client + chrony
 #    MPI toolchain (gnu13/openmpi5/ucx) is NOT baked in — it arrives via the shared
 #    /opt/ohpc/pub (BeeGFS), same tree the head installs. Lmod in the image reads it.
-run wwctl container exec "$IMAGE" /usr/bin/dnf -y install \
-  kernel ohpc-base-compute ohpc-slurm-client lmod-ohpc chrony apptainer \
-  beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make
+run wwctl container exec "$IMAGE" /bin/bash -c "dnf -y install kernel ohpc-base-compute ohpc-slurm-client lmod-ohpc chrony apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make"
 
 # 4. Cluster auth + identity
 run cp /etc/munge/munge.key "${CHROOT}/etc/munge/munge.key"
 run wwctl container exec "$IMAGE" /bin/bash -c "chown munge:munge /etc/munge/munge.key && chmod 0400 /etc/munge/munge.key"
 run cp /etc/beegfs/connauthfile "${CHROOT}/etc/beegfs/connauthfile"
-run wwctl container exec "$IMAGE" /usr/bin/chmod 0400 /etc/beegfs/connauthfile
+run wwctl container exec "$IMAGE" /bin/bash -c "chmod 0400 /etc/beegfs/connauthfile"
 
 # 5. Configless slurmd -> head
 write /etc/sysconfig/slurmd <<EOF
@@ -64,7 +62,7 @@ dns=none
 EOF
 
 # 7. BeeGFS client config + mounts (units tolerate the storage tier being down)
-run wwctl container exec "$IMAGE" /opt/beegfs/sbin/beegfs-setup-client -m "$HEAD_IP"
+run wwctl container exec "$IMAGE" /bin/bash -c "/opt/beegfs/sbin/beegfs-setup-client -m $HEAD_IP"
 run wwctl container exec "$IMAGE" /bin/bash -c "sed -i 's|^connAuthFile.*|connAuthFile = /etc/beegfs/connauthfile|' /etc/beegfs/beegfs-client.conf /etc/beegfs/beegfs-helperd.conf"
 write /etc/beegfs/beegfs-mounts.conf <<EOF
 /mnt/beegfs /etc/beegfs/beegfs-client.conf
@@ -86,7 +84,7 @@ WantedBy=multi-user.target
 EOF
 done
 # bind-mount targets must exist in the image or the .mount units fail to activate
-run wwctl container exec "$IMAGE" /usr/bin/mkdir -p /home /scratch /opt/ohpc/pub
+run wwctl container exec "$IMAGE" /bin/bash -c "mkdir -p /home /scratch /opt/ohpc/pub"
 
 # 8. Build beegfs kernel module against the IMAGE kernel (not the head's),
 #    then disable on-boot autobuild so nodes never need gcc at runtime.
