@@ -1,7 +1,9 @@
 # Slurm Cluster Design — Fiehnlab `kvm-node` Fleet
 
 **Date:** 2026-06-03 (rev. 2026-06-04: node roles assigned from hardware
-inventory; network/distro/identity decided — design complete)
+inventory; network/distro/identity decided — design complete;
+rev. 2026-06-09: head NIC layout corrected to 10G ens1f0/ens1f1 — inventory
+had missed the i40e add-in card, see §4 and §5.2 correction notes)
 **Status:** Approved design (pre-implementation)
 **Author:** Diego Pedrosa (dpedrosa@ucdavis.edu) with Claude
 
@@ -25,7 +27,9 @@ installation and updates.** The guiding principle: manage *one* OS image and
     DL360 G7 (12c/63 GB/1 TB NVMe/10G), two Silicon Mechanics R308.v6
     (16c/126 GB/1 TB NVMe/dual 10G), one Supermicro outlier `kvm-node-9`
     (12c/**252 GB**/2×1.8 TB + 2×232 GB SSD/10G bond), and one R335.v5
-    `kvm-node-12` (12c/126 GB/RAID HDD + 1 TB NVMe/**1G NICs only**).
+    `kvm-node-12` (12c/126 GB/RAID HDD + 1 TB NVMe/**1G NICs only** — *see
+    2026-06-09 correction: a 2-port 10G i40e add-in card was missed; the box
+    has 10G; onboard 1G eno1/eno2 are disabled*).
 - **Network:** We own the subnet/DHCP/switch → PXE/network-boot is available.
 - **Starting state:** Wipe & repurpose. The previous Docker Swarm workloads
   (MONA, binvestigate, splash, registry, etc.) are retired/moved off these
@@ -65,7 +69,7 @@ Rejected alternatives (recorded for posterity):
 | Package source | **OpenHPC 3.x** on **Rocky Linux 9** | Version-matched prebuilt Slurm/MPI RPMs — no compiling. Rocky over Alma: same ecosystem as Warewulf (CIQ), and the OpenHPC reference recipes use it |
 | Cluster network | **Reuse `192.168.5.0/24`**, node-N → `.19+N` (as today) | Zero recabling/renumbering; G7s already on it at 10G. The `.1` router owns DHCP (not ours) and reserves node IPs by MAC; head runs **proxyDHCP (dnsmasq)** for PXE boot info only — see §5.2 (rev. 2026-06-08). Old swarm VLANs (prod/test/dev/nvme/nas) are deleted with the wipe |
 | User identity | **Local users via Ansible** (in git) | Right size for a lab user list; no external auth dependency. LDAP/sssd migration path if the lab grows |
-| Head node | **`kvm-node-12`** | Only box with **1G NICs** — unfit for BeeGFS/MPI data paths; its hardware RAID suits the one stateful node. Head duties (PXE, `slurmctld`, `mgmtd`) don't need 10G |
+| Head node | **`kvm-node-12`** | Original rationale (2026-06-03): "only box with **1G NICs** — unfit for BeeGFS/MPI data paths; HW RAID suits the one stateful node." **CORRECTED 2026-06-09:** inventory had missed a 2-port 10G i40e add-in card (only the onboard I350 ports were visible under the old Ubuntu). kvm-node-12 actually has 10G; the "1G-only" rationale is superseded. It remains the head because its HW RAID and stateful-control suitability are unchanged. See §5.1 and §5.2 for the corrected NIC roles. |
 | Control-plane shape | Single head node (collapsed roles) | YAGNI for 11 nodes; HA path noted for later |
 | Container runtime | **Apptainer** (primary) | Unprivileged, MPI-friendly, pulls `docker://` from AWS ECR |
 | Shared FS | **BeeGFS with HA (buddy mirroring), day one** | Parallel throughput + no SPOF + capacity pooling; chosen over GlusterFS (legacy, weak at parallel I/O & small files) |
@@ -83,7 +87,7 @@ Rejected alternatives (recorded for posterity):
 
 | Role | Node(s) | Responsibilities |
 |------|---------|------------------|
-| **Head / login / provisioning** | **`kvm-node-12`** (1G-only NICs, hardware RAID) | Warewulf server (DHCP/TFTP/HTTP-iPXE + image store), `slurmctld`, `slurmdbd` + MariaDB, Munge key authority, **BeeGFS management daemon (`beegfs-mgmtd`)** (lightweight), chrony time source, user login/submit host |
+| **Head / login / provisioning** | **`kvm-node-12`** (2× 10G i40e add-in card + 1G onboard I350 disabled; hardware RAID) — *corrected 2026-06-09: originally recorded as "1G-only"* | Warewulf server (DHCP/TFTP/HTTP-iPXE + image store), `slurmctld`, `slurmdbd` + MariaDB, Munge key authority, **BeeGFS management daemon (`beegfs-mgmtd`)** (lightweight), chrony time source, user login/submit host |
 | **Storage** | **`kvm-node-10` + `kvm-node-11`** (identical R308.v6: 1 TB NVMe, dual 10G, 126 GB RAM) | BeeGFS **metadata (`beegfs-meta`) + storage (`beegfs-storage`)** services on the NVMe, configured as **buddy-mirror pairs** across the two nodes (symmetric → no stranded capacity); also BeeGFS clients |
 | **Compute** | **7 nodes**: `kvm-node-1,3,4,5,6,8` (G7) + **`kvm-node-9` (fat: 252 GB RAM, 3.6 TB SSD scratch)**; node-7 rejoins here if revived | PXE-boot the shared image, provisioned thin-on-disk; run `slurmd` + `munged`; **BeeGFS client** (kernel module baked into the image); local disk (1 TB NVMe on G7s; 2×1.8 TB SSD on node-9) exposed as node-local scratch |
 
@@ -114,11 +118,22 @@ Mitigation path (not built day one): add a backup `slurmctld` and relocate
   MACs receive a node profile/image) plus the kickstart `%pre` MAC guard.
 - **Old swarm VLANs** (`vlan.prod/test/dev/nvme/nas` + their bridges) are
   deleted with the wipe — the cluster uses the untagged subnet only.
-- **Uplink NIC** on `kvm-node-12` (head): cable its free `eno1` to the
-  campus/public VLAN (the range `br.public` uses today, 128.120.143.0/24)
-  for user SSH, registry pulls, and package mirrors. Compute nodes reach the
-  internet (for image builds / `apptainer pull`) via the head (NAT) only as
-  needed.
+- **Uplink NIC** on `kvm-node-12` (head): *(corrected 2026-06-09 — original
+  text said "cable eno1 to the campus VLAN"; that was wrong)* The campus
+  uplink is **`ens1f0` (10G, i40e add-in card)**: static IP
+  `128.120.143.172/24`, gateway `128.120.143.1`, campus DNS
+  `128.120.136.129/.133/.134`; this interface carries the **default route**.
+  The cluster-fabric interface is **`ens1f1` (10G)**: `192.168.5.31/24`
+  (`head_ip`), no default route — directly connected to the 10G cluster
+  fabric. Onboard `eno1`/`eno2` (1G I350) are **disabled**. Head networking
+  is managed declaratively with **nmstate** (Rocky-native); config lives at
+  `provision/nmstate/head-kvm-node-12.yml`, rendered and applied by the
+  Ansible head role. Connectivity serves user SSH, registry pulls, and
+  package mirrors. Compute nodes reach the internet (for image builds /
+  `apptainer pull`) via the head (NAT) only as needed.
+- **Subnet note:** `192.168.5.0/24` is physically split across a 1G switch
+  and a 10G switch (same subnet, two L2 segments); the cluster data plane
+  (BeeGFS/MPI) is the 10G side. proxyDHCP runs on `ens1f1`.
 - **Egress routing:** `192.168.5.0/24` already has a working gateway today
   (the nodes' current default route) — it **stays** as the compute nodes'
   egress path after the wipe. Head NAT (above) is the *fallback* only if
@@ -248,9 +263,11 @@ add storage nodes/targets, no migration.
     BeeGFS anyway.
 - **`kvm-node-7`:** unreachable; diagnose via iLO/physical check at build
   time (not a blocker).
-- **IP plan:** ✅ **decided** (2026-06-04) — reuse `192.168.5.0/24` with the
-  existing node-N → `.19+N` mapping; head uplink via `kvm-node-12 eno1` to
-  the campus VLAN (§5.2).
+- **IP plan:** ✅ **decided** (2026-06-04; corrected 2026-06-09) — reuse
+  `192.168.5.0/24` with the existing node-N → `.19+N` mapping; head campus
+  uplink is `ens1f0` (10G, `128.120.143.172/24`, gw `128.120.143.1`), head
+  cluster fabric is `ens1f1` (10G, `192.168.5.31/24`); onboard `eno1`/`eno2`
+  disabled (§5.2).
 - **Registry credentials:** AWS ECR access — region, account ID, and auth
   method (IAM role on head vs. access keys) for `aws ecr get-login-password`.
 - **User accounts source:** ✅ **decided** (2026-06-04) — local users defined
@@ -303,6 +320,8 @@ All design decisions are made (network scheme, Rocky 9, local identity —
   see `inventory/macs.md`).
 - Fix `kvm-node-10`'s 100 Mb link and cable both storage nodes' 10G X540
   ports (required for BeeGFS throughput).
-- Cable `kvm-node-12 eno1` to the campus/public VLAN (head uplink, §5.2).
+- ~~Cable `kvm-node-12 eno1` to the campus/public VLAN~~ — **DONE /
+  CORRECTED 2026-06-09:** campus uplink is `ens1f0` (10G), already cabled
+  and live at `128.120.143.172/24`; `eno1`/`eno2` are disabled (§5.2).
 - `kvm-node-7`: diagnose (iLO/physical) — rejoins as 8th compute node via
   Warewulf MAC registration when available.

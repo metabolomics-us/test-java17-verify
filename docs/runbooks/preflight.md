@@ -8,8 +8,10 @@ Record every captured value **in this file and in `ansible/group_vars/all/main.y
 - [x] `cluster_dns = [192.168.5.1]` — effective resolver on the fabric; verified it
       resolves repos.openhpc.community / www.beegfs.io / amazonaws.com. Filled in group_vars.
       (resolv.conf shows the 127.0.0.53 systemd-resolved stub; the real upstream is .1.)
-- [ ] Campus uplink plan for kvm-node-12 eno1 (IP/prefix/gw on 128.120.143.0/24,
-      from lab IT): `head_public_ip = ______`, `head_public_gateway = ______`
+- [x] Campus uplink for kvm-node-12 (2026-06-09): `ens1f0` (10G i40e) is live at
+      `128.120.143.172/24`, gateway `128.120.143.1`, DNS `128.120.136.129/.133/.134`.
+      (Original item said "eno1" — corrected; `eno1`/`eno2` are disabled. nmstate config
+      at `provision/nmstate/head-kvm-node-12.yml`.)
 - [ ] Back up anything still wanted from the old swarm nodes (spec says clean slate — confirm).
 - [ ] In each kickstart, fill the `%pre` guard MAC: head uses `0c:c4:7a:6b:70:db`
       (already set); each storage copy sets `FILL_GUARD_MAC` = that node's 10G MAC
@@ -43,7 +45,22 @@ Record every captured value **in this file and in `ansible/group_vars/all/main.y
       G7s: RBSU (F9) → Standard Boot Order. Old Ubuntu on local disk becomes unreachable dead weight.
 
 ## E. Head node (kvm-node-12)
-- [ ] Cable eno1 (`0c:c4:7a:6b:70:da`) to the campus/public VLAN.
+- [x] CORRECTION 2026-06-09: kvm-node-12 has a 2-port 10G i40e add-in card that the
+      original inventory missed (only the onboard I350 ports were seen under the old
+      Ubuntu). The real NIC roles are:
+      - **`ens1f0` (10G)** = campus uplink: `128.120.143.172/24`, gateway
+        `128.120.143.1`, campus DNS `128.120.136.129/.133/.134`. Carries the default
+        route. Already cabled and live — no action needed.
+      - **`ens1f1` (10G)** = cluster fabric: `192.168.5.31/24` (`head_ip`). No default
+        route. Directly connected to the 10G cluster fabric. proxyDHCP runs here.
+      - **`eno1` / `eno2` (1G onboard I350)** = **disabled**. The earlier "eno1 =
+        campus uplink, eno2 = cluster" assumption is wrong.
+      Head networking is managed declaratively with **nmstate** (Rocky-native; not
+      nmcli, not netplan). Config: `provision/nmstate/head-kvm-node-12.yml`, rendered
+      and applied by the Ansible head role.
+- ~~[ ] Cable eno1 (`0c:c4:7a:6b:70:da`) to the campus/public VLAN.~~ — **DONE /
+  SUPERSEDED 2026-06-09:** campus uplink is `ens1f0` (10G), already cabled and live
+  at `128.120.143.172/24`. `eno1`/`eno2` are disabled.
 - [x] CORRECTION 2026-06-09: kvm-node-12 firmware is **UEFI** (F11 boot menu shows a
       "UEFI: Built-in EFI Shell" entry). The earlier "legacy" guess from the old Ubuntu
       layout was wrong. A Legacy/MBR install gave a blank blinking cursor; head kickstart

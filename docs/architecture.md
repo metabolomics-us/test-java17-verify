@@ -18,9 +18,15 @@ All diagrams are Mermaid — they render inline on GitHub.
 ## 1. Physical & network topology
 
 Two networks: the existing **`192.168.5.0/24`** cluster fabric (untagged, 10G on the
-data-plane nodes) and the **campus VLAN** reached only through the head node's `eno1`
-uplink. The subnet's DHCP/gateway/DNS is the `192.168.5.1` router (not ours); the head
-runs **proxyDHCP** (boot info only) so PXE works without controlling that DHCP server.
+data-plane nodes) and the **campus VLAN** reached through the head node's `ens1f0`
+uplink (`128.120.143.172/24`). The subnet's DHCP/gateway/DNS is the `192.168.5.1`
+router (not ours); the head runs **proxyDHCP** (boot info only) on `ens1f1` so PXE
+works without controlling that DHCP server.
+
+> **Correction 2026-06-09:** the head (`kvm-node-12`) has a 2-port 10G i40e add-in
+> card that the original inventory missed (only the onboard I350 ports were seen under
+> the old Ubuntu). `ens1f0` is the campus uplink and `ens1f1` is the cluster-fabric
+> interface; onboard `eno1`/`eno2` (1G) are disabled. See also design spec §4 and §5.2.
 
 ```mermaid
 flowchart TB
@@ -30,7 +36,7 @@ flowchart TB
 
   subgraph cluster["Cluster network — 192.168.5.0/24 · untagged · 10G data plane"]
     direction TB
-    head["<b>kvm-node-12 — HEAD / login</b><br/>2× 1G NICs (Intel I350, only non-10G box) + HW RAID<br/>eno2 → cluster fabric · eno1 → campus uplink<br/>Warewulf · slurmctld · slurmdbd + MariaDB<br/>munge authority · beegfs-mgmtd · chrony source"]
+    head["<b>kvm-node-12 — HEAD / login</b><br/>2× 10G i40e (ens1f1 → cluster fabric · ens1f0 → campus uplink 128.120.143.172)<br/>1G eno1/eno2 disabled · HW RAID · nmstate-managed<br/>Warewulf · slurmctld · slurmdbd + MariaDB<br/>munge authority · beegfs-mgmtd · chrony source"]
     subgraph storage["Storage tier — dedicated, HA"]
       direction LR
       s10["<b>kvm-node-10</b><br/>R308 · 1TB NVMe · dual 10G<br/>beegfs-meta + beegfs-storage"]
@@ -40,7 +46,7 @@ flowchart TB
   end
 
   internet --- campus
-  campus -->|"eno1 uplink: SSH in · ECR pulls · mirrors"| head
+  campus -->|"ens1f0 uplink (10G): SSH in · ECR pulls · mirrors"| head
   head -.->|"NAT — fallback only"| gw
   compute -->|"default route"| gw
   s10 <-->|"buddy mirror (no SPOF for data)"| s11
@@ -65,7 +71,7 @@ flowchart TB
     h2["slurmctld · slurmdbd → MariaDB · munge (key authority) · chrony server"]
     h3["dnsmasq proxyDHCP · TFTP (iPXE) · warewulfd HTTP image store"]
     h4["Rocky Linux 9 (kickstart install on HW RAID)"]
-    h5["Bare metal · 2× 1G NICs (I350: eno1 uplink + eno2 cluster) · HW RAID + NVMe"]
+    h5["Bare metal · 2× 10G i40e (ens1f0 campus uplink · ens1f1 cluster fabric) · 1G eno1/eno2 disabled · HW RAID + NVMe"]
     h1 --> h2 --> h3 --> h4 --> h5
   end
 
