@@ -1,0 +1,52 @@
+# nmstate declarative network state for the head node (kvm-node-12), Rocky 9.
+# Apply: nmstatectl apply provision/nmstate/head-kvm-node-12.yml
+# (use --no-commit --timeout 120 then `nmstatectl commit` for a safe, auto-rollback apply)
+#
+# NIC roles (confirmed at hardware time 2026-06-09):
+#   ens1f0 (10G) = campus uplink  -> 128.120.143.172/24, default route
+#   ens1f1 (10G) = cluster fabric -> 192.168.5.31/24, no default (directly-connected)
+#   eno2   (1G)  = disabled (cluster moved to 10G)
+#   eno1   (1G)  = disabled (uncabled)
+---
+dns-resolver:
+  config:
+    search:
+      - server.fiehnlab.ucdavis.edu
+    server:
+      - 128.120.136.129
+      - 128.120.136.133
+      - 128.120.136.134
+routes:
+  config:
+    - destination: 0.0.0.0/0
+      next-hop-address: 128.120.143.1
+      next-hop-interface: ens1f0
+interfaces:
+  - name: ens1f0
+    type: ethernet
+    state: up
+    ipv4:
+      enabled: true
+      dhcp: false
+      address:
+        - ip: 128.120.143.172
+          prefix-length: 24
+    ipv6:
+      enabled: false
+  - name: ens1f1
+    type: ethernet
+    state: up
+    ipv4:
+      enabled: true
+      dhcp: false
+      address:
+        - ip: 192.168.5.31
+          prefix-length: 24
+    ipv6:
+      enabled: false
+  - name: eno2
+    type: ethernet
+    state: down
+  - name: eno1
+    type: ethernet
+    state: down
