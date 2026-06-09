@@ -1,14 +1,14 @@
 # Rocky 9 — head node kvm-node-12 (Warewulf/slurmctld/slurmdbd/beegfs-mgmtd)
-# Serve from workstation:  python3 -m http.server 8000
-# At installer boot prompt: inst.ks=http://<workstation-ip>:8000/provision/kickstart/head-kvm-node-12.ks
+# Serve from workstation (on br5 = 192.168.5.254):  python3 -m http.server 8000
+# At installer boot prompt: inst.ks=http://192.168.5.254:8000/provision/kickstart/head-kvm-node-12.ks
 text
 lang en_US.UTF-8
 keyboard us
 timezone America/Los_Angeles --utc
 rootpw --lock
-# FILL-IN (Task 15/16): root pubkey, gateway, nameserver
-sshkey --username=root "FILL_ROOT_SSH_PUBKEY"
-network --device=0c:c4:7a:6b:70:db --bootproto=static --ip=192.168.5.31 --netmask=255.255.255.0 --gateway=FILL_GATEWAY --nameserver=FILL_DNS --hostname=kvm-node-12 --onboot=yes
+# Filled 2026-06-09: dedicated cluster key (priv on workstation); gateway+DNS = .1 router
+sshkey --username=root "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOmSiTTnqe3Dpnzr/BJBtFZ9CvLZymmwXVbJge06pXEG fiehnlab-cluster-root 20260608"
+network --device=0c:c4:7a:6b:70:db --bootproto=static --ip=192.168.5.31 --netmask=255.255.255.0 --gateway=192.168.5.1 --nameserver=192.168.5.1 --hostname=kvm-node-12 --onboot=yes
 firewall --enabled --ssh
 selinux --permissive
 services --enabled=sshd,chronyd

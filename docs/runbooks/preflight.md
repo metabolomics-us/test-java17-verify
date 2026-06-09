@@ -25,15 +25,18 @@ Record every captured value **in this file and in `ansible/group_vars/all/main.y
       NOTE: node-10's short-name DNS record died with the old eno2 lease —
       reach it by IP (192.168.5.29) until the cluster /etc/hosts scheme lands.
 
-## C. kvm-node-9 (fat compute)
-- [ ] Confirm BIOS PXE NIC: enter BIOS/iLO, check which NIC has PXE enabled; or PXE-boot it
-      once with the head's dnsmasq proxyDHCP running and watch `journalctl -u dnsmasq -f`
-      for the MAC (the config sets `log-dhcp`).
-      If it differs from `enp7s0f0` / `00:25:90:4f:51:0c`: correct `inventory/macs.csv`
-      (proposed row) and re-run `scripts/test-ww-register-nodes.sh`.
-      (Head node must be installed with dnsmasq running — section E + Task 16 — before
-      the PXE-probe method works; the BIOS-inspection method works any time.)
-      Confirmed MAC = ______
+## C. kvm-node-9 (fat compute) — ✅ DONE 2026-06-09
+- [x] PXE enabled on ALL four I350 ports in BIOS (operator). Rescan confirmed all four
+      `enp7s0f0..f3` up + cabled (carrier) + bonded; permanent MACs `00:25:90:4f:51:0c`
+      / `:0d` / `:0e` / `:0f`. The registered provisioning MAC `enp7s0f0` =
+      **`00:25:90:4f:51:0c`** (lowest port → expected BIOS first-PXE) is correct in
+      `inventory/macs.csv`; no change needed.
+- [ ] PXE-time safety net (Task 19): when node-9 first PXE-boots, watch
+      `journalctl -u dnsmasq -f` on the head. If the DISCOVER MAC is `:0d/:0e/:0f`
+      instead of `:0c`, add that MAC to node-9's Warewulf record (or re-register) —
+      30-second fix, warewulfd matches the booting MAC.
+- Note: node-9's 10G port (`enp2s0`, `00:1b:21:bf:02:7c`) is **not cabled** — it will
+      run BeeGFS/MPI over the bonded 4×1G until its 10G is cabled (not a blocker).
 
 ## D. All compute nodes (1,3,4,5,6,8,9)
 - [ ] Set BIOS boot order: **PXE (on the provisioning NIC) first**, disk second.
