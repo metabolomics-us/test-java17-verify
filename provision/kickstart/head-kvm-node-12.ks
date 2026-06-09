@@ -1,6 +1,6 @@
 # Rocky 9 — head node kvm-node-12 (Warewulf/slurmctld/slurmdbd/beegfs-mgmtd)
-# Serve from workstation (on br5 = 192.168.5.254):  python3 -m http.server 8000
-# At installer boot prompt: inst.ks=http://192.168.5.254:8000/provision/kickstart/head-kvm-node-12.ks
+# Serve from workstation (on br5, dynamic — confirm IP with `ip -o -4 addr show br5`): python3 -m http.server 8000
+# At installer boot prompt: inst.ks=http://<workstation-br5-ip>:8000/provision/kickstart/head-kvm-node-12.ks
 text
 lang en_US.UTF-8
 keyboard us
@@ -9,6 +9,12 @@ rootpw --lock
 # Filled 2026-06-09: dedicated cluster key (priv on workstation); gateway+DNS = .1 router
 sshkey --username=root "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOmSiTTnqe3Dpnzr/BJBtFZ9CvLZymmwXVbJge06pXEG fiehnlab-cluster-root 20260608"
 network --device=0c:c4:7a:6b:70:db --bootproto=static --ip=192.168.5.31 --netmask=255.255.255.0 --gateway=192.168.5.1 --nameserver=192.168.5.1 --hostname=kvm-node-12 --onboot=yes
+
+# Install source over the network (works from a boot/minimal ISO too; reaches the
+# internet via the .1 router). If booting the FULL DVD instead, these are harmless.
+url --url="https://dl.rockylinux.org/pub/rocky/9/BaseOS/x86_64/os/"
+repo --name="AppStream" --baseurl="https://dl.rockylinux.org/pub/rocky/9/AppStream/x86_64/os/"
+
 firewall --enabled --ssh
 selinux --permissive
 services --enabled=sshd,chronyd
@@ -31,6 +37,9 @@ echo "Guard OK: $EXPECT present — proceeding with kvm-node-12 install."
 ignoredisk --only-use=sda,sdb
 zerombr
 clearpart --all --initlabel --drives=sda,sdb
+# Install GRUB to sda's MBR explicitly — without this, anaconda left the boot drive
+# ambiguous across the two wiped disks and the box came up to a blank blinking cursor.
+bootloader --location=mbr --boot-drive=sda
 part biosboot --fstype=biosboot --size=1 --ondisk=sda
 part /boot --fstype=xfs --size=1024 --ondisk=sda
 part swap --size=8192 --ondisk=sda
