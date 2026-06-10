@@ -3,6 +3,12 @@
 # ww-build-image.sh — build the single golden compute image (spec §5.6 payoff).
 # Runs on the head node as root. Idempotent: re-running re-applies configs and rebuilds.
 #
+# Warewulf 4.7 (OpenHPC): image rootfs lives at /srv/warewulf/chroots/<name>/rootfs.
+# Packages install with `dnf --installroot` from the head (which already has the
+# EPEL/OpenHPC/BeeGFS repos) — NOT `wwctl image exec`, which runs with --build and
+# masks the inner command's exit code, so a failed `dnf install` looks successful
+# and the image is never populated.
+#
 # Usage:  HEAD_IP=192.168.5.31 DNS="x.x.x.x[ y.y.y.y]" ./scripts/ww-build-image.sh
 # Env:    IMAGE=rocky9  DRY_RUN=1 (print instead of execute)
 set -euo pipefail
@@ -10,7 +16,6 @@ set -euo pipefail
 IMAGE="${IMAGE:-rocky9}"
 : "${HEAD_IP:?set HEAD_IP (cluster IP of kvm-node-12)}"
 : "${DNS:?set DNS (space-separated resolvers, from preflight)}"
-OHPC_RPM="${OHPC_RPM:-https://repos.openhpc.community/OpenHPC/3/EL_9/x86_64/ohpc-release-3-1.el9.x86_64.rpm}"
 CHROOT="/srv/warewulf/chroots/${IMAGE}/rootfs"   # Warewulf 4.7 (OpenHPC) image rootfs path
 
 # On a real run the head must already have these (head Ansible: Task 8 munge, Task 10 connauth)
@@ -24,32 +29,46 @@ run(){ if [ "${DRY_RUN:-0}" = "1" ]; then echo "$@"; else "$@"; fi; }
 write(){ local p="$1"; local c; c="$(cat)"
   if [ "${DRY_RUN:-0}" = "1" ]; then echo "WRITE ${CHROOT}${p}: ${c}"
   else mkdir -p "$(dirname "${CHROOT}${p}")"; printf '%s\n' "$c" > "${CHROOT}${p}"; fi; }
+# inchroot CMD — run a command inside the image via chroot (real exit code, unlike wwctl exec)
+inchroot(){ run chroot "$CHROOT" /bin/bash -c "$1"; }
 
-# 1. Base image
-run wwctl container import "docker://ghcr.io/warewulf/warewulf-rockylinux:9" "$IMAGE" || true
+# Bind-mount kernel filesystems so package scriptlets and the kmod build behave.
+# Torn down on EXIT and explicitly before the wwctl build (never packed into the image).
+unmount_chroot(){ for m in dev/pts dev sys proc; do
+  if [ "${DRY_RUN:-0}" = "1" ]; then echo "umount ${CHROOT}/${m}"
+  elif mountpoint -q "${CHROOT}/${m}"; then umount "${CHROOT}/${m}" || true; fi; done; }
+trap unmount_chroot EXIT
+mount_chroot(){ for m in proc sys dev dev/pts; do run mkdir -p "${CHROOT}/${m}"; done
+  run mount -t proc  proc     "${CHROOT}/proc"
+  run mount -t sysfs sys      "${CHROOT}/sys"
+  run mount --bind   /dev     "${CHROOT}/dev"
+  run mount --bind   /dev/pts "${CHROOT}/dev/pts"; }
 
-# 2. Repos inside the chroot (EPEL, OpenHPC, BeeGFS — beegfs repo copied from head)
-run wwctl container exec "$IMAGE" /bin/bash -c "dnf -y install epel-release && dnf -y install ${OHPC_RPM}"
-run cp /etc/yum.repos.d/beegfs.repo "${CHROOT}/etc/yum.repos.d/beegfs.repo"
+# 1. Base image (populates the rootfs from the OCI image)
+run wwctl image import "docker://ghcr.io/warewulf/warewulf-rockylinux:9" "$IMAGE" || true
 
-# 3. Packages: kernel + slurm client (configless) + lmod + apptainer + beegfs client + chrony
+# 2. Packages installed from the head's repos straight into the rootfs.
+#    slurm-slurmd-ohpc = the slurmd daemon (NOT ohpc-slurm-client, submission-only).
 #    MPI toolchain (gnu13/openmpi5/ucx) is NOT baked in — it arrives via the shared
 #    /opt/ohpc/pub (BeeGFS), same tree the head installs. Lmod in the image reads it.
-run wwctl container exec "$IMAGE" /bin/bash -c "dnf -y install kernel ohpc-base-compute ohpc-slurm-client munge lmod-ohpc chrony apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make"
+mount_chroot
+run dnf --installroot="$CHROOT" --releasever=9 -y install \
+  kernel ohpc-base-compute slurm-slurmd-ohpc munge lmod-ohpc chrony \
+  apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make
 
-# 4. Cluster auth + identity
+# 3. Cluster auth + identity
 run mkdir -p "${CHROOT}/etc/munge" "${CHROOT}/etc/beegfs"
 run cp /etc/munge/munge.key "${CHROOT}/etc/munge/munge.key"
-run wwctl container exec "$IMAGE" /bin/bash -c "chown munge:munge /etc/munge/munge.key && chmod 0400 /etc/munge/munge.key"
+inchroot "chown munge:munge /etc/munge/munge.key && chmod 0400 /etc/munge/munge.key"
 run cp /etc/beegfs/connauthfile "${CHROOT}/etc/beegfs/connauthfile"
-run wwctl container exec "$IMAGE" /bin/bash -c "chmod 0400 /etc/beegfs/connauthfile"
+inchroot "chmod 0400 /etc/beegfs/connauthfile"
 
-# 5. Configless slurmd -> head
+# 4. Configless slurmd -> head
 write /etc/sysconfig/slurmd <<EOF
 SLURMD_OPTIONS="--conf-server ${HEAD_IP}"
 EOF
 
-# 6. Time + DNS (static resolv.conf; stop NetworkManager rewriting it)
+# 5. Time + DNS (static resolv.conf; stop NetworkManager rewriting it)
 write /etc/chrony.conf <<EOF
 server ${HEAD_IP} iburst
 driftfile /var/lib/chrony/drift
@@ -62,9 +81,9 @@ write /etc/NetworkManager/conf.d/90-dns-none.conf <<EOF
 dns=none
 EOF
 
-# 7. BeeGFS client config + mounts (units tolerate the storage tier being down)
-run wwctl container exec "$IMAGE" /bin/bash -c "/opt/beegfs/sbin/beegfs-setup-client -m $HEAD_IP"
-run wwctl container exec "$IMAGE" /bin/bash -c "sed -i 's|^connAuthFile.*|connAuthFile = /etc/beegfs/connauthfile|' /etc/beegfs/beegfs-client.conf /etc/beegfs/beegfs-helperd.conf"
+# 6. BeeGFS client config + mounts (units tolerate the storage tier being down)
+inchroot "/opt/beegfs/sbin/beegfs-setup-client -m $HEAD_IP"
+inchroot "sed -i 's|^connAuthFile.*|connAuthFile = /etc/beegfs/connauthfile|' /etc/beegfs/beegfs-client.conf /etc/beegfs/beegfs-helperd.conf"
 write /etc/beegfs/beegfs-mounts.conf <<EOF
 /mnt/beegfs /etc/beegfs/beegfs-client.conf
 EOF
@@ -85,11 +104,11 @@ WantedBy=multi-user.target
 EOF
 done
 # bind-mount targets must exist in the image or the .mount units fail to activate
-run wwctl container exec "$IMAGE" /bin/bash -c "mkdir -p /home /scratch /opt/ohpc/pub"
+inchroot "mkdir -p /home /scratch /opt/ohpc/pub"
 
-# 8. Build beegfs kernel module against the IMAGE kernel (not the head's),
+# 7. Build beegfs kernel module against the IMAGE kernel (not the head's),
 #    then disable on-boot autobuild so nodes never need gcc at runtime.
-run wwctl container exec "$IMAGE" /bin/bash -c '
+inchroot '
   KVER=$(rpm -q kernel --qf "%{VERSION}-%{RELEASE}.%{ARCH}\n" | sort -V | tail -1)
   make -j -C /opt/beegfs/src/client/client_module_7/build KDIR=/usr/src/kernels/$KVER || exit 1
   install -D /opt/beegfs/src/client/client_module_7/build/beegfs.ko \
@@ -97,10 +116,13 @@ run wwctl container exec "$IMAGE" /bin/bash -c '
   depmod -a $KVER
   sed -i "s/^buildEnabled.*/buildEnabled=false/" /etc/beegfs/beegfs-client-autobuild.conf || true'
 
-# 9. Services
-run wwctl container exec "$IMAGE" /bin/bash -c 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client home.mount scratch.mount opt-ohpc-pub.mount; systemctl disable firewalld 2>/dev/null || true'
+# 8. Services
+inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client home.mount scratch.mount opt-ohpc-pub.mount; systemctl disable firewalld 2>/dev/null || true'
+
+# 9. Tear down chroot mounts before packing the image.
+unmount_chroot
 
 # 10. Users (from head /etc/passwd — created by ansible) then final build
-run wwctl container syncuser --write "$IMAGE"
-run wwctl container build "$IMAGE"
+run wwctl image syncuser --write "$IMAGE"
+run wwctl image build "$IMAGE"
 echo "image '$IMAGE' built. nodes pick it up on next PXE boot." >&2
