@@ -1397,6 +1397,8 @@ git commit -m "feat(ansible): storage role — nvme layout, beegfs meta/storage/
 
 - [ ] **Step 1: Write the failing test `scripts/test-ww-build-image.sh`**
 
+> **Superseded for WW 4.7:** the real `ww-build-image.sh`/test were reworked to install via `dnf --installroot` + `chroot` (not `wwctl exec`). See `docs/superpowers/specs/2026-06-10-ww-build-image-dnf-installroot-design.md`.
+
 ```bash
 #!/usr/bin/env bash
 #
@@ -1416,19 +1418,19 @@ DRY_RUN=1 HEAD_IP=192.168.5.31 DNS="1.2.3.4" "$DIR/ww-build-image.sh" > "$TMP/ou
   || { echo "FAIL: exited non-zero"; cat "$TMP/out.txt"; exit 1; }
 OUT="$TMP/out.txt"
 
-check "imports rocky9 base image"        'wwctl container import .*rockylinux:9 rocky9' "$OUT"
-check "adds OpenHPC release into chroot" 'ohpc-release-3' "$OUT"
-check "installs slurm client stack"      'ohpc-slurm-client' "$OUT"
+check "imports rocky9 base image"        'wwctl image import .*rockylinux:9 rocky9' "$OUT"
+check "installs into rootfs via installroot" 'dnf --installroot=[^ ]*rocky9/rootfs .* install' "$OUT"
+check "installs the slurmd daemon"           'slurm-slurmd-ohpc' "$OUT"
 check "installs apptainer"               'apptainer' "$OUT"
 check "installs beegfs client"           'beegfs-client' "$OUT"
 check "configless slurmd points at head" 'conf-server 192\.168\.5\.31' "$OUT"
 check "chrony points at head"            'server 192\.168\.5\.31 iburst' "$OUT"
 check "beegfs kernel module built for image kernel" 'KDIR=/usr/src/kernels' "$OUT"
-check "users synced into image"          'wwctl container syncuser --write rocky9' "$OUT"
-check "image built last"                 'wwctl container build rocky9' "$OUT"
+check "users synced into image"          'wwctl image syncuser --write rocky9' "$OUT"
+check "image built last"                 'wwctl image build rocky9' "$OUT"
 # build must come after syncuser
 [ "$(grep -n 'syncuser' "$OUT" | head -1 | cut -d: -f1)" -lt \
-  "$(grep -n 'container build rocky9' "$OUT" | head -1 | cut -d: -f1)" ] \
+  "$(grep -n 'image build rocky9' "$OUT" | head -1 | cut -d: -f1)" ] \
   && echo "  ok: syncuser precedes build" || { echo "  FAIL: build before syncuser"; fail=1; }
 
 # HEAD_IP is mandatory
