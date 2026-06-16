@@ -24,7 +24,7 @@ NETMASK="${NETMASK:-255.255.255.0}"
 
 run(){ if [ "${DRY_RUN:-0}" = "1" ]; then echo "$@"; else "$@"; fi; }
 
-run wwctl profile set --yes default --container "$IMAGE"
+run wwctl profile set --yes default --image "$IMAGE"   # --container is a removed alias in WW 4.7
 
 # Parse with a real CSV reader — quoted fields may contain commas (multi-IP
 # NICs, notes). Same approach as extract-macs.sh. Emits one TAB-separated
