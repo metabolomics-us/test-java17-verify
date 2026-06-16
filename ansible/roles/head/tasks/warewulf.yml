@@ -26,6 +26,19 @@
   args:
     creates: /var/lib/tftpboot/undionly.kpxe
 
+- name: TFTP subdir for the UEFI iPXE binary
+  ansible.builtin.file:
+    path: /var/lib/tftpboot/warewulf
+    state: directory
+    mode: "0755"
+
+- name: Stage UEFI iPXE binary (ipxe-snponly-x86_64.efi) into the TFTP root
+  ansible.builtin.copy:
+    src: /usr/share/ipxe/ipxe-snponly-x86_64.efi
+    dest: /var/lib/tftpboot/warewulf/ipxe-snponly-x86_64.efi
+    remote_src: true
+    mode: "0644"
+
 - name: dnsmasq proxyDHCP config (coexists with the {{ cluster_gateway }} DHCP server)
   ansible.builtin.template:
     src: dnsmasq-proxy.conf.j2
@@ -42,6 +55,15 @@
 - name: Configure Warewulf services (overlays, hosts, ssh keys — dhcp/tftp are disabled)
   ansible.builtin.command: wwctl configure --all
   changed_when: true
+
+- name: Remove stale warewulf-generated dnsmasq DHCP config (conflicts with proxyDHCP)
+  # An old `wwctl configure` (when dhcp was enabled) left these; their
+  # `dhcp-range=...,static` contradicts our `dhcp-range=...,proxy` and broke PXE.
+  ansible.builtin.file:
+    path: "/etc/dnsmasq.d/{{ item }}"
+    state: absent
+  loop: [ww4-hosts.conf, ww4-listen.conf]
+  notify: restart dnsmasq
 
 - name: dnsmasq + warewulfd enabled and running (survive head reboot)
   ansible.builtin.systemd:
