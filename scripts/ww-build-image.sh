@@ -39,13 +39,17 @@ unmount_chroot(){ for m in dev/pts dev sys proc; do
   elif mountpoint -q "${CHROOT}/${m}"; then umount "${CHROOT}/${m}" || true; fi; done; }
 trap unmount_chroot EXIT
 mount_chroot(){ for m in proc sys dev dev/pts; do run mkdir -p "${CHROOT}/${m}"; done
-  run mount -t proc  proc     "${CHROOT}/proc"
-  run mount -t sysfs sys      "${CHROOT}/sys"
-  run mount --bind   /dev     "${CHROOT}/dev"
-  run mount --bind   /dev/pts "${CHROOT}/dev/pts"; }
+  if [ "${DRY_RUN:-0}" = "1" ]; then for m in proc sys dev dev/pts; do echo "mount ${CHROOT}/${m}"; done; return; fi
+  mountpoint -q "${CHROOT}/proc"    || mount -t proc  proc     "${CHROOT}/proc"
+  mountpoint -q "${CHROOT}/sys"     || mount -t sysfs sys      "${CHROOT}/sys"
+  mountpoint -q "${CHROOT}/dev"     || mount --bind   /dev     "${CHROOT}/dev"
+  mountpoint -q "${CHROOT}/dev/pts" || mount --bind   /dev/pts "${CHROOT}/dev/pts"; }
 
 # 1. Base image (populates the rootfs from the OCI image)
 run wwctl image import "docker://ghcr.io/warewulf/warewulf-rockylinux:9" "$IMAGE" || true
+if [ "${DRY_RUN:-0}" != "1" ] && [ ! -d "$CHROOT" ]; then
+  echo "ERROR: image import failed — $CHROOT does not exist" >&2; exit 1
+fi
 
 # 2. Packages installed from the head's repos straight into the rootfs.
 #    slurm-slurmd-ohpc = the slurmd daemon (NOT ohpc-slurm-client, submission-only).
@@ -121,6 +125,7 @@ inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client hom
 
 # 9. Tear down chroot mounts before packing the image.
 unmount_chroot
+trap - EXIT
 
 # 10. Users (from head /etc/passwd — created by ansible) then final build
 run wwctl image syncuser --write "$IMAGE"
