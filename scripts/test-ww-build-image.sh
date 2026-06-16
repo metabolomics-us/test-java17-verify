@@ -23,6 +23,7 @@ OUT="$TMP/out.txt"
 
 check "imports rocky9 base image"            'wwctl image import .*rockylinux:9 rocky9' "$OUT"
 check "installs into rootfs via installroot" 'dnf --installroot=[^ ]*rocky9/rootfs .* install' "$OUT"
+check "points dnf at the head's reposdir"    'dnf --installroot=[^ ]*rocky9/rootfs .*--setopt=reposdir=/etc/yum.repos.d' "$OUT"
 check "installs the slurmd daemon"           'slurm-slurmd-ohpc' "$OUT"
 check "installs apptainer"                   'apptainer' "$OUT"
 check "installs beegfs client"               'beegfs-client' "$OUT"

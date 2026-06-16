@@ -52,11 +52,14 @@ if [ "${DRY_RUN:-0}" != "1" ] && [ ! -d "$CHROOT" ]; then
 fi
 
 # 2. Packages installed from the head's repos straight into the rootfs.
+#    reposdir=/etc/yum.repos.d is REQUIRED: dnf --installroot otherwise reads repos
+#    from INSIDE the rootfs (only the OCI Rocky repos), missing OpenHPC/EPEL — so
+#    ohpc-base-compute/slurm-slurmd-ohpc/lmod-ohpc/apptainer would be "no match".
 #    slurm-slurmd-ohpc = the slurmd daemon (NOT ohpc-slurm-client, submission-only).
 #    MPI toolchain (gnu13/openmpi5/ucx) is NOT baked in — it arrives via the shared
 #    /opt/ohpc/pub (BeeGFS), same tree the head installs. Lmod in the image reads it.
 mount_chroot
-run dnf --installroot="$CHROOT" --releasever=9 -y install \
+run dnf --installroot="$CHROOT" --setopt=reposdir=/etc/yum.repos.d --releasever=9 -y install \
   kernel ohpc-base-compute slurm-slurmd-ohpc munge lmod-ohpc chrony \
   apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make
 
