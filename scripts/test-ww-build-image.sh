@@ -27,6 +27,7 @@ check "points dnf at the head's reposdir"    'dnf --installroot=[^ ]*rocky9/root
 check "installs the slurmd daemon"           'slurm-slurmd-ohpc' "$OUT"
 check "installs apptainer"                   'apptainer' "$OUT"
 check "installs beegfs client"               'beegfs-client' "$OUT"
+check "installs ignition (disk provisioning)" 'dnf --installroot=[^ ]*rocky9/rootfs .* ignition' "$OUT"
 check "post-install runs inside chroot"      'chroot [^ ]*rocky9/rootfs' "$OUT"
 check "creates bind-mount target dirs"       'mkdir -p /home /scratch /opt/ohpc/pub' "$OUT"
 check "configless slurmd points at head"     'conf-server 192\.168\.5\.31' "$OUT"

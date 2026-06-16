@@ -59,9 +59,13 @@ fi
 #    MPI toolchain (gnu13/openmpi5/ucx) is NOT baked in — it arrives via the shared
 #    /opt/ohpc/pub (BeeGFS), same tree the head installs. Lmod in the image reads it.
 mount_chroot
+# ignition provides the dracut 30ignition module so Warewulf's on-boot disk
+# provisioning (swap/scratch partitions per the node's registered layout) runs.
+# Without it the "Ignition warewulf (disks)" step is silently skipped
+# (ConditionPathExists=/usr/lib/dracut/modules.d/30ignition/ignition unmet).
 run dnf --installroot="$CHROOT" --setopt=reposdir=/etc/yum.repos.d --releasever=9 -y install \
   kernel ohpc-base-compute slurm-slurmd-ohpc munge lmod-ohpc chrony \
-  apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make
+  apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make ignition
 
 # 3. Cluster auth + identity
 run mkdir -p "${CHROOT}/etc/munge" "${CHROOT}/etc/beegfs"
