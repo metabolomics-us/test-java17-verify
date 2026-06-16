@@ -60,17 +60,21 @@ for line in "${rows[@]}"; do
     --netmask "$NETMASK" --gateway "$GATEWAY"
 
   if [ "$node" = "kvm-node-9" ]; then
+    # node-9 (Supermicro) real disks (confirmed 2026-06-16): sda 1.8T and sdb
+    # 232G — NO nvme, NO sdd. sda holds the primary scratch (matches slurm.conf
+    # TmpDisk=1800000 / TmpFS=/scratch/local); sdb carries swap + scratch2.
+    # --diskwipe clears sda's stale 'ubuntu-server:0' RAID member.
+    run wwctl node set "$node" --yes \
+      --diskname /dev/sda --diskwipe \
+      --partname scratch --partcreate --partnumber 1 \
+      --fsname scratch --fsformat ext4 --fspath /scratch/local
     run wwctl node set "$node" --yes \
       --diskname /dev/sdb --diskwipe \
       --partname swap --partsize 16384 --partcreate --partnumber 1 \
       --fsname swap --fsformat swap --fspath swap
     run wwctl node set "$node" --yes \
       --diskname /dev/sdb \
-      --partname scratch --partcreate --partnumber 2 \
-      --fsname scratch --fsformat ext4 --fspath /scratch/local
-    run wwctl node set "$node" --yes \
-      --diskname /dev/sdd --diskwipe \
-      --partname scratch2 --partcreate --partnumber 1 \
+      --partname scratch2 --partcreate --partnumber 2 \
       --fsname scratch2 --fsformat ext4 --fspath /scratch/local2
   else
     run wwctl node set "$node" --yes \
