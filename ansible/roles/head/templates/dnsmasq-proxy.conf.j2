@@ -2,28 +2,38 @@
 # proxyDHCP for Warewulf PXE on {{ cluster_subnet }} — a subnet whose DHCP
 # server ({{ cluster_gateway }}) we do NOT control. dnsmasq supplies ONLY the
 # PXE boot info; the {{ cluster_gateway }} router keeps assigning each node its
-# reserved IP/gateway/DNS. A proxyDHCP server never offers an address, so it
-# cannot race or conflict with the existing DHCP server.
+# IP/gateway/DNS. A proxyDHCP server never offers an address, so it cannot
+# race or conflict with the existing DHCP server.
 port=0                          # dnsmasq does NO DNS ({{ cluster_gateway }} is the resolver)
 log-dhcp
+# Listen on the cluster fabric ({{ head_ip }}). REQUIRED: /etc/dnsmasq.conf sets
+# interface=lo, so without this dnsmasq would not answer PXE on the {{ cluster_network }} fabric.
+listen-address={{ head_ip }}
 # proxyDHCP: answer PXE clients on this subnet without assigning addresses
 dhcp-range={{ cluster_network }},proxy
-# TFTP serves the first-stage iPXE bootloader (cluster nodes are legacy BIOS)
+# TFTP serves the first-stage iPXE bootloader
 enable-tftp
 tftp-root=/var/lib/tftpboot
-# Stage 1 — a vanilla PXE ROM (not yet iPXE) gets the iPXE bootloader:
-pxe-service=tag:!ipxe,x86PC,"Warewulf proxyDHCP — chainload iPXE",undionly.kpxe
+
+# iPXE clients identify themselves with DHCP option 175.
+dhcp-match=set:ipxe,175
+
+# Stage 1 — a vanilla PXE ROM (not yet iPXE) gets the arch-appropriate iPXE
+# binary over TFTP. In proxyDHCP mode boot info MUST be delivered via
+# pxe-service (keyed on PXE client-arch); this covers BOTH legacy BIOS and
+# UEFI x64. Plain dhcp-boot is unreliable for UEFI under proxyDHCP — that is
+# why a UEFI node gets an address from {{ cluster_gateway }} but then
+# "boot cancelled" (it never fetches the NBP).
+pxe-service=tag:!ipxe,x86PC,"Warewulf iPXE (BIOS)",undionly.kpxe
+pxe-service=tag:!ipxe,BC_EFI,"Warewulf iPXE (UEFI x64)",warewulf/ipxe-snponly-x86_64.efi
+pxe-service=tag:!ipxe,X86-64_EFI,"Warewulf iPXE (UEFI x64)",warewulf/ipxe-snponly-x86_64.efi
+
 # Stage 2 — once iPXE is running (DHCP option 175), chain to the Warewulf iPXE
 # endpoint over HTTP; warewulfd identifies the node by MAC and serves its image.
-dhcp-match=set:ipxe,175
 dhcp-boot=tag:ipxe,http://{{ head_ip }}:9873/ipxe/${mac:hexhyp}
 #
-# VERIFY AT HARDWARE TIME (Task 17):
-#  1. Exact warewulfd iPXE URL for the installed Warewulf version — run a normal
-#     `wwctl configure dhcp` once on a scratch config and read the generated
-#     `filename`, or `curl http://{{ head_ip }}:9873/ipxe/<mac-hexhyp>`. Adjust the
-#     dhcp-boot line above if the path differs.
-#  2. The HP G7 / Silicon Mechanics PXE ROMs correctly MERGE a proxyDHCP offer
-#     (boot info from here) with the address offer from {{ cluster_gateway }}.
-#     Smoke-test on the first node before trusting the fleet.
-#  3. undionly.kpxe is present in /var/lib/tftpboot (staged by the head role).
+# NOTE: Warewulf's own dhcp/tftp are disabled (warewulf.conf) so it does NOT
+# generate /etc/dnsmasq.d/ww4-*.conf. Those, if present from an old
+# `wwctl configure` run, carry a conflicting `dhcp-range=...,static` and are
+# removed by the head role. undionly.kpxe and warewulf/ipxe-snponly-x86_64.efi
+# are staged into /var/lib/tftpboot by the head role.
