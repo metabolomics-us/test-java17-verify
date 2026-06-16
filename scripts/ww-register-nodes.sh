@@ -60,20 +60,24 @@ for line in "${rows[@]}"; do
     --netmask "$NETMASK" --gateway "$GATEWAY"
 
   if [ "$node" = "kvm-node-9" ]; then
-    # node-9 (Supermicro) real disks (confirmed 2026-06-16): sda 1.8T and sdb
-    # 232G — NO nvme, NO sdd. sda holds the primary scratch (matches slurm.conf
-    # TmpDisk=1800000 / TmpFS=/scratch/local); sdb carries swap + scratch2.
-    # --diskwipe clears sda's stale 'ubuntu-server:0' RAID member.
+    # node-9 (Supermicro) has two SATA SSDs whose /dev/sdX names are NOT stable
+    # across boots (they swap), so address them by stable WWN (/dev/disk/by-id):
+    #   2TB Samsung 860 QVO   (wwn ...9970fcac) -> primary scratch /scratch/local
+    #                                              (matches slurm.conf TmpDisk=1800000)
+    #   250GB Samsung 840 EVO (wwn ...a08b0744) -> swap 16G + /scratch/local2
+    # --diskwipe clears stale signatures (the 2TB held an old md RAID member).
+    big=/dev/disk/by-id/wwn-0x5002538e9970fcac
+    small=/dev/disk/by-id/wwn-0x50025388a08b0744
     run wwctl node set "$node" --yes \
-      --diskname /dev/sda --diskwipe \
+      --diskname "$big" --diskwipe \
       --partname scratch --partcreate --partnumber 1 \
       --fsname scratch --fsformat ext4 --fspath /scratch/local
     run wwctl node set "$node" --yes \
-      --diskname /dev/sdb --diskwipe \
+      --diskname "$small" --diskwipe \
       --partname swap --partsize 16384 --partcreate --partnumber 1 \
       --fsname swap --fsformat swap --fspath swap
     run wwctl node set "$node" --yes \
-      --diskname /dev/sdb \
+      --diskname "$small" \
       --partname scratch2 --partcreate --partnumber 2 \
       --fsname scratch2 --fsformat ext4 --fspath /scratch/local2
   else
