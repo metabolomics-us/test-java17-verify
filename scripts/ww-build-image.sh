@@ -98,10 +98,15 @@ inchroot "sed -i 's|^connAuthFile.*|connAuthFile = /etc/beegfs/connauthfile|' /e
 write /etc/beegfs/beegfs-mounts.conf <<EOF
 /mnt/beegfs /etc/beegfs/beegfs-client.conf
 EOF
+# BeeGFS shared trees: an .automount + .mount pair per path, written as systemd units
+# (NOT /etc/fstab — Warewulf's wwinit overlay regenerates the node's fstab at boot and
+# would clobber image-baked entries; units in /etc/systemd/system survive the overlay).
+# Only the .automount is enabled: it blocks nothing at boot, and the .mount it triggers
+# requires beegfs-client, so a down storage tier never fails the boot or holds the node.
 for m in "home /home" "scratch /scratch" "opt-ohpc-pub /opt/ohpc/pub"; do
   sub="${m%% *}"; where="${m##* }"
-  unit="$(echo "${where#/}" | tr '/' '-').mount"
-  write "/etc/systemd/system/${unit}" <<EOF
+  base="$(echo "${where#/}" | tr '/' '-')"
+  write "/etc/systemd/system/${base}.mount" <<EOF
 [Unit]
 Requires=beegfs-client.service
 After=beegfs-client.service
@@ -110,12 +115,18 @@ What=/mnt/beegfs/${sub}
 Where=${where}
 Type=none
 Options=bind
+EOF
+  write "/etc/systemd/system/${base}.automount" <<EOF
+[Unit]
+Description=Automount BeeGFS ${sub}
+[Automount]
+Where=${where}
 [Install]
 WantedBy=multi-user.target
 EOF
 done
-# bind-mount targets must exist in the image or the .mount units fail to activate
-inchroot "mkdir -p /home /scratch /opt/ohpc/pub"
+# automount targets + node-local scratch mountpoints must exist in the image
+inchroot "mkdir -p /home /scratch /opt/ohpc/pub /localscratch /localscratch2"
 
 # 7. Build beegfs kernel module against the IMAGE kernel (not the head's),
 #    then disable on-boot autobuild so nodes never need gcc at runtime.
@@ -128,7 +139,7 @@ inchroot '
   sed -i "s/^buildEnabled.*/buildEnabled=false/" /etc/beegfs/beegfs-client-autobuild.conf || true'
 
 # 8. Services
-inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client home.mount scratch.mount opt-ohpc-pub.mount; systemctl disable firewalld 2>/dev/null || true'
+inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client home.automount scratch.automount opt-ohpc-pub.automount; systemctl disable firewalld 2>/dev/null || true'
 
 # 9. Tear down chroot mounts before packing the image.
 unmount_chroot

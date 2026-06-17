@@ -4,8 +4,8 @@
 # (proposed_provisioning=yes rows). Stateful nodes (head + storage) are excluded.
 # IP rule (spec §5.2): kvm-node-N -> 192.168.5.(19+N).
 # Ignition disk layout per model:
-#   G7 (nodes 1,3,4,5,6,8) : /dev/nvme0n1 -> p1 swap 16GiB, p2 scratch (rest) ext4 /scratch/local
-#   kvm-node-9 (fat)       : /dev/sdb -> p1 swap 16GiB, p2 scratch; /dev/sdd -> p1 scratch2
+#   G7 (nodes 1,3,4,5,6,8) : /dev/nvme0n1 -> p1 swap 16GiB, p2 scratch (rest) ext4 /localscratch
+#   kvm-node-9 (fat)       : 2TB -> scratch ext4 /localscratch; 250GB -> swap 16GiB + scratch2 ext4 /localscratch2
 # Scratch filesystems are NOT wiped on reboot (persistent); recreated only if missing.
 #
 # Usage (on the head node):
@@ -62,16 +62,16 @@ for line in "${rows[@]}"; do
   if [ "$node" = "kvm-node-9" ]; then
     # node-9 (Supermicro) has two SATA SSDs whose /dev/sdX names are NOT stable
     # across boots (they swap), so address them by stable WWN (/dev/disk/by-id):
-    #   2TB Samsung 860 QVO   (wwn ...9970fcac) -> primary scratch /scratch/local
+    #   2TB Samsung 860 QVO   (wwn ...9970fcac) -> primary scratch /localscratch
     #                                              (matches slurm.conf TmpDisk=1800000)
-    #   250GB Samsung 840 EVO (wwn ...a08b0744) -> swap 16G + /scratch/local2
+    #   250GB Samsung 840 EVO (wwn ...a08b0744) -> swap 16G + /localscratch2
     # --diskwipe clears stale signatures (the 2TB held an old md RAID member).
     big=/dev/disk/by-id/wwn-0x5002538e9970fcac
     small=/dev/disk/by-id/wwn-0x50025388a08b0744
     run wwctl node set "$node" --yes \
       --diskname "$big" --diskwipe \
       --partname scratch --partcreate --partnumber 1 \
-      --fsname scratch --fsformat ext4 --fspath /scratch/local
+      --fsname scratch --fsformat ext4 --fspath /localscratch
     run wwctl node set "$node" --yes \
       --diskname "$small" --diskwipe \
       --partname swap --partsize 16384 --partcreate --partnumber 1 \
@@ -79,7 +79,7 @@ for line in "${rows[@]}"; do
     run wwctl node set "$node" --yes \
       --diskname "$small" \
       --partname scratch2 --partcreate --partnumber 2 \
-      --fsname scratch2 --fsformat ext4 --fspath /scratch/local2
+      --fsname scratch2 --fsformat ext4 --fspath /localscratch2
   else
     run wwctl node set "$node" --yes \
       --diskname /dev/nvme0n1 --diskwipe \
@@ -88,7 +88,7 @@ for line in "${rows[@]}"; do
     run wwctl node set "$node" --yes \
       --diskname /dev/nvme0n1 \
       --partname scratch --partcreate --partnumber 2 \
-      --fsname scratch --fsformat ext4 --fspath /scratch/local
+      --fsname scratch --fsformat ext4 --fspath /localscratch
   fi
 done
 
