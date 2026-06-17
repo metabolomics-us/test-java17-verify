@@ -115,6 +115,19 @@ for u in scratch.automount home.automount opt-ohpc-pub.automount; do
   case "$st" in active|activating) : ;; *) die "$u not armed on ${NODE} (state: ${st:-unknown})" ;; esac
 done
 
+# slurmd itself must reach active — a node can register yet be unusable (e.g. a missing
+# runtime library). slurmd is Type=notify and may sit in 'activating' for ~a minute while
+# the down storage tier's automount access (RPATH touches /opt/ohpc/pub) times out, so
+# POLL rather than check once (up to ~90s).
+sd=""
+for _ in $(seq 1 18); do
+  sd="$("${NSSH[@]}" "systemctl is-active slurmd" 2>/dev/null || true)"
+  [ "$sd" = active ] && break
+  sleep 5
+done
+echo "  slurmd: ${sd:-unknown}"
+[ "$sd" = active ] || die "slurmd not active on ${NODE} (state: ${sd:-unknown}) — see 'journalctl -u slurmd' on ${NODE_IP}"
+
 # 6. Resume in Slurm and confirm it stays out of DRAIN/INVAL.
 say "6/6 resume ${NODE} in Slurm and confirm state"
 run scontrol update "nodename=${NODE}" state=resume reason=scratch-fix || true

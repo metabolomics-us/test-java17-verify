@@ -25,6 +25,7 @@ check "imports rocky9 base image"            'wwctl image import .*rockylinux:9 
 check "installs into rootfs via installroot" 'dnf --installroot=[^ ]*rocky9/rootfs .* install' "$OUT"
 check "points dnf at the head's reposdir"    'dnf --installroot=[^ ]*rocky9/rootfs .*--setopt=reposdir=/etc/yum.repos.d' "$OUT"
 check "installs the slurmd daemon"           'slurm-slurmd-ohpc' "$OUT"
+check "installs base hwloc-libs (unshadowed slurmd lib)" 'hwloc-libs' "$OUT"
 check "installs apptainer"                   'apptainer' "$OUT"
 check "installs beegfs client"               'beegfs-client' "$OUT"
 check "installs ignition (disk provisioning)" 'dnf --installroot=[^ ]*rocky9/rootfs .* ignition' "$OUT"
