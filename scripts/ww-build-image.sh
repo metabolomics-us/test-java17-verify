@@ -98,35 +98,20 @@ inchroot "sed -i 's|^connAuthFile.*|connAuthFile = /etc/beegfs/connauthfile|' /e
 write /etc/beegfs/beegfs-mounts.conf <<EOF
 /mnt/beegfs /etc/beegfs/beegfs-client.conf
 EOF
-# BeeGFS shared trees: an .automount + .mount pair per path, written as systemd units
-# (NOT /etc/fstab — Warewulf's wwinit overlay regenerates the node's fstab at boot and
-# would clobber image-baked entries; units in /etc/systemd/system survive the overlay).
-# Only the .automount is enabled: it blocks nothing at boot, and the .mount it triggers
-# requires beegfs-client, so a down storage tier never fails the boot or holds the node.
-for m in "home /home" "scratch /scratch" "opt-ohpc-pub /opt/ohpc/pub"; do
-  sub="${m%% *}"; where="${m##* }"
-  base="$(echo "${where#/}" | tr '/' '-')"
-  write "/etc/systemd/system/${base}.mount" <<EOF
-[Unit]
-Requires=beegfs-client.service
-After=beegfs-client.service
-[Mount]
-What=/mnt/beegfs/${sub}
-Where=${where}
-Type=none
-Options=bind
-EOF
-  write "/etc/systemd/system/${base}.automount" <<EOF
-[Unit]
-Description=Automount BeeGFS ${sub}
-[Automount]
-Where=${where}
-[Install]
-WantedBy=multi-user.target
-EOF
-done
-# automount targets + node-local scratch mountpoints must exist in the image
+# BeeGFS shared trees (/home, /scratch, /opt/ohpc/pub) are NOT defined in the image.
+# They are Warewulf default-profile fstab resources (scripts/ww-set-shared-mounts.sh),
+# rendered into each node's /etc/fstab by the fstab overlay and turned into _netdev
+# automount units by systemd-fstab-generator. The image only needs the mountpoints to
+# exist and the beegfs client enabled (below).
 inchroot "mkdir -p /home /scratch /opt/ohpc/pub /localscratch /localscratch2"
+# Purge any stale hand-written bind units from earlier image builds. The chroot rootfs
+# is persistent, so units this script no longer writes would otherwise linger in
+# /etc/systemd/system and SHADOW the fstab-generator's _netdev units (/etc/ outranks
+# /run/systemd/generator), reintroducing the boot ordering cycle. Idempotent: -f.
+inchroot 'rm -f /etc/systemd/system/{home,scratch,opt-ohpc-pub}.mount \
+  /etc/systemd/system/{home,scratch,opt-ohpc-pub}.automount \
+  /etc/systemd/system/multi-user.target.wants/{home,scratch,opt-ohpc-pub}.mount \
+  /etc/systemd/system/multi-user.target.wants/{home,scratch,opt-ohpc-pub}.automount'
 
 # 7. Build beegfs kernel module against the IMAGE kernel (not the head's),
 #    then disable on-boot autobuild so nodes never need gcc at runtime.
@@ -139,7 +124,7 @@ inchroot '
   sed -i "s/^buildEnabled.*/buildEnabled=false/" /etc/beegfs/beegfs-client-autobuild.conf || true'
 
 # 8. Services
-inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client home.automount scratch.automount opt-ohpc-pub.automount; systemctl disable firewalld 2>/dev/null || true'
+inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client; systemctl disable firewalld 2>/dev/null || true'
 
 # 9. Tear down chroot mounts before packing the image.
 unmount_chroot
