@@ -6,7 +6,9 @@
 # Ignition disk layout per model:
 #   G7 (nodes 1,3,4,5,6,8) : /dev/nvme0n1 -> p1 swap 16GiB, p2 scratch (rest) ext4 /localscratch
 #   kvm-node-9 (fat)       : 2TB -> scratch ext4 /localscratch; 250GB -> swap 16GiB + scratch2 ext4 /localscratch2
-# Scratch filesystems are NOT wiped on reboot (persistent); recreated only if missing.
+# G7 swap + scratch filesystems are WIPED on every boot (--fswipe / Ignition WipeFilesystem):
+# both are ephemeral, and a stale on-disk fs would otherwise fail Ignition's disk stage and
+# leave /localscratch unmounted. node-9's filesystems are NOT wiped (persistent).
 #
 # Usage (on the head node):
 #   GATEWAY=<cluster gw> ./scripts/ww-register-nodes.sh
@@ -84,11 +86,11 @@ for line in "${rows[@]}"; do
     run wwctl node set "$node" --yes \
       --diskname /dev/nvme0n1 --diskwipe \
       --partname swap --partsize 16384 --partcreate --partnumber 1 \
-      --fsname swap --fsformat swap --fspath swap
+      --fsname swap --fsformat swap --fspath swap --fswipe
     run wwctl node set "$node" --yes \
       --diskname /dev/nvme0n1 \
       --partname scratch --partcreate --partnumber 2 \
-      --fsname scratch --fsformat ext4 --fspath /localscratch
+      --fsname scratch --fsformat ext4 --fspath /localscratch --fswipe
   fi
 done
 
