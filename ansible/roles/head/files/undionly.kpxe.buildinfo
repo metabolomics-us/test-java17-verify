@@ -1,0 +1,12 @@
+# Build receipt for undionly.kpxe (custom BIOS iPXE; see
+# docs/superpowers/specs/2026-06-18-bios-ipxe-proxydhcp-stage2-design.md)
+source:   github.com/ipxe/ipxe @ d7e89f4
+target:   make bin/undionly.kpxe NO_WERROR=1
+config:   config/console.h CONSOLE_SERIAL enabled (COM1/115200); DOWNLOAD_PROTO_HTTP default-on
+built_on: Ubuntu 22.04, gcc 11.4.0, 2026-06-18
+size:     72329 bytes
+sha256:   39f5bbd80835dc75c65b9dc85d23c60ddb09d22b7f036293e77495b1e1047ec2
+note:     The actual stage-2 fix is pxe-service (supplies next-server); this custom binary is a
+          defensive upgrade and may not be strictly required vs the stock ipxe-bootimgs binary.
+          Serial console is COM1 — HP G7 iLO virtual serial port is COM2, so SOL needs a COM2
+          rebuild (COMCONSOLE=0x2F8) to show iPXE output.

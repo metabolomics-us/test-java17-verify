@@ -17,6 +17,9 @@
     mode: "0755"
 
 - name: Stage iPXE bootloader (undionly.kpxe) into the TFTP root
+  # Bootstraps the file from the stock ipxe-bootimgs package; the next task overrides it
+  # with the custom serial+HTTP build. On a fresh head the stock binary is installed then
+  # immediately replaced; on re-runs both tasks are no-ops (creates: guard / checksum).
   ansible.builtin.shell: |
     set -e
     src=$(ls /usr/share/ipxe/undionly.kpxe /usr/share/ipxe/undionly.kpxe.0 \
@@ -25,6 +28,18 @@
     install -m 0644 "$src" /var/lib/tftpboot/undionly.kpxe
   args:
     creates: /var/lib/tftpboot/undionly.kpxe
+
+- name: Override undionly.kpxe with custom serial+HTTP iPXE build (BIOS stage-2 fix)
+  # Stock ipxe-bootimgs (EL9, iPXE 2020) loops on the proxyDHCP stage-2 and never
+  # downloads the boot file (neither HTTP nor a TFTP chain script). This is a current
+  # iPXE build (CONSOLE_SERIAL for SOL visibility + HTTP) that fixes that. Built from
+  # github.com/ipxe/ipxe @ d7e89f4. See
+  # docs/superpowers/specs/2026-06-18-bios-ipxe-proxydhcp-stage2-design.md.
+  # No notify: dnsmasq serves this over TFTP live from disk; no restart needed.
+  ansible.builtin.copy:
+    src: undionly.kpxe
+    dest: /var/lib/tftpboot/undionly.kpxe
+    mode: "0644"
 
 - name: TFTP subdir for the UEFI iPXE binary
   ansible.builtin.file:
@@ -45,6 +60,14 @@
     dest: /etc/dnsmasq.d/warewulf-proxy.conf
     mode: "0644"
   notify: restart dnsmasq
+
+- name: Stage-2 iPXE chain script for BIOS nodes under proxyDHCP
+  # No notify: dnsmasq serves TFTP files live from disk, so a changed script is
+  # picked up without a restart (unlike the dnsmasq config task above).
+  ansible.builtin.template:
+    src: warewulf-stage2.ipxe.j2
+    dest: /var/lib/tftpboot/warewulf-stage2.ipxe
+    mode: "0644"
 
 - name: warewulfd running
   ansible.builtin.systemd:

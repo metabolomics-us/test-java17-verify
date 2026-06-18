@@ -24,6 +24,11 @@ dhcp-match=set:ipxe,175
 # the normal stage-2 path. NOTE: user-class is matched with dhcp-userclass, NOT dhcp-match
 # (dhcp-match keys on numbered/named DHCP options and rejects "user-class").
 dhcp-userclass=set:gpxe,gPXE
+# Tag legacy BIOS clients by DHCP client-arch 0 (UEFI x64 is 7/9). Used to route BIOS
+# real-iPXE to the pxe-service stage-2 chain script (below) and to exclude it from the UEFI
+# HTTP dhcp-boot. Leaves the proven UEFI/node-9 path untouched. Logs show node-8 as
+# PXEClient:Arch:00000.
+dhcp-match=set:bios,option:client-arch,0
 
 # Stage 1 — a vanilla PXE ROM (not yet iPXE) gets the arch-appropriate iPXE
 # binary over TFTP. In proxyDHCP mode boot info MUST be delivered via
@@ -37,10 +42,19 @@ pxe-service=tag:!ipxe,x86PC,"Warewulf iPXE (BIOS)",undionly.kpxe
 pxe-service=tag:gpxe,x86PC,"Warewulf iPXE (gPXE->iPXE)",undionly.kpxe
 pxe-service=tag:!ipxe,BC_EFI,"Warewulf iPXE (UEFI x64)",warewulf/ipxe-snponly-x86_64.efi
 pxe-service=tag:!ipxe,X86-64_EFI,"Warewulf iPXE (UEFI x64)",warewulf/ipxe-snponly-x86_64.efi
+# Stage 2, BIOS real-iPXE: MUST be delivered via pxe-service, NOT dhcp-boot. In proxyDHCP
+# mode dhcp-boot sets the bootfile name but NOT next-server, so BIOS iPXE gets a filename
+# with no TFTP server and loops forever (verified on node-8). pxe-service supplies the
+# next-server (as it does for the stage-1 lines above): BIOS iPXE TFTPs warewulf-stage2.ipxe,
+# which then chains the HTTP stage-2 below. (The x86PC arch field already implies arch-0/BIOS,
+# so tag:bios is redundant here; the tag:bios match is still needed for tag:!bios below.)
+pxe-service=tag:ipxe,tag:!gpxe,x86PC,"Warewulf iPXE (BIOS stage-2)",warewulf-stage2.ipxe
 
-# Stage 2 — once iPXE is running (DHCP option 175), chain to the Warewulf iPXE
-# endpoint over HTTP; warewulfd identifies the node by MAC and serves its image.
-dhcp-boot=tag:ipxe,tag:!gpxe,http://{{ head_ip }}:9873/ipxe/${mac:hexhyp}
+# Stage 2 — once iPXE is running (DHCP option 175), chain to the Warewulf iPXE endpoint over
+# HTTP; warewulfd identifies the node by MAC and serves its image. BIOS iPXE arrives here via
+# the pxe-service chain script above; UEFI iPXE (node-9) arrives directly via this dhcp-boot
+# (UEFI honors dhcp-boot under proxyDHCP; BIOS does not — hence the pxe-service split).
+dhcp-boot=tag:ipxe,tag:!gpxe,tag:!bios,http://{{ head_ip }}:9873/ipxe/${mac:hexhyp}
 #
 # NOTE: Warewulf's own dhcp/tftp are disabled (warewulf.conf) so it does NOT
 # generate /etc/dnsmasq.d/ww4-*.conf. Those, if present from an old

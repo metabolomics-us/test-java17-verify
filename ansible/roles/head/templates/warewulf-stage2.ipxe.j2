@@ -1,0 +1,10 @@
+#!ipxe
+# {{ ansible_managed }}
+# Stage-2 chain script for BIOS real-iPXE under proxyDHCP. Delivered over TFTP
+# (which undionly.kpxe reliably supports — it just loaded that way), it re-runs
+# DHCP to obtain an IP, then chains the Warewulf iPXE HTTP endpoint. UEFI iPXE
+# (node-9) does NOT use this path — it still gets the HTTP URL directly.
+# NOTE: ${mac:hexhyp} is iPXE runtime syntax. Jinja does not touch ${...}, so it
+# reaches iPXE verbatim and is expanded on the node at boot.
+dhcp
+chain http://{{ head_ip }}:9873/ipxe/${mac:hexhyp}
