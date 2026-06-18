@@ -65,6 +65,12 @@
   loop: [ww4-hosts.conf, ww4-listen.conf]
   notify: restart dnsmasq
 
+- name: Remove orphaned warewulf-chain.ipxe (remnant of an unpersisted live PXE fix)
+  # Created manually during the gPXE live-debug session; not managed by wwctl or Ansible.
+  ansible.builtin.file:
+    path: /var/lib/tftpboot/warewulf-chain.ipxe
+    state: absent
+
 - name: dnsmasq + warewulfd enabled and running (survive head reboot)
   ansible.builtin.systemd:
     name: "{{ item }}"

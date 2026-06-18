@@ -17,6 +17,13 @@ tftp-root=/var/lib/tftpboot
 
 # iPXE clients identify themselves with DHCP option 175.
 dhcp-match=set:ipxe,175
+# gPXE (iPXE's legacy predecessor — e.g. the NC522SFP 10GbE oROM on the G7 nodes) ALSO
+# sets option 175, so the line above tags it ipxe. Tag it separately by its DHCP user-class
+# (option 77, the string "gPXE") so we do NOT send it to the HTTP stage-2 (which legacy gPXE
+# cannot run). It instead gets undionly.kpxe below and chainloads real iPXE, which then takes
+# the normal stage-2 path. NOTE: user-class is matched with dhcp-userclass, NOT dhcp-match
+# (dhcp-match keys on numbered/named DHCP options and rejects "user-class").
+dhcp-userclass=set:gpxe,gPXE
 
 # Stage 1 — a vanilla PXE ROM (not yet iPXE) gets the arch-appropriate iPXE
 # binary over TFTP. In proxyDHCP mode boot info MUST be delivered via
@@ -25,12 +32,15 @@ dhcp-match=set:ipxe,175
 # why a UEFI node gets an address from {{ cluster_gateway }} but then
 # "boot cancelled" (it never fetches the NBP).
 pxe-service=tag:!ipxe,x86PC,"Warewulf iPXE (BIOS)",undionly.kpxe
+# gPXE is already tagged ipxe (option 175), so the tag:!ipxe line above skips it;
+# this line catches it explicitly and sends it back through a real iPXE binary.
+pxe-service=tag:gpxe,x86PC,"Warewulf iPXE (gPXE->iPXE)",undionly.kpxe
 pxe-service=tag:!ipxe,BC_EFI,"Warewulf iPXE (UEFI x64)",warewulf/ipxe-snponly-x86_64.efi
 pxe-service=tag:!ipxe,X86-64_EFI,"Warewulf iPXE (UEFI x64)",warewulf/ipxe-snponly-x86_64.efi
 
 # Stage 2 — once iPXE is running (DHCP option 175), chain to the Warewulf iPXE
 # endpoint over HTTP; warewulfd identifies the node by MAC and serves its image.
-dhcp-boot=tag:ipxe,http://{{ head_ip }}:9873/ipxe/${mac:hexhyp}
+dhcp-boot=tag:ipxe,tag:!gpxe,http://{{ head_ip }}:9873/ipxe/${mac:hexhyp}
 #
 # NOTE: Warewulf's own dhcp/tftp are disabled (warewulf.conf) so it does NOT
 # generate /etc/dnsmasq.d/ww4-*.conf. Those, if present from an old
