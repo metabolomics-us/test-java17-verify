@@ -80,4 +80,4 @@ prometheus_tsdb_path: /var/lib/prometheus
 slurm_exporter_port: 9341
 slurm_exporter_version: "0.20"
 grafana_port: 3000
-grafana_bind_addr: "127.0.0.1"
+grafana_bind_addr: "{{ head_ip }}"   # cluster IP (192.168.5.31) → reachable on the .5 VLAN, NOT campus (ens1f0)

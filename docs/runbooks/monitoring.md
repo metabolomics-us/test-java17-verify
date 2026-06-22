@@ -3,15 +3,22 @@
 Cluster monitoring covers **node health, Slurm, and BeeGFS**. Everything runs on the head
 (`kvm-node-12`); exporters run on every node. Design: `docs/superpowers/specs/2026-06-22-cluster-monitoring-design.md`.
 
-## View the dashboards (SSH tunnel)
+## View the dashboards
 
-Grafana binds to `127.0.0.1:3000` on the head — no exposed port. From your workstation:
+Grafana binds to the head's **cluster IP `192.168.5.31:3000`** — reachable from any host on the
+`192.168.5.0/24` (`.5`) VLAN, and **not** exposed on the campus NIC. Prometheus stays localhost-only.
+
+**From a host on the `.5` VLAN** (any cluster node, or a workstation with a `.5` interface/route):
+
+```
+http://192.168.5.31:3000   → log in as admin
+```
+
+**From a workstation that only reaches the head over campus** (no `.5` route), use an SSH tunnel:
 
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -L 3000:localhost:3000 -N -f root@128.120.143.172
-# open http://localhost:3000  → log in as admin
-# tear down when done:
-pkill -f 'ssh.*-L 3000:localhost:3000'
+ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -L 3000:192.168.5.31:3000 -N -f root@128.120.143.172
+# open http://localhost:3000 ; tear down: pkill -f 'ssh.*3000:192.168.5.31:3000'
 ```
 
 - **Login:** user `admin`; password is in the ansible-vault (`vault_grafana_admin_password` in
@@ -25,7 +32,7 @@ pkill -f 'ssh.*-L 3000:localhost:3000'
 | Service | Port | Notes |
 |---|---|---|
 | `prometheus` | 127.0.0.1:9090 | scrapes every 15s; TSDB `/var/lib/prometheus`, 30-day retention (local disk, **not** BeeGFS) |
-| `grafana-server` | 127.0.0.1:3000 | datasource + dashboards file-provisioned under `/etc/grafana/provisioning` |
+| `grafana-server` | 192.168.5.31:3000 | bound to the cluster IP (reachable on the `.5` VLAN, not campus); datasource + dashboards file-provisioned under `/etc/grafana/provisioning` |
 | `prometheus-slurm-exporter` | 9341 | built from source (`/usr/local/src/prometheus-slurm-exporter`) |
 | `beegfs-metrics.timer` | — | every 60s runs `/usr/local/bin/beegfs-metrics.sh` → writes node_exporter textfile metrics |
 | `node_exporter` | 9100 | on **every** node (head, storage, compute) |
