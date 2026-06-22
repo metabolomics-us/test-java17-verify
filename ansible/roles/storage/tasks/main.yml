@@ -199,3 +199,45 @@
     name: beegfs-meta
     state: restarted
   when: mirrormd is changed
+
+# ---- Storage DATA redundancy (spec §5.3): buddy-mirror file contents, not just metadata ----
+# Creating the storage buddy group (above) does NOT mirror file DATA — that needs the stripe
+# pattern set to buddymirror. setpattern is per-directory, non-recursive, and only affects NEW
+# files. The shared trees were created + seeded by the head role earlier in this play (RAID0,
+# since the buddy group didn't exist yet), so here (run_once from a storage client, after the
+# group exists) we set the pattern on every dir and one-time re-stripe existing files.
+# numtargets=1 = stripe across the single storage buddy group (= RAID1 across node-10/11).
+- name: Probe BeeGFS root stripe pattern
+  ansible.builtin.command: beegfs-ctl --getentryinfo /mnt/beegfs
+  run_once: true
+  changed_when: false
+  register: bee_root_pattern
+  when: beegfs_storage_ready | bool
+
+- name: Set buddymirror stripe pattern on all BeeGFS directories
+  ansible.builtin.shell: >
+    set -o pipefail;
+    find /mnt/beegfs -type d -print0 |
+    xargs -0 -n1 -P4 beegfs-ctl --setpattern --pattern=buddymirror --numtargets=1 --chunksize=512k
+  args:
+    executable: /bin/bash
+  run_once: true
+  when:
+    - beegfs_storage_ready | bool
+    - "'Buddy Mirror' not in (bee_root_pattern.stdout | default(''))"
+
+# One-time: rewrite existing files so they inherit the now-mirrored pattern (new files already do).
+# Sentinel-guarded so it never re-runs (rewriting all shared data is expensive). Scoped to the
+# migrated trees; /scratch is user data created post-mirroring so it's already buddymirror.
+- name: One-time re-stripe of migrated files to the mirrored pattern (sentinel-guarded)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    while IFS= read -r -d '' f; do
+      cp -a --reflink=never "$f" "$f.remir.$$" && mv -f "$f.remir.$$" "$f"
+    done < <(find /mnt/beegfs/home /mnt/beegfs/opt-ohpc-pub -type f -print0)
+    touch /mnt/beegfs/.buddymirror-seeded
+  args:
+    creates: /mnt/beegfs/.buddymirror-seeded
+    executable: /bin/bash
+  run_once: true
+  when: beegfs_storage_ready | bool
