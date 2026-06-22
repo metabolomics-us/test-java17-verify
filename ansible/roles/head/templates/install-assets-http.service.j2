@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Cluster install-assets HTTP (kickstarts + Rocky 9 installer images)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Least privilege: read-only static file server; /srv/provision is world-readable (0755/0644).
+User=nobody
+Group=nobody
+ExecStart=/usr/bin/python3 -m http.server 8000 --bind {{ head_ip }} --directory /srv/provision
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

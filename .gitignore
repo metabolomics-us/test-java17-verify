@@ -14,3 +14,6 @@ inventory/raw/*.err
 # ansible runtime
 ansible/*.retry
 ansible/collections/
+
+# rendered kickstarts — generated locally, not committed
+provision/kickstart/rendered/

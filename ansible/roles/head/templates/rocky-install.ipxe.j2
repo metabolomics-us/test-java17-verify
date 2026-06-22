@@ -1,0 +1,11 @@
+#!ipxe
+# {{ ansible_managed }}
+# Stateful-node Rocky 9 unattended installer. Reached ONLY by MACs tagged ksinstall
+# (see dnsmasq-proxy.conf). Per-node kickstart resolved by the booting NIC's MAC.
+echo Booting Rocky 9 installer for ${mac} (kickstart ${mac:hexhyp}.ks) ...
+# inst.repo gives Anaconda the stage-2 image + packages (the pxeboot vmlinuz/initrd are minimal
+# and cannot locate stage-2 from the kickstart url alone). Same tree the kickstart url uses; the
+# .5 fabric has verified egress + DNS via 192.168.5.1. (A local mirror is a future follow-on.)
+kernel http://{{ head_ip }}:8000/rocky9/vmlinuz inst.ks=http://{{ head_ip }}:8000/ks/${mac:hexhyp}.ks inst.repo=https://dl.rockylinux.org/pub/rocky/9/BaseOS/x86_64/os/ ip=dhcp inst.text
+initrd http://{{ head_ip }}:8000/rocky9/initrd.img
+boot

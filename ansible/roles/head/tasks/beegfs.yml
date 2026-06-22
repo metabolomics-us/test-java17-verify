@@ -7,7 +7,7 @@
 
 - name: BeeGFS mgmtd + tools (+client bits for the head mount)
   ansible.builtin.dnf:
-    name: [beegfs-mgmtd, beegfs-utils, beegfs-client, beegfs-helperd, kernel-devel, gcc, make]
+    name: [beegfs-mgmtd, beegfs-utils, beegfs-client, beegfs-helperd, kernel-devel, gcc, make, rsync]
     state: present
 
 - name: Connection auth secret (all beegfs services require it)
@@ -56,6 +56,46 @@
     enabled: true
     state: started
   loop: [beegfs-helperd, beegfs-client]
+  when: beegfs_storage_ready | bool
+
+# ---- Seed the shared trees BEFORE binding (else the bind shadows live data) ----
+# /mnt/beegfs is the empty BeeGFS root after the client mounts. Create the three sub-trees
+# and migrate the head's existing /home + /opt/ohpc/pub into them, so the subsequent bind
+# exposes the real content (now shared fleet-wide) instead of empty dirs.
+- name: Wait for /mnt/beegfs to be mounted (beegfs-client)
+  ansible.builtin.command: findmnt -rno TARGET /mnt/beegfs
+  register: beegfs_root_mnt
+  until: beegfs_root_mnt.rc == 0
+  retries: 10
+  delay: 3
+  changed_when: false
+  when: beegfs_storage_ready | bool
+
+# /scratch is shared user scratch -> 1777 (sticky, world-writable like /tmp) so jobs can write
+# as their own user; home (user-owned subdirs) + opt-ohpc-pub (shared software) stay 0755 root.
+- name: Create shared sub-trees on BeeGFS
+  ansible.builtin.file:
+    path: "/mnt/beegfs/{{ item.name }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - { name: home, mode: "0755" }
+    - { name: scratch, mode: "1777" }
+    - { name: opt-ohpc-pub, mode: "0755" }
+  when: beegfs_storage_ready | bool
+
+# One-time migration, guarded by a sentinel so it never runs after the bind is in place
+# (post-bind, /home == /mnt/beegfs/home, so rsync would be a no-op onto itself anyway).
+- name: Seed BeeGFS shared trees from existing local content (one-time, pre-bind)
+  # No -A/-X: BeeGFS doesn't support SELinux/extended xattrs (lsetxattr → ENOTSUP, rsync rc 23).
+  # SELinux is permissive here and the FS can't store per-file labels, so -aH suffices.
+  ansible.builtin.shell: |
+    set -euo pipefail
+    rsync -aH /home/ /mnt/beegfs/home/
+    rsync -aH /opt/ohpc/pub/ /mnt/beegfs/opt-ohpc-pub/
+    touch /mnt/beegfs/.shared-trees-seeded
+  args:
+    creates: /mnt/beegfs/.shared-trees-seeded
   when: beegfs_storage_ready | bool
 
 - name: Bind shared trees over local paths (head)

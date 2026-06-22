@@ -9,3 +9,6 @@
   ansible.builtin.systemd: { name: mariadb, state: restarted }
 - name: restart dnsmasq
   ansible.builtin.systemd: { name: dnsmasq, state: restarted }
+- name: restart install-assets-http
+  # daemon_reload handled by the "enabled + running" task; handler only restarts on unit change.
+  ansible.builtin.systemd: { name: install-assets-http, state: restarted }

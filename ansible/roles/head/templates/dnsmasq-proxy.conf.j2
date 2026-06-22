@@ -29,6 +29,23 @@ dhcp-userclass=set:gpxe,gPXE
 # HTTP dhcp-boot. Leaves the proven UEFI/node-9 path untouched. Logs show node-8 as
 # PXEClient:Arch:00000.
 dhcp-match=set:bios,option:client-arch,0
+# Stateful-install MACs (the storage nodes): route them to the Rocky 9 unattended installer
+# instead of the Warewulf compute path. OPT-IN PER NODE: a node is tagged ksinstall ONLY when
+# its inventory entry sets `pxe_install=true`. This is a deliberate loopguard — an installed
+# storage node must NOT be re-armed for reinstall just because the head role re-renders this
+# file. To (re)install a node: set pxe_install=true for it in inventory/hosts.ini, re-run the
+# head role (or render), PXE-boot it, then REMOVE the flag so a later reboot can't wipe it.
+# storage_10g_mac MUST be the MAC of the NIC the node actually PXE-boots from (the 10G fabric
+# NIC, e.g. eno4 in inventory/macs.csv) — dnsmasq matches the DHCP chaddr.
+{% for h in groups['storage'] %}
+{% if hostvars[h].storage_10g_mac is not defined %}
+# WARNING: storage_10g_mac undefined for {{ h }} — cannot PXE-install it.
+{% elif hostvars[h].pxe_install | default(false) | bool %}
+dhcp-mac=set:ksinstall,{{ hostvars[h].storage_10g_mac }}
+{% else %}
+# {{ h }} not opted into PXE install (pxe_install != true) — normal boot (disk/compute path).
+{% endif %}
+{% endfor %}
 
 # Stage 1 — a vanilla PXE ROM (not yet iPXE) gets the arch-appropriate iPXE
 # binary over TFTP. In proxyDHCP mode boot info MUST be delivered via
@@ -48,7 +65,11 @@ pxe-service=tag:!ipxe,X86-64_EFI,"Warewulf iPXE (UEFI x64)",warewulf/ipxe-snponl
 # next-server (as it does for the stage-1 lines above): BIOS iPXE TFTPs warewulf-stage2.ipxe,
 # which then chains the HTTP stage-2 below. (The x86PC arch field already implies arch-0/BIOS,
 # so tag:bios is redundant here; the tag:bios match is still needed for tag:!bios below.)
-pxe-service=tag:ipxe,tag:!gpxe,x86PC,"Warewulf iPXE (BIOS stage-2)",warewulf-stage2.ipxe
+# Stateful install: BIOS real-iPXE tagged ksinstall boots the Rocky 9 installer script.
+pxe-service=tag:ipxe,tag:!gpxe,tag:ksinstall,x86PC,"Rocky 9 installer",rocky-install.ipxe
+# Compute stage-2: everyone else (not ksinstall) takes the Warewulf chain script.
+# (Line order also enforces exclusivity — ksinstall nodes match the line above and never reach this one.)
+pxe-service=tag:ipxe,tag:!gpxe,tag:!ksinstall,x86PC,"Warewulf iPXE (BIOS stage-2)",warewulf-stage2.ipxe
 
 # Stage 2 — once iPXE is running (DHCP option 175), chain to the Warewulf iPXE endpoint over
 # HTTP; warewulfd identifies the node by MAC and serves its image. BIOS iPXE arrives here via

@@ -1,0 +1,26 @@
+---
+# Render per-node stateful kickstarts to the head's HTTP-served install-assets dir.
+# hosts: storage + connection: local renders each node's file with THAT node's vars,
+# executed on the head. Names files by 10G MAC (hexhyp) to match iPXE's ${mac:hexhyp}.
+# Usage (on the head, after the head role created /srv/provision/ks): ansible-playbook render-kickstarts.yml
+- name: Render storage-node kickstarts into /srv/provision/ks
+  hosts: storage
+  connection: local
+  gather_facts: false
+  pre_tasks:
+    - name: Ensure /srv/provision/ks exists (standalone-safe; head role also creates it)
+      ansible.builtin.file:
+        path: /srv/provision/ks
+        state: directory
+        mode: "0755"
+      run_once: true
+    - name: Assert storage_10g_mac is defined
+      ansible.builtin.assert:
+        that: storage_10g_mac is defined
+        fail_msg: "{{ inventory_hostname }} is missing storage_10g_mac in inventory/hosts.ini"
+  tasks:
+    - name: Render {{ inventory_hostname }} kickstart (MAC-named)
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../provision/kickstart/storage-node.ks.j2"
+        dest: "/srv/provision/ks/{{ storage_10g_mac | replace(':', '-') }}.ks"
+        mode: "0644"

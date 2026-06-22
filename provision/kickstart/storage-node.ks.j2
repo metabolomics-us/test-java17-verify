@@ -1,0 +1,54 @@
+# Rocky 9 — BeeGFS storage node {{ inventory_hostname }} ({{ ansible_host }})
+# Rendered from storage-node.ks.j2 by ansible/render-kickstarts.yml. DO NOT edit the rendered file.
+# Serve from workstation: python3 -m http.server 8000 ; boot installer with
+#   inst.ks=http://<workstation-cluster-ip>:8000/provision/kickstart/rendered/{{ inventory_hostname }}.ks
+text
+lang en_US.UTF-8
+keyboard us
+timezone America/Los_Angeles --utc
+rootpw --lock
+{% for key in root_ssh_pubkeys %}
+sshkey --username=root "{{ key }}"
+{% endfor %}
+network --device={{ storage_10g_mac }} --bootproto=static --ip={{ ansible_host }} --netmask=255.255.255.0 --gateway={{ cluster_gateway }} --nameserver={{ cluster_dns | join(',') }} --hostname={{ inventory_hostname }} --onboot=yes
+url --url="https://dl.rockylinux.org/pub/rocky/9/BaseOS/x86_64/os/"
+repo --name="AppStream" --baseurl="https://dl.rockylinux.org/pub/rocky/9/AppStream/x86_64/os/"
+# Pre-open BeeGFS service ports (meta 8005, storage 8003, client 8004, helperd 8006; tcp+udp)
+# so meta/storage are reachable from first boot; the storage role also asserts these (idempotent).
+firewall --enabled --ssh --port=8003:tcp,8003:udp,8004:tcp,8004:udp,8005:tcp,8005:udp,8006:tcp,8006:udp
+selinux --permissive
+services --enabled=sshd,chronyd
+
+# SAFETY GUARD — halts the install (no disk wipe) unless this machine carries the
+# intended storage node's 10G NIC MAC. Turns "wipe whatever booted" into "wipe only the right box".
+%pre --erroronfail --log=/tmp/ks-guard.log
+EXPECT="{{ storage_10g_mac }}"
+if ! grep -qix "$EXPECT" /sys/class/net/*/address; then
+  echo "FATAL: NIC MAC $EXPECT not present — wrong machine for {{ inventory_hostname }}."
+  echo "Refusing to partition/wipe this machine. MACs present:"; cat /sys/class/net/*/address
+  exit 1
+fi
+echo "Guard OK: $EXPECT present — proceeding with {{ inventory_hostname }} install."
+%end
+
+# Disks: sda = OS; nvme0n1 untouched — BeeGFS meta+storage (partitioned by the storage role).
+# NOTE: no `zerombr` — it would zero the partition table on EVERY visible disk (incl. the
+# BeeGFS nvme0n1). ignoredisk + clearpart --drives=sda confine all wipes to the OS disk.
+ignoredisk --only-use=sda
+clearpart --all --initlabel --drives=sda
+bootloader --boot-drive=sda
+{% if bios_boot | default(true) %}
+part biosboot --fstype=biosboot --size=1 --ondisk=sda
+{% else %}
+part /boot/efi --fstype=efi --size=512 --ondisk=sda
+{% endif %}
+part /boot --fstype=xfs --size=1024 --ondisk=sda
+part swap --size=8192 --ondisk=sda
+part / --fstype=xfs --grow --ondisk=sda
+
+%packages
+@^minimal-environment
+chrony
+%end
+
+reboot

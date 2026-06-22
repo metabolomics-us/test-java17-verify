@@ -1,0 +1,45 @@
+---
+# Stateful-node PXE install assets: HTTP service + Rocky 9 netboot images + iPXE script.
+# Per-node kickstarts are rendered into /srv/provision/ks/ by ansible/render-kickstarts.yml.
+- name: Install-assets dirs
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - /srv/provision
+    - /srv/provision/ks
+    - /srv/provision/rocky9
+
+- name: Stage Rocky 9 netboot installer images
+  # force: false → download only if dest is missing (idempotent; no re-pull each run).
+  # The URL floats to the current 9.x point release; pinning a checksum/version is deferred
+  # to the local-mirror follow-on (when these come off-line from the head's own mirror).
+  ansible.builtin.get_url:
+    url: "https://dl.rockylinux.org/pub/rocky/9/BaseOS/x86_64/os/images/pxeboot/{{ item }}"
+    dest: "/srv/provision/rocky9/{{ item }}"
+    mode: "0644"
+    force: false
+  loop:
+    - vmlinuz
+    - initrd.img
+
+- name: Rocky installer iPXE script in the TFTP root
+  ansible.builtin.template:
+    src: rocky-install.ipxe.j2
+    dest: /var/lib/tftpboot/rocky-install.ipxe
+    mode: "0644"
+
+- name: install-assets HTTP service unit
+  ansible.builtin.template:
+    src: install-assets-http.service.j2
+    dest: /etc/systemd/system/install-assets-http.service
+    mode: "0644"
+  notify: restart install-assets-http
+
+- name: install-assets HTTP service enabled + running
+  ansible.builtin.systemd:
+    name: install-assets-http
+    daemon_reload: true
+    enabled: true
+    state: started
