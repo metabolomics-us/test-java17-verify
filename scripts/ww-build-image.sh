@@ -95,6 +95,8 @@ EOF
 # 6. BeeGFS client config + mounts (units tolerate the storage tier being down)
 inchroot "/opt/beegfs/sbin/beegfs-setup-client -m $HEAD_IP"
 inchroot "sed -i 's|^connAuthFile.*|connAuthFile = /etc/beegfs/connauthfile|' /etc/beegfs/beegfs-client.conf /etc/beegfs/beegfs-helperd.conf"
+# Storage-target offline-detection timeout — keep in sync with group_vars beegfs_target_offline_timeout_secs (200).
+inchroot "sed -i 's|^sysTargetOfflineTimeoutSecs.*|sysTargetOfflineTimeoutSecs = 200|' /etc/beegfs/beegfs-client.conf"
 write /etc/beegfs/beegfs-mounts.conf <<EOF
 /mnt/beegfs /etc/beegfs/beegfs-client.conf
 EOF

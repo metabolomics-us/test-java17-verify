@@ -12,3 +12,5 @@
 - name: restart install-assets-http
   # daemon_reload handled by the "enabled + running" task; handler only restarts on unit change.
   ansible.builtin.systemd: { name: install-assets-http, state: restarted }
+- name: restart beegfs-mgmtd
+  ansible.builtin.systemd: { name: beegfs-mgmtd, state: restarted }

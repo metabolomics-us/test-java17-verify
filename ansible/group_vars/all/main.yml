@@ -63,3 +63,9 @@ beegfs_storage_ready: true
 
 ohpc_release_rpm: "https://repos.openhpc.community/OpenHPC/3/EL_9/x86_64/ohpc-release-3-1.el9.x86_64.rpm"
 beegfs_repo_url: "https://www.beegfs.io/release/beegfs_7.4.6/dists/beegfs-rhel9.repo"
+
+# Seconds mgmtd waits (missed state reports) before marking a target offline → buddy failover.
+# Set consistently on ALL beegfs daemons + clients (BeeGFS requires a uniform value). Package
+# defaults are inconsistent (servers 180, client 900); 200 unifies them with faster-than-900 HA.
+# NOTE: the compute image's beegfs-client.conf is set to the SAME value in scripts/ww-build-image.sh.
+beegfs_target_offline_timeout_secs: 200

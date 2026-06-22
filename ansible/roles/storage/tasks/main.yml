@@ -120,12 +120,29 @@
     regexp: '^sysMgmtdHost\s*='
     line: "sysMgmtdHost = {{ head_ip }}"
 
+# Storage-target offline-detection timeout (drives buddy failover speed). Uniform cluster-wide value.
+- name: Set sysTargetOfflineTimeoutSecs on storage daemons + client conf
+  ansible.builtin.lineinfile:
+    path: "/etc/beegfs/{{ item }}"
+    regexp: '^sysTargetOfflineTimeoutSecs\s*='
+    line: "sysTargetOfflineTimeoutSecs = {{ beegfs_target_offline_timeout_secs }}"
+  loop: [beegfs-meta.conf, beegfs-storage.conf, beegfs-client.conf]
+  register: stor_offline_timeout
+
 - name: meta + storage running
   ansible.builtin.systemd:
     name: "{{ item }}"
     enabled: true
     state: started
   loop: [beegfs-meta, beegfs-storage]
+
+# state:started above won't restart already-running daemons, so apply a changed timeout explicitly.
+- name: Restart beegfs-meta + beegfs-storage to apply the offline timeout (on change)
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: restarted
+  loop: [beegfs-meta, beegfs-storage]
+  when: stor_offline_timeout is changed
 
 # Storage nodes are also clients (spec §5.1)
 - name: Configure as beegfs client

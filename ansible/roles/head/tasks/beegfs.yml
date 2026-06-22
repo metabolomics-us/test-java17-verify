@@ -30,6 +30,20 @@
     line: "connAuthFile = /etc/beegfs/connauthfile"
   loop: [beegfs-mgmtd.conf, beegfs-client.conf, beegfs-helperd.conf]
 
+# Storage-target offline-detection timeout (drives buddy failover speed). Set uniformly cluster-wide.
+- name: Set sysTargetOfflineTimeoutSecs on mgmtd (restart applies it)
+  ansible.builtin.lineinfile:
+    path: /etc/beegfs/beegfs-mgmtd.conf
+    regexp: '^sysTargetOfflineTimeoutSecs\s*='
+    line: "sysTargetOfflineTimeoutSecs = {{ beegfs_target_offline_timeout_secs }}"
+  notify: restart beegfs-mgmtd
+
+- name: Set sysTargetOfflineTimeoutSecs on the head client conf (applies on next client restart/reboot)
+  ansible.builtin.lineinfile:
+    path: /etc/beegfs/beegfs-client.conf
+    regexp: '^sysTargetOfflineTimeoutSecs\s*='
+    line: "sysTargetOfflineTimeoutSecs = {{ beegfs_target_offline_timeout_secs }}"
+
 - name: mgmtd running
   ansible.builtin.systemd:
     name: beegfs-mgmtd
