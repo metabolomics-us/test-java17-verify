@@ -1,0 +1,71 @@
+# Monitoring Runbook (Prometheus + Grafana)
+
+Cluster monitoring covers **node health, Slurm, and BeeGFS**. Everything runs on the head
+(`kvm-node-12`); exporters run on every node. Design: `docs/superpowers/specs/2026-06-22-cluster-monitoring-design.md`.
+
+## View the dashboards (SSH tunnel)
+
+Grafana binds to `127.0.0.1:3000` on the head — no exposed port. From your workstation:
+
+```bash
+ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -L 3000:localhost:3000 -N -f root@128.120.143.172
+# open http://localhost:3000  → log in as admin
+# tear down when done:
+pkill -f 'ssh.*-L 3000:localhost:3000'
+```
+
+- **Login:** user `admin`; password is in the ansible-vault (`vault_grafana_admin_password` in
+  `ansible/group_vars/all/vault.yml`). View it on the head:
+  `cd /root/cluster/ansible && ansible-vault view group_vars/all/vault.yml | grep grafana`.
+- **Dashboards** (folder *Cluster*): **Node Exporter Full** (per-node CPU/mem/disk/net), **SLURM
+  Dashboard** (node states, partitions, jobs), **BeeGFS Health** (target reachable + consistency).
+
+## Components (all on the head unless noted)
+
+| Service | Port | Notes |
+|---|---|---|
+| `prometheus` | 127.0.0.1:9090 | scrapes every 15s; TSDB `/var/lib/prometheus`, 30-day retention (local disk, **not** BeeGFS) |
+| `grafana-server` | 127.0.0.1:3000 | datasource + dashboards file-provisioned under `/etc/grafana/provisioning` |
+| `prometheus-slurm-exporter` | 9341 | built from source (`/usr/local/src/prometheus-slurm-exporter`) |
+| `beegfs-metrics.timer` | — | every 60s runs `/usr/local/bin/beegfs-metrics.sh` → writes node_exporter textfile metrics |
+| `node_exporter` | 9100 | on **every** node (head, storage, compute) |
+
+## Quick health checks (on the head)
+
+```bash
+# all scrape targets up? (expect 11/11: head + 2 storage + 7 compute + slurm)
+curl -s localhost:9090/api/v1/targets | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"]["activeTargets"];print(sum(t["health"]=="up" for t in d),"/",len(d),"up")'
+# BeeGFS health series
+curl -s 'localhost:9090/api/v1/query?query=beegfs_target_reachable'
+systemctl status prometheus grafana-server prometheus-slurm-exporter beegfs-metrics.timer
+```
+
+## Common operations
+
+- **Add/scrape a new node:** node_exporter is in the `common` role (head/storage) and the Warewulf
+  compute image. New compute nodes get it on (re)provision. Update the scrape list in
+  `ansible/roles/monitoring/templates/prometheus.yml.j2` (the compute-IP loop) and re-run the
+  monitoring role on the head.
+- **Compute node_exporter persistence:** baked into the Warewulf image (`scripts/ww-build-image.sh`).
+  Running nodes were also installed live; a future image rebuild keeps it across reprovisions.
+- **Retention / ports:** change `prometheus_retention`, `*_port`, `node_exporter_version` in
+  `ansible/group_vars/all/main.yml` and re-run the monitoring role.
+- **BeeGFS metric source:** `beegfs-metrics.sh` parses `beegfs-ctl --listtargets --state`; it uses
+  `timeout` so it never hangs if mgmtd/targets are down (during an outage the series simply drop).
+
+## Deploy / re-deploy
+
+The `monitoring` role is wired into the head play in `site.yml`. To (re)apply without re-rendering
+the head's PXE/dnsmasq config, a scoped play covering `common` (node_exporter) + `monitoring` is the
+low-risk path (see git history / the storage-tier runbooks for the bundle-to-head workflow).
+
+> **Storage firewall:** node_exporter `:9100` is opened on the storage nodes by the **storage** role
+> (`ansible/roles/storage/tasks/main.yml`). If you deploy monitoring via a scoped play that omits the
+> storage role, open `9100/tcp` on the storage firewalld manually or run the storage role.
+
+## Not yet configured (follow-ups)
+
+- **Alerting:** no Alertmanager yet — dashboards only. Adding Alertmanager + a channel (email/Slack)
+  is a planned follow-up.
+- **Download checksums:** the node_exporter binary and Grafana community dashboards are fetched without
+  pinned checksums (trusted sources); pin them for supply-chain hardening if desired.

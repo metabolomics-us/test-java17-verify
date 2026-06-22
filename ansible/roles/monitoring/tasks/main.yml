@@ -1,0 +1,5 @@
+---
+- ansible.builtin.import_tasks: prometheus.yml
+- ansible.builtin.import_tasks: slurm_exporter.yml
+- ansible.builtin.import_tasks: beegfs_textfile.yml
+- ansible.builtin.import_tasks: grafana.yml

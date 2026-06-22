@@ -1,0 +1,37 @@
+---
+- name: BeeGFS metrics script
+  ansible.builtin.template:
+    src: beegfs-metrics.sh.j2
+    dest: /usr/local/bin/beegfs-metrics.sh
+    mode: "0755"
+
+- name: BeeGFS metrics oneshot service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/beegfs-metrics.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Write BeeGFS health to node_exporter textfile collector
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/bin/beegfs-metrics.sh
+
+- name: BeeGFS metrics timer (every 60s)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/beegfs-metrics.timer
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Run beegfs-metrics every 60s
+      [Timer]
+      OnBootSec=60
+      OnUnitActiveSec=60
+      [Install]
+      WantedBy=timers.target
+
+- name: BeeGFS metrics timer enabled
+  ansible.builtin.systemd:
+    name: beegfs-metrics.timer
+    daemon_reload: true
+    enabled: true
+    state: started

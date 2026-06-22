@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }} — emit BeeGFS health as Prometheus textfile metrics.
+# Tolerates mgmtd/targets being down (never hangs; missing target → omitted).
+set -uo pipefail
+OUT="{{ node_exporter_textfile_dir }}/beegfs.prom"
+TMP="${OUT}.$$"
+: > "$TMP"
+{
+  echo '# HELP beegfs_target_reachable 1 if target Online, else 0'
+  echo '# TYPE beegfs_target_reachable gauge'
+  echo '# HELP beegfs_target_consistency 0=Good 1=Needs-resync 2=Resyncing 3=unknown'
+  echo '# TYPE beegfs_target_consistency gauge'
+} >> "$TMP"
+for nt in storage meta; do
+  timeout 15 beegfs-ctl --listtargets --nodetype="$nt" --state 2>/dev/null \
+   | awk -v nt="$nt" 'NR>2 && $1 ~ /^[0-9]+$/ {
+       reach=($2=="Online")?1:0;
+       c=3; if($3=="Good")c=0; else if($3=="Needs-resync")c=1; else if($3=="Resyncing")c=2;
+       printf "beegfs_target_reachable{nodetype=\"%s\",target=\"%s\"} %d\n", nt, $1, reach;
+       printf "beegfs_target_consistency{nodetype=\"%s\",target=\"%s\"} %d\n", nt, $1, c;
+     }' >> "$TMP"
+done
+mv -f "$TMP" "$OUT"

@@ -1,0 +1,18 @@
+{
+  "title": "BeeGFS Health",
+  "uid": "beegfs-health",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    { "id": 1, "type": "stat", "title": "Target reachable (1=Online)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [ { "expr": "beegfs_target_reachable", "legendFormat": "{{nodetype}} {{target}}" } ] },
+    { "id": 2, "type": "timeseries", "title": "Target consistency (0=Good,1=Needs-resync,2=Resyncing)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [ { "expr": "beegfs_target_consistency", "legendFormat": "{{nodetype}} {{target}}" } ] }
+  ]
+}

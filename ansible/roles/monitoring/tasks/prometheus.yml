@@ -1,0 +1,34 @@
+---
+- name: Prometheus package
+  ansible.builtin.dnf: { name: prometheus, state: present }
+
+- name: Prometheus systemd drop-in dir
+  ansible.builtin.file:
+    path: /etc/systemd/system/prometheus.service.d
+    state: directory
+    mode: "0755"
+
+- name: Prometheus scrape config
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: /etc/prometheus/prometheus.yml
+    mode: "0644"
+    validate: "/usr/bin/promtool check config %s"
+  notify: restart prometheus
+
+- name: Prometheus ExecStart override (retention, localhost bind, paths)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/prometheus.service.d/override.conf
+    mode: "0644"
+    content: |
+      [Service]
+      ExecStart=
+      ExecStart=/usr/bin/prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path={{ prometheus_tsdb_path }} --storage.tsdb.retention.time={{ prometheus_retention }} --web.listen-address=127.0.0.1:{{ prometheus_port }} --web.console.templates=/etc/prometheus/consoles --web.console.libraries=/etc/prometheus/console_libraries
+  notify: restart prometheus
+
+- name: Prometheus running
+  ansible.builtin.systemd:
+    name: prometheus
+    daemon_reload: true
+    enabled: true
+    state: started

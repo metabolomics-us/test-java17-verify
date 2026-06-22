@@ -115,6 +115,27 @@ inchroot 'rm -f /etc/systemd/system/{home,scratch,opt-ohpc-pub}.mount \
   /etc/systemd/system/multi-user.target.wants/{home,scratch,opt-ohpc-pub}.mount \
   /etc/systemd/system/multi-user.target.wants/{home,scratch,opt-ohpc-pub}.automount'
 
+# 6b. node_exporter (Prometheus node metrics) — upstream static binary (no rpm in repos)
+NE_VERSION="1.8.2"
+NE_TARBALL="node_exporter-${NE_VERSION}.linux-amd64.tar.gz"
+NE_URL="https://github.com/prometheus/node_exporter/releases/download/v${NE_VERSION}/${NE_TARBALL}"
+run curl -fsSL -o "/tmp/${NE_TARBALL}" "$NE_URL"
+run tar -xzf "/tmp/${NE_TARBALL}" -C /tmp
+run install -m 0755 "/tmp/node_exporter-${NE_VERSION}.linux-amd64/node_exporter" "${CHROOT}/usr/local/bin/node_exporter"
+run mkdir -p "${CHROOT}/var/lib/node_exporter/textfile_collector"
+write /etc/systemd/system/node_exporter.service <<EOF
+[Unit]
+Description=Prometheus node_exporter
+After=network-online.target
+Wants=network-online.target
+[Service]
+ExecStart=/usr/local/bin/node_exporter --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
+Restart=on-failure
+User=root
+[Install]
+WantedBy=multi-user.target
+EOF
+
 # 7. Build beegfs kernel module against the IMAGE kernel (not the head's),
 #    then disable on-boot autobuild so nodes never need gcc at runtime.
 inchroot '
@@ -126,7 +147,7 @@ inchroot '
   sed -i "s/^buildEnabled.*/buildEnabled=false/" /etc/beegfs/beegfs-client-autobuild.conf || true'
 
 # 8. Services
-inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client; systemctl disable firewalld 2>/dev/null || true'
+inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client node_exporter; systemctl disable firewalld 2>/dev/null || true'
 
 # 9. Tear down chroot mounts before packing the image.
 unmount_chroot

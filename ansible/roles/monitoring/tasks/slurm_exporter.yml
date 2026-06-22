@@ -1,0 +1,46 @@
+---
+# vpenso/prometheus-slurm-exporter ships no release binary (source-only), so build it.
+# Pure Go (shells out to sinfo/squeue — no CGO/libslurm), builds in seconds with EPEL golang.
+- name: Build deps for slurm-exporter (golang + git)
+  ansible.builtin.dnf:
+    name: [golang, git]
+    state: present
+
+- name: Clone prometheus-slurm-exporter source at the pinned tag
+  ansible.builtin.git:
+    repo: https://github.com/vpenso/prometheus-slurm-exporter.git
+    dest: /usr/local/src/prometheus-slurm-exporter
+    version: "{{ slurm_exporter_version }}"
+
+- name: Build the slurm-exporter binary
+  ansible.builtin.command:
+    cmd: go build -o /usr/local/bin/prometheus-slurm-exporter .
+    chdir: /usr/local/src/prometheus-slurm-exporter
+    creates: /usr/local/bin/prometheus-slurm-exporter
+  environment:
+    GOPATH: /root/go
+    GOCACHE: /root/.cache/go-build
+    GOFLAGS: -mod=mod
+
+- name: slurm-exporter systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/prometheus-slurm-exporter.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Prometheus Slurm exporter
+      After=slurmctld.service network-online.target
+      Wants=network-online.target
+      [Service]
+      ExecStart=/usr/local/bin/prometheus-slurm-exporter -listen-address=:{{ slurm_exporter_port }}
+      Restart=on-failure
+      [Install]
+      WantedBy=multi-user.target
+  notify: restart slurm_exporter
+
+- name: slurm-exporter running
+  ansible.builtin.systemd:
+    name: prometheus-slurm-exporter
+    daemon_reload: true
+    enabled: true
+    state: started

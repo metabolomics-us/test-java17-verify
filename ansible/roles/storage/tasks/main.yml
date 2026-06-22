@@ -38,6 +38,7 @@
     - 8005/udp
     - 8006/tcp
     - 8006/udp
+    - "{{ node_exporter_port }}/tcp"
 
 # ---- NVMe layout (spec §5.3): p1 meta 100GiB ext4, p2 storage rest xfs ----
 # A single deterministic parted call builds the whole GPT layout atomically. The

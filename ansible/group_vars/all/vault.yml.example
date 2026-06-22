@@ -6,3 +6,4 @@
 # Rotate vault password: ansible-vault rekey group_vars/all/vault.yml
 vault_slurmdbd_db_password: "CHANGE-ME-hex"      # openssl rand -hex 16
 vault_beegfs_conn_auth: "CHANGE-ME-64-hex-chars" # 32 random bytes: openssl rand -hex 32
+vault_grafana_admin_password: "CHANGE-ME"        # Grafana admin login (localhost/SSH-tunnel only)

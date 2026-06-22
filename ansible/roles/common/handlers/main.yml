@@ -1,0 +1,3 @@
+---
+- name: restart node_exporter
+  ansible.builtin.systemd: { name: node_exporter, state: restarted }

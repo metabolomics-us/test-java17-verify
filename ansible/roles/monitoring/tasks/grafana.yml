@@ -1,0 +1,68 @@
+---
+- name: Grafana package
+  ansible.builtin.dnf: { name: grafana, state: present }
+
+- name: Grafana bind to localhost + admin password
+  community.general.ini_file:
+    path: /etc/grafana/grafana.ini
+    section: "{{ item.s }}"
+    option: "{{ item.o }}"
+    value: "{{ item.v }}"
+    mode: "0640"
+    no_extra_spaces: true
+  loop:
+    - { s: server,   o: http_addr,      v: "{{ grafana_bind_addr }}" }
+    - { s: server,   o: http_port,      v: "{{ grafana_port }}" }
+    - { s: security, o: admin_password, v: "{{ vault_grafana_admin_password }}" }
+  no_log: true
+  notify: restart grafana
+
+- name: Grafana dashboards dir
+  ansible.builtin.file:
+    path: /var/lib/grafana/dashboards
+    state: directory
+    owner: grafana
+    group: grafana
+    mode: "0755"
+
+- name: Grafana datasource + dashboard providers
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - { src: grafana-datasource.yml.j2, dest: /etc/grafana/provisioning/datasources/prometheus.yml }
+    - { src: grafana-dashboards.yml.j2, dest: /etc/grafana/provisioning/dashboards/cluster.yml }
+  notify: restart grafana
+
+- name: Bundled BeeGFS dashboard
+  ansible.builtin.copy:
+    src: beegfs-dashboard.json
+    dest: /var/lib/grafana/dashboards/beegfs-dashboard.json
+    mode: "0644"
+  notify: restart grafana
+
+- name: Best-effort fetch community dashboards (Node Exporter Full 1860, Slurm 4323)
+  ansible.builtin.get_url:
+    url: "https://grafana.com/api/dashboards/{{ item }}/revisions/latest/download"
+    dest: "/var/lib/grafana/dashboards/grafana-{{ item }}.json"
+    mode: "0644"
+    force: false   # fetch once; avoids re-download → spurious grafana restart on every run
+  loop: [1860, 4323]
+  register: dash_dl
+  failed_when: false
+
+- name: Point fetched dashboards at the provisioned datasource
+  ansible.builtin.replace:
+    path: "/var/lib/grafana/dashboards/grafana-{{ item }}.json"
+    regexp: '\$\{DS_PROMETHEUS\}'
+    replace: 'prometheus'
+  loop: [1860, 4323]
+  failed_when: false
+  notify: restart grafana
+
+- name: Grafana running
+  ansible.builtin.systemd:
+    name: grafana-server
+    enabled: true
+    state: started

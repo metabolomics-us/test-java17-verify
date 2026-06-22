@@ -15,6 +15,7 @@
   hosts: head
   roles:
     - head
+    - monitoring
 
 - name: Storage nodes (BeeGFS meta + storage)
   hosts: storage
