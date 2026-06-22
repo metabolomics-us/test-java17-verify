@@ -1,4 +1,53 @@
 ---
+# ---- .5 fabric address via DHCP (static reservation on cluster_gateway) ----
+# Declarative nmstate, like the head. Applied early so the NIC reacquires its
+# pinned IP before the rest of the play. nmstatectl carries checkpoint/rollback;
+# combined with the serial:1 storage play this can't drop both storage nodes at
+# once. The IP is unchanged (reservation), so the SSH control path survives.
+- name: nmstate present
+  ansible.builtin.dnf:
+    name: nmstate
+    state: present
+
+- name: Resolve candidate NIC device name(s) from storage_10g_mac
+  ansible.builtin.set_fact:
+    storage_nic: "{{ ansible_facts.interfaces
+      | map('extract', ansible_facts)
+      | selectattr('macaddress', 'defined')
+      | selectattr('macaddress', 'equalto', storage_10g_mac | lower)
+      | map(attribute='device') | list }}"
+
+- name: Assert exactly one NIC matches storage_10g_mac
+  ansible.builtin.assert:
+    that: storage_nic | length == 1
+    fail_msg: >-
+      Cannot uniquely resolve a NIC for storage_10g_mac={{ storage_10g_mac }} on
+      {{ inventory_hostname }} (found {{ storage_nic | length }} match(es)). NICs
+      with a MAC: {{ ansible_facts.interfaces | map('extract', ansible_facts)
+      | selectattr('macaddress', 'defined') | map(attribute='device') | list }}.
+
+- name: Unwrap the resolved storage NIC name
+  ansible.builtin.set_fact:
+    storage_nic: "{{ storage_nic | first }}"
+
+- name: Ensure /etc/nmstate directory exists
+  ansible.builtin.file:
+    path: /etc/nmstate
+    state: directory
+    mode: "0755"
+
+- name: Render storage network desired-state
+  ansible.builtin.template:
+    src: storage-nmstate.yml.j2
+    dest: /etc/nmstate/storage.yml
+    mode: "0644"
+
+- name: Apply storage network state (declarative, checkpoint-rollback)
+  ansible.builtin.command: nmstatectl apply /etc/nmstate/storage.yml
+  # nmstatectl apply always exits 0 and is a no-op when state already matches;
+  # report not-changed to keep --check honest (same rationale as the head role).
+  changed_when: false
+
 - name: Chrony client (sync to head)
   ansible.builtin.template:
     src: chrony-client.conf.j2

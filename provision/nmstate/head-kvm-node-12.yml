@@ -4,7 +4,7 @@
 #
 # NIC roles (confirmed at hardware time 2026-06-09):
 #   ens1f0 (10G) = campus uplink  -> 128.120.143.172/24, default route
-#   ens1f1 (10G) = cluster fabric -> 192.168.5.31/24, no default (directly-connected)
+#   ens1f1 (10G) = cluster fabric -> DHCP (.31 via static reservation on .1), no default route (auto-gateway/routes: false)
 #   eno2   (1G)  = disabled (cluster moved to 10G)
 #   eno1   (1G)  = disabled (uncabled)
 ---
@@ -38,10 +38,10 @@ interfaces:
     state: up
     ipv4:
       enabled: true
-      dhcp: false
-      address:
-        - ip: 192.168.5.31
-          prefix-length: 24
+      dhcp: true
+      auto-dns: false
+      auto-gateway: false
+      auto-routes: false
     ipv6:
       enabled: false
   - name: eno2

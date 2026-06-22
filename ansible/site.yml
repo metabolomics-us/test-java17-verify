@@ -19,5 +19,6 @@
 
 - name: Storage nodes (BeeGFS meta + storage)
   hosts: storage
+  serial: 1
   roles:
     - storage

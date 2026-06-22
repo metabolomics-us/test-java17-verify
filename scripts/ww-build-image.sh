@@ -65,7 +65,8 @@ mount_chroot
 # (ConditionPathExists=/usr/lib/dracut/modules.d/30ignition/ignition unmet).
 run dnf --installroot="$CHROOT" --setopt=reposdir=/etc/yum.repos.d --releasever=9 -y install \
   kernel ohpc-base-compute slurm-slurmd-ohpc hwloc-libs munge lmod-ohpc chrony \
-  apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make ignition
+  apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make ignition \
+  vim-enhanced
 
 # 3. Cluster auth + identity
 run mkdir -p "${CHROOT}/etc/munge" "${CHROOT}/etc/beegfs"

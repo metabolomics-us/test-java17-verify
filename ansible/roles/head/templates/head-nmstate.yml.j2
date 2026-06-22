@@ -33,10 +33,10 @@ interfaces:
     state: up
     ipv4:
       enabled: true
-      dhcp: false
-      address:
-        - ip: {{ head_ip }}
-          prefix-length: {{ cluster_prefix }}
+      dhcp: true
+      auto-dns: false       # campus ({{ head_campus_nic }}) owns DNS — see dns-resolver above
+      auto-gateway: false   # campus owns the default route
+      auto-routes: false    # ignore any routes the {{ cluster_gateway }} lease offers
     ipv6:
       enabled: false
 {% for nic in head_disabled_nics %}

@@ -10,7 +10,7 @@ rootpw --lock
 {% for key in root_ssh_pubkeys %}
 sshkey --username=root "{{ key }}"
 {% endfor %}
-network --device={{ storage_10g_mac }} --bootproto=static --ip={{ ansible_host }} --netmask=255.255.255.0 --gateway={{ cluster_gateway }} --nameserver={{ cluster_dns | join(',') }} --hostname={{ inventory_hostname }} --onboot=yes
+network --device={{ storage_10g_mac }} --bootproto=dhcp --hostname={{ inventory_hostname }} --onboot=yes
 url --url="https://dl.rockylinux.org/pub/rocky/9/BaseOS/x86_64/os/"
 repo --name="AppStream" --baseurl="https://dl.rockylinux.org/pub/rocky/9/AppStream/x86_64/os/"
 # Pre-open BeeGFS service ports (meta 8005, storage 8003, client 8004, helperd 8006; tcp+udp)

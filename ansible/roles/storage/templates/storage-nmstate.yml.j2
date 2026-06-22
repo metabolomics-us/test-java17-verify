@@ -1,0 +1,18 @@
+# {{ ansible_managed }}
+# Declarative storage-node network (nmstate). The single 10G fabric NIC takes its
+# .5 address via DHCP (static reservation on {{ cluster_gateway }}). Unlike the head,
+# a storage node SHOULD accept the .1 gateway + DNS — they equal cluster_gateway /
+# cluster_dns. Rendered + applied by roles/storage/tasks/main.yml.
+---
+interfaces:
+  - name: {{ storage_nic }}
+    type: ethernet
+    state: up
+    ipv4:
+      enabled: true
+      dhcp: true
+      auto-dns: true
+      auto-gateway: true
+      auto-routes: true
+    ipv6:
+      enabled: false

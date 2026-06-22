@@ -27,6 +27,7 @@ check "points dnf at the head's reposdir"    'dnf --installroot=[^ ]*rocky9/root
 check "installs the slurmd daemon"           'slurm-slurmd-ohpc' "$OUT"
 check "installs base hwloc-libs (unshadowed slurmd lib)" 'hwloc-libs' "$OUT"
 check "installs apptainer"                   'apptainer' "$OUT"
+check "installs vim-enhanced"                'vim-enhanced' "$OUT"
 check "installs beegfs client"               'beegfs-client' "$OUT"
 check "installs ignition (disk provisioning)" 'dnf --installroot=[^ ]*rocky9/rootfs .* ignition' "$OUT"
 check "post-install runs inside chroot"      'chroot [^ ]*rocky9/rootfs' "$OUT"

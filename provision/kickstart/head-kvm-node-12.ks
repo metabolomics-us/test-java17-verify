@@ -11,7 +11,7 @@ rootpw --lock
 user --name=diego --groups=wheel --gecos="Diego Pedrosa" --iscrypted --password=$6$YkLgiqlV6PG0ZusV$nhuf7p8O/KVzzVcPnKwtqmS0z65/AbXb9vtsY66n5EEoc4ZMHdAttP5yFw9dgOJw89ncg5meWQ9KMYW/Ji5wc.
 # Filled 2026-06-09: dedicated cluster key (priv on workstation); gateway+DNS = .1 router
 sshkey --username=root "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOmSiTTnqe3Dpnzr/BJBtFZ9CvLZymmwXVbJge06pXEG fiehnlab-cluster-root 20260608"
-network --device=0c:c4:7a:6b:70:db --bootproto=static --ip=192.168.5.31 --netmask=255.255.255.0 --gateway=192.168.5.1 --nameserver=192.168.5.1 --hostname=kvm-node-12 --onboot=yes
+network --device=0c:c4:7a:6b:70:db --bootproto=dhcp --hostname=kvm-node-12 --onboot=yes
 
 # Install source over the network (works from a boot/minimal ISO too; reaches the
 # internet via the .1 router). If booting the FULL DVD instead, these are harmless.
@@ -85,7 +85,7 @@ interfaces:
   - name: ens1f1
     type: ethernet
     state: up
-    ipv4: {enabled: true, dhcp: false, address: [{ip: 192.168.5.31, prefix-length: 24}]}
+    ipv4: {enabled: true, dhcp: true, auto-dns: false, auto-gateway: false, auto-routes: false}
     ipv6: {enabled: false}
   - name: eno2
     type: ethernet
