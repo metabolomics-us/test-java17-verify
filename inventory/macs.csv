@@ -29,7 +29,7 @@
 "kvm-node-6","enp4s0f1","80:c1:6e:65:bd:46","8e:2a:aa:bc:d8:77","up","1000Mb","","no",""
 "kvm-node-6","ens2f0","78:e3:b5:f5:ec:e0","78:e3:b5:f5:ec:e0","up","10000Mb","192.168.5.25/24","yes",""
 "kvm-node-6","ens2f1","78:e3:b5:f5:ec:e4","78:e3:b5:f5:ec:e4","down","-1Mb","","no",""
-"kvm-node-7","","","","","","","no","unreachable — collect when node returns"
+"kvm-node-7","ens2f0","78:e3:b5:f5:fb:00","78:e3:b5:f5:fb:00","up","10000Mb","192.168.5.26/24","yes","fabric/PXE NIC (10G); MAC provided 2026-06-22 when node reconnected. 1G onboard NICs pending full inventory at provisioning"
 "kvm-node-8","enp3s0f0","44:1e:a1:4e:22:b8","ea:05:7f:21:f8:24","up","1000Mb","","no",""
 "kvm-node-8","enp3s0f1","44:1e:a1:4e:22:ba","ea:05:7f:21:f8:24","up","1000Mb","","no",""
 "kvm-node-8","enp4s0f0","44:1e:a1:4e:22:c8","ea:05:7f:21:f8:24","up","1000Mb","","no",""
