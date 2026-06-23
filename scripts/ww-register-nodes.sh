@@ -61,6 +61,12 @@ for line in "${rows[@]}"; do
     --ipaddr "$ip" --hwaddr "$pxe_mac" --netdev "$nic" \
     --netmask "$NETMASK" --gateway "$GATEWAY"
 
+  # Runtime NIC uses DHCP — the cluster DHCP server reserves the IP by MAC, so the node
+  # still comes up on its assigned .5 address. The registered --ipaddr above is kept so the
+  # host overlay keeps writing /etc/hosts. The dhcp tag drives the repo's NetworkManager
+  # overlay (installed below) to render `ipv4 method=auto` instead of a static address.
+  run wwctl node set "$node" --yes --netname default --nettagadd dhcp=true
+
   if [ "$node" = "kvm-node-9" ]; then
     # node-9 (Supermicro) has two SATA SSDs whose /dev/sdX names are NOT stable
     # across boots (they swap), so address them by stable WWN (/dev/disk/by-id):
@@ -93,6 +99,13 @@ for line in "${rows[@]}"; do
       --fsname scratch --fsformat ext4 --fspath /localscratch --fswipe
   fi
 done
+
+# Install the repo's DHCP NetworkManager overlay into the site overlay dir. Site overlays
+# (/srv/warewulf/overlays) shadow the stock /usr/share ones, so this carries the full
+# NetworkManager overlay with ww4-managed.ww patched to honor the dhcp tag (method=auto).
+SITE_OV="${SITE_OV:-/srv/warewulf/overlays}"
+run mkdir -p "$SITE_OV"
+run cp -aT provision/warewulf/overlays/NetworkManager "$SITE_OV/NetworkManager"
 
 run wwctl overlay build
 echo "done. verify with: wwctl node list -a" >&2
