@@ -3,9 +3,13 @@
 **Run from: head**
 
 This step brings up the BeeGFS storage tier: kvm-node-10 and kvm-node-11, buddy-mirrored
-for HA. Both nodes are already installed (Rocky 9.8, kickstart-provisioned as of the
-initial build), already in `ansible/inventory/hosts.ini` under `[storage]`, and reachable
-from the head.
+for HA. Both nodes are in `ansible/inventory/hosts.ini` under `[storage]`.
+
+**Two entry points:**
+- **From-scratch build (bare metal):** the storage nodes have no OS yet. Run **section 0
+  (PXE-install the storage OS)** first, then continue from section 1.
+- **Add-a-node / nodes already installed:** the nodes already run Rocky 9 and are reachable
+  from the head. **Skip section 0** and start at section 1.
 
 ## Storage node facts
 
@@ -16,6 +20,79 @@ from the head.
 
 The storage role configures: `beegfs-meta`, `beegfs-storage`, BeeGFS connauth secret,
 NTP client (chrony → head), nmstate network config, and the buddy mirror group.
+
+## 0. PXE-install the storage OS (from-scratch builds only)
+
+**Run from: head (arm) + workstation (PXE/power). Skip this whole section for add-a-node builds.**
+
+For a bare-metal build the storage nodes have no OS. Install Rocky 9 on them via the same
+PXE+kickstart path used for the initial build. The kickstart (`provision/kickstart/storage-node.ks.j2`)
+carries a `%pre` MAC guard keyed on each node's `storage_10g_mac`, so it refuses to partition the
+wrong chassis; `ignoredisk --only-use=sda` confines all wipes to the OS disk (the BeeGFS NVMe is
+untouched at install time).
+
+1. **Arm the install (head).** In `ansible/inventory/hosts.ini`, add `pxe_install=true` to the
+   `kvm-node-10` and `kvm-node-11` rows. This is a temporary arming flag — you remove it in step 7.
+
+2. **Render the MAC-named kickstarts (head).** The renderer names each file by the node's 10G MAC
+   so iPXE's `${mac:hexhyp}` resolves it:
+
+   ```bash
+   # Run from: head
+   cd /root/cluster/ansible
+   ansible-playbook render-kickstarts.yml
+   ls /srv/provision/ks/0c-c4-7a-78-a4-b7.ks /srv/provision/ks/0c-c4-7a-7c-35-5d.ks   # node-10 / node-11
+   ```
+
+3. **Re-render dnsmasq with the install tags armed (head).** This adds the `ksinstall` MAC tags so a
+   booting storage node is offered the Rocky netboot installer instead of the compute image:
+
+   ```bash
+   # Run from: head
+   ansible-playbook site.yml --tags head
+   systemctl is-active install-assets-http dnsmasq
+   curl -sI http://192.168.5.31:8000/ks/0c-c4-7a-78-a4-b7.ks    # expect HTTP/1.0 200
+   ```
+
+4. **PXE-boot each storage node (workstation).** BMC map: node-10 = `192.168.40.29`, node-11 =
+   `192.168.40.30`. The `%pre` guard protects against a wrong-chassis boot, but confirm the mapping
+   before cycling power. IPMI credentials go in the environment, never stored:
+
+   ```bash
+   # Run from: workstation
+   for B in 29 30; do
+     ipmitool -I lanplus -H 192.168.40.$B -U <user> -E chassis bootdev pxe
+     ipmitool -I lanplus -H 192.168.40.$B -U <user> -E chassis power cycle
+   done
+   # watch one install: ipmitool -I lanplus -H 192.168.40.29 -U <user> -E sol activate
+   ```
+
+5. **Wait for both to come up reachable (head).**
+
+   ```bash
+   # Run from: head
+   ansible storage -m ping    # both must return SUCCESS
+   ```
+
+6. **Set the storage BMCs disk-first (workstation)** so a later reboot boots the installed OS instead
+   of looping back into PXE:
+
+   ```bash
+   # Run from: workstation
+   for B in 29 30; do
+     ipmitool -I lanplus -H 192.168.40.$B -U <user> -E chassis bootdev disk options=persistent
+   done
+   ```
+
+7. **Disarm (head).** Remove `pxe_install=true` from both rows in `hosts.ini`, then re-render dnsmasq
+   so the install tags are no longer served:
+
+   ```bash
+   # Run from: head
+   ansible-playbook site.yml --tags head
+   ```
+
+Both nodes now run Rocky 9 and are reachable from the head. Continue to section 1.
 
 ## 1. Confirm storage nodes are reachable
 
