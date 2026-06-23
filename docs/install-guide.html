@@ -1,0 +1,1483 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fiehnlab Cluster — Build from Bare Metal</title>
+<style>
+:root{
+  --frame:#DCE0E8; --ground:#EEF1F6; --text:#19202B; --muted:#67717F;
+  --accent:#C24A1E; --accent-soft:#C24A1E22;
+  --line:rgba(25,32,43,.12); --line-strong:rgba(25,32,43,.22);
+  --term-bg:#121922; --term-fg:#CFD8E3; --term-mut:#7E8B9C; --term-line:rgba(207,216,227,.13);
+  --mono:ui-monospace,"JetBrains Mono","SF Mono","Cascadia Code",Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--frame);color:var(--text);font-family:var(--sans);
+  font-size:16px;line-height:1.7;-webkit-font-smoothing:antialiased}
+
+/* ---- hero ---- */
+.hero{max-width:1180px;margin:0 auto;padding:clamp(2.4rem,6vw,4.6rem) clamp(1.1rem,4vw,2.4rem) 1.6rem}
+.eyebrow{font-family:var(--mono);font-size:.72rem;letter-spacing:.26em;text-transform:uppercase;
+  color:var(--muted);margin:0 0 1.1rem}
+.eyebrow b{color:var(--accent);font-weight:600}
+.hero h1{font-family:var(--mono);font-weight:600;letter-spacing:-.02em;line-height:1.04;
+  font-size:clamp(2.1rem,5.4vw,3.5rem);margin:0 0 1rem;max-width:16ch}
+.hero h1 .o{color:var(--accent)}
+.lede{font-size:clamp(1.02rem,1.7vw,1.22rem);max-width:60ch;color:#2c3645;margin:0 0 2.2rem}
+.lede .em{color:var(--text);border-bottom:2px solid var(--accent-soft);box-shadow:inset 0 -10px 0 var(--accent-soft)}
+
+/* ---- rack / node grid ---- */
+.rack{border:1px solid var(--line-strong);background:var(--ground);border-radius:3px;
+  padding:1.15rem 1.25rem 1.3rem;max-width:920px}
+.rack-cap{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;
+  font-family:var(--mono);font-size:.7rem;letter-spacing:.18em;text-transform:uppercase;
+  color:var(--muted);border-bottom:1px dashed var(--line);padding-bottom:.7rem;margin-bottom:1rem}
+.tiers{display:flex;flex-wrap:wrap;gap:1.4rem}
+.tier{display:flex;flex-direction:column;gap:.5rem}
+.tier-label{font-family:var(--mono);font-size:.64rem;letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
+.tier-nodes{display:flex;flex-wrap:wrap;gap:.4rem}
+.node{display:flex;flex-direction:column;align-items:center;justify-content:center;
+  width:52px;height:52px;border:1px solid var(--line-strong);border-radius:2px;background:#fff;
+  opacity:0;transform:translateY(6px);animation:rise .5s cubic-bezier(.2,.7,.2,1) forwards}
+.node .n-id{font-family:var(--mono);font-weight:600;font-size:.95rem;line-height:1}
+.node .n-ip{font-family:var(--mono);font-size:.6rem;color:var(--muted);margin-top:.18rem}
+.node.head{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.node.head .n-id{color:var(--accent)}
+.node.stor{background:#e9edf3}
+@keyframes rise{to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.node{animation:none;opacity:1;transform:none}}
+.rack-foot{margin-top:1.1rem;font-family:var(--mono);font-size:.68rem;color:var(--muted);
+  display:flex;flex-wrap:wrap;gap:1.1rem}
+.rack-foot .k{display:inline-flex;align-items:center;gap:.4rem}
+.swatch{width:11px;height:11px;border-radius:2px;border:1px solid var(--line-strong)}
+.swatch.head{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.swatch.stor{background:#e9edf3}.swatch.comp{background:#fff}
+
+/* ---- layout ---- */
+.wrap{max-width:1180px;margin:2.4rem auto 0;padding:0 clamp(1.1rem,4vw,2.4rem) 5rem;
+  display:grid;grid-template-columns:236px minmax(0,1fr);gap:clamp(1.6rem,4vw,3.4rem);align-items:start}
+
+/* ---- index rail ---- */
+.rail{position:sticky;top:0;align-self:start;max-height:100vh;overflow:auto;
+  padding:1.4rem 0;border-right:1px solid var(--line)}
+.rail-cap{font-family:var(--mono);font-size:.66rem;letter-spacing:.22em;text-transform:uppercase;
+  color:var(--muted);padding:0 1rem .9rem;margin-bottom:.3rem;border-bottom:1px dashed var(--line)}
+.idx-row{display:grid;grid-template-columns:auto 1fr;gap:.1rem .7rem;align-items:center;
+  text-decoration:none;color:var(--text);padding:.6rem 1rem;border-left:2px solid transparent;
+  transition:background .18s,border-color .18s}
+.idx-num{font-family:var(--mono);font-size:.78rem;color:var(--muted);font-weight:600}
+.idx-title{font-size:.9rem;font-weight:500}
+.idx-where{grid-column:2;font-family:var(--mono);font-size:.6rem;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--muted)}
+.idx-row:hover{background:var(--ground)}
+.idx-row.active{background:var(--ground);border-left-color:var(--accent)}
+.idx-row.active .idx-num{color:var(--accent)}
+
+/* ---- steps ---- */
+.col{min-width:0}
+.step{background:var(--ground);border:1px solid var(--line);border-radius:4px;
+  padding:clamp(1.3rem,3vw,2.3rem);margin-bottom:1.5rem;scroll-margin-top:1.2rem}
+.step-head{display:flex;gap:1.1rem;align-items:flex-start;
+  border-bottom:1px solid var(--line);padding-bottom:1rem;margin-bottom:1.4rem}
+.step-no{font-family:var(--mono);font-weight:600;font-size:clamp(1.7rem,4vw,2.5rem);
+  color:var(--accent);line-height:.9;letter-spacing:-.03em}
+.step-meta{display:flex;flex-direction:column;gap:.5rem;padding-top:.15rem}
+.step-meta h2{font-family:var(--mono);font-weight:600;font-size:clamp(1.25rem,2.6vw,1.7rem);
+  margin:0;letter-spacing:-.01em;line-height:1.1}
+
+/* where-to-run pills */
+.where{align-self:flex-start;font-family:var(--mono);font-size:.66rem;letter-spacing:.14em;
+  text-transform:uppercase;padding:.28rem .6rem;border-radius:2px;border:1px solid var(--line-strong)}
+.where.p-ws{background:var(--accent);color:#fff;border-color:var(--accent)}
+.where.p-head{background:transparent;color:var(--text);border-color:var(--text)}
+.where.p-ref{background:transparent;color:var(--muted);border-style:dashed}
+.idx-where.p-ws{color:var(--accent)}
+
+/* ---- prose ---- */
+.prose>:first-child{margin-top:0}
+.prose h2{font-family:var(--mono);font-weight:600;font-size:1.12rem;margin:2.2rem 0 .8rem;
+  letter-spacing:-.01em;padding-top:.4rem;border-top:1px dashed var(--line)}
+.prose h3{font-family:var(--mono);font-weight:600;font-size:.98rem;margin:1.7rem 0 .6rem;color:#33404f}
+.prose p{margin:.7rem 0}
+.prose ul,.prose ol{margin:.7rem 0;padding-left:1.3rem}
+.prose li{margin:.34rem 0}
+.prose li::marker{color:var(--accent)}
+.prose a{color:var(--accent);text-decoration:none;border-bottom:1px solid var(--accent-soft)}
+.prose a:hover{border-bottom-color:var(--accent)}
+.exref{font-style:normal;color:#33404f;border-bottom:1px dotted var(--line-strong)}
+.prose strong{font-weight:650}
+.prose hr{border:0;border-top:1px solid var(--line);margin:1.8rem 0}
+
+/* inline code on the sheet */
+.prose :not(pre)>code{font-family:var(--mono);font-size:.84em;background:#e3e8ef;
+  border:1px solid var(--line);border-radius:3px;padding:.08em .36em;color:#243042}
+
+/* terminal panels — the one machine moment */
+.prose pre{background:var(--term-bg);color:var(--term-fg);border-radius:5px;
+  padding:1rem 1.1rem;overflow-x:auto;margin:1rem 0;font-size:.83rem;line-height:1.6;
+  border:1px solid #000;position:relative}
+.prose pre::before{content:"";position:absolute;top:0;left:0;right:0;height:3px;
+  background:linear-gradient(90deg,var(--accent),var(--accent) 38%,transparent 38%);
+  border-radius:5px 5px 0 0}
+.prose pre code{font-family:var(--mono);background:none;border:0;padding:0;color:inherit;white-space:pre}
+
+/* datasheet tables */
+.prose table{width:100%;border-collapse:collapse;margin:1.1rem 0;font-size:.86rem;display:block;overflow-x:auto}
+.prose th{font-family:var(--mono);font-size:.66rem;letter-spacing:.1em;text-transform:uppercase;
+  text-align:left;color:var(--muted);border-bottom:1.5px solid var(--line-strong);padding:.5rem .7rem;white-space:nowrap}
+.prose td{border-bottom:1px solid var(--line);padding:.5rem .7rem;vertical-align:top}
+.prose tr:last-child td{border-bottom:0}
+.prose tbody tr:hover{background:#e7ebf2}
+
+/* footer */
+.foot{max-width:1180px;margin:0 auto;padding:2rem clamp(1.1rem,4vw,2.4rem) 4rem;
+  font-family:var(--mono);font-size:.72rem;color:var(--muted);border-top:1px solid var(--line)}
+.foot b{color:var(--text);font-weight:600}
+
+a:focus-visible,.idx-row:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+
+@media (max-width:820px){
+  .wrap{grid-template-columns:1fr;gap:0}
+  .rail{position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line);
+    margin-bottom:1.4rem;display:flex;flex-wrap:wrap;gap:.2rem;padding:.6rem 0}
+  .rail-cap{width:100%;border-bottom:0}
+  .idx-row{border-left:0;border-bottom:2px solid transparent}
+  .idx-row.active{border-left:0;border-bottom-color:var(--accent)}
+  .idx-where{display:none}
+}
+</style>
+</head>
+<body>
+<div class="hero">
+  <p class="eyebrow">Fiehnlab Slurm Cluster · <b>From-scratch build runbook</b> · nine steps</p>
+  <h1>Build a cluster from <span class="o">bare metal</span>.</h1>
+  <p class="lede">Eleven machines, one command surface. This is the full from-scratch path —
+    from an empty BMC to a validated <span class="em">Slurm&nbsp;+&nbsp;BeeGFS</span> cluster running
+    multi-node jobs. Follow it in order; each step says <span class="em">which machine</span> you run it from.</p>
+  <div class="rack">
+    <div class="rack-cap"><span>Target topology</span><span>192.168.5.0/24 fabric</span></div>
+    <div class="tiers">
+      <div class="tier"><span class="tier-label">Head · control</span><div class="tier-nodes"><div class="node head"><span class="n-id">12</span><span class="n-ip">.31</span></div></div></div>
+      <div class="tier"><span class="tier-label">Storage · BeeGFS buddy pair</span><div class="tier-nodes"><div class="node stor"><span class="n-id">10</span><span class="n-ip">.29</span></div><div class="node stor"><span class="n-id">11</span><span class="n-ip">.30</span></div></div></div>
+      <div class="tier"><span class="tier-label">Compute · 8 nodes</span><div class="tier-nodes"><div class="node comp"><span class="n-id">1</span><span class="n-ip">.20</span></div><div class="node comp"><span class="n-id">3</span><span class="n-ip">.22</span></div><div class="node comp"><span class="n-id">4</span><span class="n-ip">.23</span></div><div class="node comp"><span class="n-id">5</span><span class="n-ip">.24</span></div><div class="node comp"><span class="n-id">6</span><span class="n-ip">.25</span></div><div class="node comp"><span class="n-id">7</span><span class="n-ip">.26</span></div><div class="node comp"><span class="n-id">8</span><span class="n-ip">.27</span></div><div class="node comp"><span class="n-id">9</span><span class="n-ip">.28</span></div></div></div>
+    </div>
+    <div class="rack-foot">
+      <span class="k"><span class="swatch head"></span>head (Warewulf · Slurm ctld)</span>
+      <span class="k"><span class="swatch stor"></span>storage (meta + storage)</span>
+      <span class="k"><span class="swatch comp"></span>compute (stateless PXE image)</span>
+    </div>
+  </div>
+</div>
+<div class="wrap">
+  <nav class="rail"><div class="rail-cap">The build · 00–08</div><a class="idx-row" href="#step-00" data-step="00"><span class="idx-num">00</span><span class="idx-title">Overview</span><span class="idx-where p-ref">read first</span></a>
+<a class="idx-row" href="#step-01" data-step="01"><span class="idx-num">01</span><span class="idx-title">Prerequisites</span><span class="idx-where p-ws">workstation</span></a>
+<a class="idx-row" href="#step-02" data-step="02"><span class="idx-num">02</span><span class="idx-title">Bootstrap the Head</span><span class="idx-where p-ws">workstation</span></a>
+<a class="idx-row" href="#step-03" data-step="03"><span class="idx-num">03</span><span class="idx-title">Converge the Head</span><span class="idx-where p-head">head</span></a>
+<a class="idx-row" href="#step-04" data-step="04"><span class="idx-num">04</span><span class="idx-title">Provision Compute</span><span class="idx-where p-ws">workstation + head</span></a>
+<a class="idx-row" href="#step-05" data-step="05"><span class="idx-num">05</span><span class="idx-title">Provision Storage</span><span class="idx-where p-head">head + workstation</span></a>
+<a class="idx-row" href="#step-06" data-step="06"><span class="idx-num">06</span><span class="idx-title">Validate the Cluster</span><span class="idx-where p-head">head</span></a>
+<a class="idx-row" href="#step-07" data-step="07"><span class="idx-num">07</span><span class="idx-title">Lifecycle Operations</span><span class="idx-where p-ref">reference</span></a>
+<a class="idx-row" href="#step-08" data-step="08"><span class="idx-num">08</span><span class="idx-title">Repair & Health</span><span class="idx-where p-head">head / workstation</span></a></nav>
+  <main class="col"><section class="step" id="step-00"><header class="step-head"><div class="step-no">00</div><div class="step-meta"><h2>Overview</h2><span class="where p-ref">read first</span></div></header><div class="prose"><p>This nine-part tutorial walks you through building the entire cluster from bare metal to a
+validated, production-ready state. It complements the reference documentation in
+<code>docs/architecture.md</code>; read that first to understand the topology before touching hardware.</p>
+<h2>Target topology</h2>
+<table>
+<thead>
+<tr>
+<th>Node</th>
+<th>Hostname</th>
+<th>Fabric IP</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>kvm-node-12</td>
+<td>head</td>
+<td>192.168.5.31</td>
+<td>Head / login / Warewulf / Slurm control</td>
+</tr>
+<tr>
+<td>kvm-node-10</td>
+<td>storage-1</td>
+<td>192.168.5.29</td>
+<td>BeeGFS meta + storage (buddy pair)</td>
+</tr>
+<tr>
+<td>kvm-node-11</td>
+<td>storage-2</td>
+<td>192.168.5.30</td>
+<td>BeeGFS meta + storage (buddy pair)</td>
+</tr>
+<tr>
+<td>kvm-node-1</td>
+<td>compute</td>
+<td>192.168.5.20</td>
+<td>HP G7 compute</td>
+</tr>
+<tr>
+<td>kvm-node-3</td>
+<td>compute</td>
+<td>192.168.5.22</td>
+<td>HP G7 compute</td>
+</tr>
+<tr>
+<td>kvm-node-4</td>
+<td>compute</td>
+<td>192.168.5.23</td>
+<td>HP G7 compute</td>
+</tr>
+<tr>
+<td>kvm-node-5</td>
+<td>compute</td>
+<td>192.168.5.24</td>
+<td>HP G7 compute</td>
+</tr>
+<tr>
+<td>kvm-node-6</td>
+<td>compute</td>
+<td>192.168.5.25</td>
+<td>HP G7 compute</td>
+</tr>
+<tr>
+<td>kvm-node-7</td>
+<td>compute</td>
+<td>192.168.5.26</td>
+<td>HP G7 compute (revival — see step 04)</td>
+</tr>
+<tr>
+<td>kvm-node-8</td>
+<td>compute</td>
+<td>192.168.5.27</td>
+<td>HP G7 compute</td>
+</tr>
+<tr>
+<td>kvm-node-9</td>
+<td>compute</td>
+<td>192.168.5.28</td>
+<td>Fat compute: 252 GB RAM, 3.6 TB SSD</td>
+</tr>
+</tbody>
+</table>
+<p>The IP scheme is: node-N → <code>192.168.5.(19+N)</code>. The <code>192.168.5.1</code> router owns DHCP,
+gateway, and DNS for the fabric — we co-exist with it via proxyDHCP on the head.
+The head's campus uplink is <code>128.120.143.172</code> (ens1f0).</p>
+<h2>Two-phase control model</h2>
+<p><strong>Phase 0 — workstation is the control node.</strong>
+You run <code>bootstrap/install-head.sh</code> from your workstation to OS-install the head over IPMI,
+then <code>bootstrap/handoff.sh</code> to clone the repo and install Ansible on the freshly-installed head.
+Your workstation needs br40 network access to reach the BMC subnet (<code>192.168.40.0/24</code>).</p>
+<p><strong>Phase 1 — head is the control node.</strong>
+Once the repo is at <code>/root/cluster</code> on the head, all Ansible is run from there.
+Compute nodes are stateless (Warewulf PXE image); storage nodes are stateful (Ansible).</p>
+<h2>What you need before starting</h2>
+<ul>
+<li>Workstation with br40 access to <code>192.168.40.0/24</code> (IPMI/BMC subnet).</li>
+<li>Rocky Linux 9 DVD ISO accessible from the workstation.</li>
+<li>IPMI credentials for <code>192.168.40.31</code> (head BMC) — prompted at runtime, never stored.</li>
+<li>Ansible vault password for <code>ansible/group_vars/all/vault.yml</code> — stored in <code>~/.fiehnlab-vault-pass</code>.</li>
+<li>SSH key pair that is listed in <code>group_vars/all/main.yml</code> → <code>root_ssh_pubkeys</code>.</li>
+</ul>
+<p>See <code>01-prerequisites.md</code> for the full workstation tooling checklist, then proceed
+in order through steps 02–08.</p>
+<h2>Tutorial steps</h2>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>File</th>
+<th>Where to run</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>01</td>
+<td>01-prerequisites.md</td>
+<td>workstation</td>
+</tr>
+<tr>
+<td>02</td>
+<td>02-bootstrap-head.md</td>
+<td>workstation</td>
+</tr>
+<tr>
+<td>03</td>
+<td>03-converge.md</td>
+<td>head</td>
+</tr>
+<tr>
+<td>04</td>
+<td>04-provision-compute.md</td>
+<td>workstation</td>
+</tr>
+<tr>
+<td>05</td>
+<td>05-provision-storage.md</td>
+<td>head</td>
+</tr>
+<tr>
+<td>06</td>
+<td>06-validate.md</td>
+<td>head</td>
+</tr>
+<tr>
+<td>07</td>
+<td>07-lifecycle.md</td>
+<td>reference</td>
+</tr>
+<tr>
+<td>08</td>
+<td>08-repair.md</td>
+<td>head / workstation</td>
+</tr>
+</tbody>
+</table>
+<h2>Reference documentation</h2>
+<ul>
+<li><code>docs/architecture.md</code> — full topology, provisioning flow, software stacks, and design rationale.</li>
+<li><code>docs/runbooks/preflight.md</code> — physical-layer checklist with all captured MACs and NIC roles.</li>
+<li><code>docs/runbooks/operations.md</code> — day-2 operations reference.</li>
+<li><code>docs/runbooks/monitoring.md</code> — Prometheus + Grafana access.</li>
+<li><code>docs/runbooks/drills.md</code> — validation drill procedures and results log.</li>
+</ul></div></section>
+<section class="step" id="step-01"><header class="step-head"><div class="step-no">01</div><div class="step-meta"><h2>Prerequisites</h2><span class="where p-ws">workstation</span></div></header><div class="prose"><p>Before touching any hardware, confirm every item in this checklist. Most failures during
+Phase 0 trace back to a missing tool, an unfilled variable, or a MAC not in <code>macs.csv</code>.</p>
+<h2>1. Workstation tooling</h2>
+<p>Install the following on your workstation (the machine with br40 access):</p>
+<pre><code class="language-bash"># Run from: workstation
+
+# Ansible core + lint
+pip install --user ansible-core ansible-lint
+
+# IPMI tool — drives power and SOL console
+# Fedora/RHEL:
+dnf install -y ipmitool
+# Debian/Ubuntu:
+# apt-get install -y ipmitool
+
+# Git
+dnf install -y git    # or apt-get / brew
+
+# SMCIPMITool (Supermicro virtual media helper — needed for head install)
+# Download from https://www.supermicro.com/en/solutions/management-software/ipmi-utilities
+# Extract to /opt/smcipmitool/ so the binary is at /opt/smcipmitool/SMCIPMITool
+# (or anywhere on PATH; install-head.sh reads the SMCIPMITOOL env var)
+</code></pre>
+<p>Verify tools are present:</p>
+<pre><code class="language-bash"># Run from: workstation
+ansible --version
+ipmitool --version
+git --version
+/opt/smcipmitool/SMCIPMITool 2&gt;&amp;1 | head -1    # should print version banner
+</code></pre>
+<p>The web iKVM HTML5 console is an alternative to SMCIPMITool for attaching the ISO —
+point a browser at <code>https://192.168.40.31/</code> and use Virtual Media → CD-ROM Image.
+Either method works; SMCIPMITool is scriptable, iKVM is interactive.</p>
+<h2>2. Clone the repo</h2>
+<pre><code class="language-bash"># Run from: workstation
+git clone &lt;this-repo-url&gt; ~/cluster
+cd ~/cluster
+</code></pre>
+<h2>3. Configure group_vars</h2>
+<p>Open <code>ansible/group_vars/all/main.yml</code> and confirm the following fields match your
+environment. Most are already filled from the preflight capture (see <code>docs/runbooks/preflight.md</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Expected value</th>
+<th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cluster_gateway</code></td>
+<td><code>192.168.5.1</code></td>
+<td>filled</td>
+</tr>
+<tr>
+<td><code>cluster_dns</code></td>
+<td><code>["192.168.5.1"]</code></td>
+<td>filled</td>
+</tr>
+<tr>
+<td><code>head_ip</code></td>
+<td><code>192.168.5.31</code></td>
+<td>filled</td>
+</tr>
+<tr>
+<td><code>head_public_ip</code></td>
+<td><code>128.120.143.172</code></td>
+<td>filled</td>
+</tr>
+<tr>
+<td><code>cluster_users</code></td>
+<td>list of <code>{name, uid, comment, pubkey}</code> dicts</td>
+<td>add your users</td>
+</tr>
+<tr>
+<td><code>ecr_account_id</code></td>
+<td>your AWS account ID (12 digits)</td>
+<td>fill if using ECR</td>
+</tr>
+<tr>
+<td><code>ecr_region</code></td>
+<td>e.g. <code>us-west-2</code></td>
+<td>fill if using ECR</td>
+</tr>
+</tbody>
+</table>
+<p>The <code>cluster_users</code> list drives account creation on all stateful nodes and syncs into the
+Warewulf compute image. Leave it empty for the initial build; add users in step 07.</p>
+<h2>4. Create the Ansible vault</h2>
+<p>The vault holds <code>vault_slurmdbd_db_password</code> and <code>vault_beegfs_conn_auth</code>. Create it once:</p>
+<pre><code class="language-bash"># Run from: workstation
+cp ansible/group_vars/all/vault.yml.example ansible/group_vars/all/vault.yml
+# Edit vault.yml — set both secret values (strong random strings)
+ansible-vault encrypt ansible/group_vars/all/vault.yml
+# You will be prompted for a vault password — save it to:
+echo 'your-vault-password' &gt; ~/.fiehnlab-vault-pass
+chmod 600 ~/.fiehnlab-vault-pass
+</code></pre>
+<p>The vault password file path is set in <code>ansible/ansible.cfg</code> (<code>vault_password_file</code>).
+Never commit the plaintext vault or the password file.</p>
+<h2>5. Verify inventory/macs.csv has every node</h2>
+<p>The MAC inventory drives Warewulf registration. Confirm the file has a row with
+<code>proposed_provisioning=yes</code> for each compute node, including kvm-node-7:</p>
+<pre><code class="language-bash"># Run from: workstation
+python3 -c &quot;import csv; [print(r['node'], r['pxe_mac']) for r in csv.DictReader(open('inventory/macs.csv')) if r['proposed_provisioning']=='yes' and r['pxe_mac']]&quot;
+</code></pre>
+<p>Expected output includes one <code>ens2f0</code> (10G) entry per node. The kvm-node-7 entry uses
+the fabric NIC MAC <code>192.168.5.26</code> as its reserved IP and its PXE MAC is in the <code>.26</code>
+row — it is already recorded in <code>macs.csv</code> as of PR #33.</p>
+<p>The full set of provisioning MACs:</p>
+<table>
+<thead>
+<tr>
+<th>Node</th>
+<th>PXE NIC</th>
+<th>PXE MAC (permanent)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>kvm-node-1</td>
+<td>ens2f0</td>
+<td>78:e3:b5:f5:27:f0</td>
+</tr>
+<tr>
+<td>kvm-node-3</td>
+<td>ens2f0</td>
+<td>78:e3:b5:f5:ec:a8</td>
+</tr>
+<tr>
+<td>kvm-node-4</td>
+<td>ens2f0</td>
+<td>78:e3:b5:f5:bc:20</td>
+</tr>
+<tr>
+<td>kvm-node-5</td>
+<td>ens2f0</td>
+<td>80:c1:6e:aa:12:e8</td>
+</tr>
+<tr>
+<td>kvm-node-6</td>
+<td>ens2f0</td>
+<td>78:e3:b5:f5:ec:e0</td>
+</tr>
+<tr>
+<td>kvm-node-7</td>
+<td>ens2f0</td>
+<td>(see macs.csv — <code>.26</code> row, <code>proposed_provisioning=yes</code>)</td>
+</tr>
+<tr>
+<td>kvm-node-8</td>
+<td>ens2f0</td>
+<td>(see macs.csv)</td>
+</tr>
+<tr>
+<td>kvm-node-9</td>
+<td>enp7s0f0</td>
+<td>00:25:90:4f:51:0c</td>
+</tr>
+</tbody>
+</table>
+<h2>6. Confirm workstation br40 access</h2>
+<p>The BMC subnet is <code>192.168.40.0/24</code>. Verify you can reach the head BMC:</p>
+<pre><code class="language-bash"># Run from: workstation
+ping -c3 192.168.40.31
+ipmitool -I lanplus -H 192.168.40.31 -U &lt;user&gt; -P '&lt;pass&gt;' chassis status
+</code></pre>
+<p>A <code>System Power State: on/off</code> response confirms IPMI access. If this fails, check
+that the workstation has an interface on the br40 bridge and the BMC is powered.</p>
+<h2>7. Have the Rocky 9 ISO ready</h2>
+<p>The head install uses a DVD ISO as virtual media. Confirm the path:</p>
+<pre><code class="language-bash"># Run from: workstation
+ls -lh /path/to/Rocky-9-x86_64-dvd.iso
+# Should be ~9–10 GB and sha256-verified against the official Rocky checksum
+</code></pre>
+<p>Once all items above are confirmed, proceed to <code>02-bootstrap-head.md</code>.</p></div></section>
+<section class="step" id="step-02"><header class="step-head"><div class="step-no">02</div><div class="step-meta"><h2>Bootstrap the Head</h2><span class="where p-ws">workstation</span></div></header><div class="prose"><p>This step OS-installs the head node (kvm-node-12) via IPMI and hands the Ansible control
+role to it. You need br40 access, the Rocky 9 ISO, and IPMI credentials for the head BMC.</p>
+<h2>Head node facts</h2>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hostname</td>
+<td>kvm-node-12</td>
+</tr>
+<tr>
+<td>BMC address</td>
+<td><strong>192.168.40.31</strong></td>
+</tr>
+<tr>
+<td>BMC type</td>
+<td>Supermicro IPMI 2.0 (ATEN)</td>
+</tr>
+<tr>
+<td>Campus IP</td>
+<td>128.120.143.172 (ens1f0, 10G)</td>
+</tr>
+<tr>
+<td>Cluster fabric IP</td>
+<td>192.168.5.31 (ens1f1, 10G)</td>
+</tr>
+<tr>
+<td>Kickstart</td>
+<td><code>provision/kickstart/head-kvm-node-12.ks</code></td>
+</tr>
+</tbody>
+</table>
+<p>The head BMC is a Supermicro IPMI 2.0 unit. Power control and SOL are driven by
+<code>ipmitool -I lanplus</code>. Virtual media (ISO attach) requires either <strong>SMCIPMITool</strong>
+(<code>wsiso mount</code>) or the <strong>web iKVM HTML5 console</strong> at <code>https://192.168.40.31/</code> —
+<code>ipmitool</code> alone cannot mount ISOs on this BMC.</p>
+<h2>Phase 0a: Install Rocky 9 on the head</h2>
+<p><code>install-head.sh</code> handles power control and prints the manual virtual media step it
+cannot perform headlessly. Run it with IPMI credentials in the environment — they are
+never stored in any file:</p>
+<pre><code class="language-bash"># Run from: workstation
+IPMI_USER=&lt;user&gt; \
+IPMI_PASSWORD='&lt;pass&gt;' \
+ISO=/path/to/Rocky-9-x86_64-dvd.iso \
+SMCIPMITOOL=/opt/smcipmitool/SMCIPMITool \
+./bootstrap/install-head.sh
+</code></pre>
+<p>The script will print a manual step like:</p>
+<pre><code>Step 1 (manual — ipmitool cannot mount ISOs on this BMC):
+  Attach virtual media with SMCIPMITool:
+    /opt/smcipmitool/SMCIPMITool 192.168.40.31 &quot;&lt;user&gt;&quot; '&lt;pass&gt;' wsiso mount &quot;/path/to/Rocky-9.iso&quot;
+  ...or via the web iKVM HTML5 console at https://192.168.40.31/ (Virtual Media &gt; attach the ISO).
+</code></pre>
+<p>Complete the virtual media attach <strong>before</strong> the node tries to boot from it. The script
+has already set the one-time boot device to CD-ROM and cycled power — you have about
+30–60 seconds before the BIOS POST completes and tries to boot.</p>
+<h3>Virtual media via SMCIPMITool</h3>
+<pre><code class="language-bash"># Run from: workstation
+/opt/smcipmitool/SMCIPMITool 192.168.40.31 &quot;&lt;user&gt;&quot; '&lt;pass&gt;' \
+  wsiso mount &quot;/path/to/Rocky-9-x86_64-dvd.iso&quot;
+</code></pre>
+<h3>Virtual media via web iKVM</h3>
+<p>Open a browser on your workstation at <code>https://192.168.40.31/</code>. Accept the self-signed
+certificate, log in with your IPMI credentials, navigate to <strong>Remote Control → iKVM/HTML5</strong>
+to open the console, then use <strong>Virtual Media → CD-ROM Image</strong> to attach the ISO file.
+The iKVM console also lets you watch the install graphically.</p>
+<h2>Watch the installation over SOL</h2>
+<p>Open a second terminal and attach the Serial-Over-LAN console to watch anaconda:</p>
+<pre><code class="language-bash"># Run from: workstation
+ipmitool -I lanplus -H 192.168.40.31 -U &lt;user&gt; -E sol activate
+# IPMI_PASSWORD must be set in the environment, or use -P '&lt;pass&gt;'
+</code></pre>
+<p>The kickstart (<code>provision/kickstart/head-kvm-node-12.ks</code>) runs unattended. Its <code>%pre</code>
+MAC guard verifies that the 10G NIC MAC <code>0c:c4:7a:6b:70:db</code> is present before allowing
+any disk wipe — if you accidentally boot the wrong machine, the install halts safely.</p>
+<p>The install takes 10–20 minutes. When anaconda finishes it powers off. The script then
+instructs you to SSH in:</p>
+<pre><code class="language-bash"># Run from: workstation
+ssh root@128.120.143.172    # campus uplink — available immediately after first boot
+# or on the fabric:
+ssh root@192.168.5.31
+</code></pre>
+<h2>Phase 0b: Hand off the control role to the head</h2>
+<p>Once the head is up and reachable over SSH, run <code>handoff.sh</code> from your workstation.
+This clones the repo onto the head, installs Ansible, and verifies the playbook syntax:</p>
+<pre><code class="language-bash"># Run from: workstation
+HEAD=root@128.120.143.172 \
+REPO=&lt;this-repo-git-url&gt; \
+./bootstrap/handoff.sh
+</code></pre>
+<p><code>handoff.sh</code> performs these steps on the head via SSH:
+1. <code>dnf install -y ansible-core git</code>
+2. <code>git clone --branch main &lt;REPO&gt; /root/cluster</code>
+3. <code>ansible-galaxy install -r requirements.yml</code>
+4. <code>ansible-playbook playbooks/bootstrap-head.yml --syntax-check</code></p>
+<p>When it completes you will see:</p>
+<pre><code>Control node is now the head (root@128.120.143.172), repo at /root/cluster. Next: run site.yml (see tutorial 03).
+</code></pre>
+<h2>End state</h2>
+<ul>
+<li>Rocky 9 installed on kvm-node-12 with UEFI boot.</li>
+<li>Head reachable at <code>128.120.143.172</code> (campus) and <code>192.168.5.31</code> (fabric).</li>
+<li>Repo cloned at <code>/root/cluster</code> on the head.</li>
+<li>Ansible and all galaxy roles installed.</li>
+<li>All subsequent Ansible runs happen <strong>from the head</strong> — see <code>03-converge.md</code>.</li>
+</ul>
+<h2>Troubleshooting</h2>
+<p><strong>SOL shows a blank blinking cursor after POST:</strong> The BIOS booted the local disk instead of
+the virtual CD. Confirm virtual media is attached, then force a one-time CD boot:
+<code>ipmitool -I lanplus -H 192.168.40.31 -U &lt;user&gt; -E chassis bootdev cdrom &amp;&amp; ipmitool ... chassis power cycle</code></p>
+<p><strong><code>%pre</code> guard aborts with "MAC not found":</strong> You booted the wrong chassis. Power off,
+re-check which machine is <code>192.168.40.31</code>, and retry.</p>
+<p><strong><code>handoff.sh</code> fails on git clone:</strong> Confirm the head can reach the repo URL (campus DNS
+and routing are up on ens1f0). Try <code>ssh root@128.120.143.172 curl -sI &lt;repo-host&gt;</code>.</p></div></section>
+<section class="step" id="step-03"><header class="step-head"><div class="step-no">03</div><div class="step-meta"><h2>Converge the Head</h2><span class="where p-head">head</span></div></header><div class="prose"><p>With the repo at <code>/root/cluster</code> on the head, run Ansible to configure the full control
+plane: Warewulf, Slurm, BeeGFS management daemon, dnsmasq proxyDHCP, monitoring, and the
+compute image build + node registration.</p>
+<p>All commands in this step run on the <strong>head node</strong> as root.</p>
+<h2>1. Move to the Ansible directory</h2>
+<pre><code class="language-bash"># Run from: head
+cd /root/cluster/ansible
+</code></pre>
+<h2>2. Run bootstrap-head.yml first</h2>
+<p><code>bootstrap-head.yml</code> is a targeted pre-flight that ensures the head's own SSH keys,
+vault access, and ansible.cfg are correct before the full site.yml run:</p>
+<pre><code class="language-bash"># Run from: head
+ansible-playbook playbooks/bootstrap-head.yml
+</code></pre>
+<p>This playbook is idempotent and safe to re-run. It validates that the vault password file
+exists at <code>~/.fiehnlab-vault-pass</code> and that Ansible can decrypt <code>group_vars/all/vault.yml</code>.
+If the vault check fails, confirm your password file:</p>
+<pre><code class="language-bash"># Run from: head
+ansible-vault view group_vars/all/vault.yml
+</code></pre>
+<h2>3. Full converge with site.yml</h2>
+<p>Run the full site.yml to configure all stateful nodes (head + storage):</p>
+<pre><code class="language-bash"># Run from: head
+ansible-playbook site.yml
+</code></pre>
+<p>site.yml applies roles in this order, which is also the dependency order:</p>
+<table>
+<thead>
+<tr>
+<th>Tag</th>
+<th>Role(s)</th>
+<th>What it configures</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>common</code></td>
+<td>common</td>
+<td>/etc/hosts, NTP client baseline, SSH keys</td>
+</tr>
+<tr>
+<td><code>head</code></td>
+<td>head</td>
+<td>Warewulf, slurmctld, slurmdbd, MariaDB, munge, dnsmasq proxyDHCP, network (nmstate), BeeGFS mgmtd</td>
+</tr>
+<tr>
+<td><code>image</code></td>
+<td>warewulf_image</td>
+<td>Builds the Rocky 9 compute image (dnf chroot install)</td>
+</tr>
+<tr>
+<td><code>register</code></td>
+<td>node_register</td>
+<td>Registers all <code>proposed_provisioning=yes</code> MACs from <code>inventory/macs.csv</code> into Warewulf</td>
+</tr>
+<tr>
+<td><code>storage</code></td>
+<td>storage</td>
+<td>BeeGFS meta+storage daemons on kvm-node-10/11 (run separately in step 05)</td>
+</tr>
+<tr>
+<td><code>monitoring</code></td>
+<td>monitoring</td>
+<td>Prometheus, Grafana, node/Slurm/BeeGFS exporters on the head</td>
+</tr>
+</tbody>
+</table>
+<h3>Per-phase tags (optional)</h3>
+<p>You can run each phase independently if you need to iterate on a single layer:</p>
+<pre><code class="language-bash"># Run from: head
+
+# Head services only (Warewulf, Slurm, network, BeeGFS mgmtd)
+ansible-playbook site.yml --tags head
+
+# Build the compute image
+ansible-playbook site.yml --tags image
+
+# Register compute node MACs in Warewulf
+ansible-playbook site.yml --tags register
+
+# Monitoring stack
+ansible-playbook site.yml --tags monitoring
+</code></pre>
+<p>Always run tags in the order shown in the table above — <code>head</code> must complete before
+<code>image</code> (image build needs the Warewulf container store), and <code>register</code> needs <code>image</code>
+complete (registers nodes against the built image).</p>
+<h2>4. Verify the head is healthy after converge</h2>
+<pre><code class="language-bash"># Run from: head
+
+# Warewulf is running and has the image
+systemctl is-active warewulfd
+wwctl container list
+
+# Slurm control plane
+systemctl is-active slurmctld slurmdbd
+sinfo    # no compute nodes yet — that's expected
+
+# proxyDHCP is up (NOT a full DHCP server — no address assignment)
+systemctl is-active dnsmasq
+ss -ulnp | grep ':67'    # dnsmasq on port 67, mode proxyDHCP only
+
+# TFTP for iPXE
+ls /var/lib/tftpboot/undionly.kpxe
+
+# BeeGFS management daemon
+systemctl is-active beegfs-mgmtd
+
+# Monitoring
+systemctl is-active prometheus grafana-server
+</code></pre>
+<h2>5. Verify Warewulf registered the compute nodes</h2>
+<pre><code class="language-bash"># Run from: head
+wwctl node list -a | grep kvm-node
+</code></pre>
+<p>Expected: one row per compute node (1,3,4,5,6,7,8,9) with correct IPs and PXE MACs.
+If a node is missing, check <code>inventory/macs.csv</code> has <code>proposed_provisioning=yes</code> for
+that node and re-run <code>ansible-playbook site.yml --tags register</code>.</p>
+<h2>End state</h2>
+<ul>
+<li>Full head control plane running: Warewulf, slurmctld, slurmdbd, munge, dnsmasq, beegfs-mgmtd.</li>
+<li>Compute image built and stored in Warewulf.</li>
+<li>All 8 compute nodes registered by MAC (they will appear in <code>sinfo</code> once PXE-booted in step 04).</li>
+<li>Monitoring stack running (Grafana on <code>192.168.5.31:3000</code>, accessible via SSH tunnel — see <code>docs/runbooks/monitoring.md</code>).</li>
+<li>Storage nodes not yet converged — that is step 05.</li>
+</ul>
+<p>Proceed to <code>04-provision-compute.md</code> to PXE-boot the compute nodes.</p></div></section>
+<section class="step" id="step-04"><header class="step-head"><div class="step-no">04</div><div class="step-meta"><h2>Provision Compute</h2><span class="where p-ws">workstation + head</span></div></header><div class="prose"><p><strong>Run from: workstation</strong> (IPMI power control) and <strong>head</strong> (status verification)</p>
+<p>This step PXE-boots all eight compute nodes into the Warewulf golden image. Each node
+is brought in one at a time via <code>playbooks/add-compute.yml</code>, which registers the node
+in Warewulf, sets a one-time PXE boot via IPMI, powers the node on, and waits for it
+to appear idle in Slurm.</p>
+<h2>Prerequisites</h2>
+<ul>
+<li>Step 03 complete: head converged, compute image built, all node MACs registered in Warewulf.</li>
+<li><code>inventory/macs.csv</code> has a <code>proposed_provisioning=yes</code> row for each node.</li>
+<li>IPMI credentials in environment (not stored): <code>IPMI_USER</code> and <code>IPMI_PASSWORD</code>.</li>
+<li>For G7 nodes (1,3,4,5,6,7,8): BIOS set to PXE-first on the 10G NIC (<code>ens2f0</code>).
+  G7 BIOS path: POST → <strong>F9 (RBSU)</strong> → Standard Boot Order → move "Embedded FlexibleLOM 1 Port 1" or
+  the 10G NIC entry to position 1, disk to position 2. Save and exit.</li>
+</ul>
+<h2>BIOS PXE order for HP G7 nodes</h2>
+<p>For each G7 node (kvm-node-1,3,4,5,6,7,8), set PXE-first via RBSU before running the playbook:</p>
+<ol>
+<li>IPMI power on: <code>ipmitool -I lanplus -H 192.168.40.&lt;19+N&gt; -U &lt;user&gt; -E chassis power on</code></li>
+<li>Immediately open SOL: <code>ipmitool -I lanplus -H 192.168.40.&lt;19+N&gt; -U &lt;user&gt; -E sol activate</code></li>
+<li>When the HP logo appears press <strong>F9</strong> to enter RBSU.</li>
+<li>Navigate to <strong>Standard Boot Order (IPL)</strong> and move the 10G NIC to position 1.</li>
+<li>Save and power off. The <code>add-compute.yml</code> playbook will power it on correctly.</li>
+</ol>
+<p>For kvm-node-9 (Supermicro fat node): BIOS → Boot → set PXE on <code>enp7s0f0</code> (I350 first port) first.</p>
+<h2>Add each compute node</h2>
+<p>Run <code>add-compute.yml</code> for each node. Pass IPMI credentials in the environment; they are
+never stored:</p>
+<pre><code class="language-bash"># Run from: workstation
+# Repeat for each node: N = 1, 3, 4, 5, 6, 7, 8, 9
+
+IPMI_USER=&lt;user&gt; IPMI_PASSWORD='&lt;pass&gt;' \
+  ansible-playbook ansible/playbooks/add-compute.yml \
+  -e node=kvm-node-1 -e confirm=yes
+</code></pre>
+<p>The playbook:
+1. Asserts the node's PXE MAC is present in <code>inventory/macs.csv</code> with <code>proposed_provisioning=yes</code>.
+2. Runs <code>ansible-playbook site.yml --tags register</code> on the head to ensure the node is in Warewulf.
+3. Sets a one-time PXE boot via IPMI: <code>ipmitool ... chassis bootdev pxe</code>.
+4. Powers the node on.
+5. Polls <code>sinfo</code> until the node appears <code>idle</code> (up to 15 minutes, checking every 15 seconds).</p>
+<p>Run all eight nodes (you can overlap them — each takes ~5 minutes to boot and register):</p>
+<pre><code class="language-bash"># Run from: workstation
+for N in 1 3 4 5 6 7 8 9; do
+  IPMI_USER=&lt;user&gt; IPMI_PASSWORD='&lt;pass&gt;' \
+    ansible-playbook ansible/playbooks/add-compute.yml \
+    -e node=kvm-node-${N} -e confirm=yes
+done
+</code></pre>
+<h2>node-7 revival</h2>
+<p>kvm-node-7 rejoins the cluster for the first time after being offline. Its PXE MAC
+(fabric NIC <code>ens2f0</code>, assigned IP <code>192.168.5.26</code>) is already recorded in <code>inventory/macs.csv</code>
+as of PR #33 — no additional MAC registration is needed.</p>
+<p>For node-7 specifically:
+1. Confirm <code>macs.csv</code> has a row with <code>node=kvm-node-7</code>, <code>proposed_provisioning=yes</code>, and the PXE MAC filled in.
+2. Check its BIOS boot order (G7 RBSU, same procedure as above): 10G NIC (<code>ens2f0</code>) must be first.
+3. The node's IPMI BMC is at <code>192.168.40.26</code> (formula: 19 + 7 = 26).
+4. Run the playbook:</p>
+<pre><code class="language-bash"># Run from: workstation
+IPMI_USER=&lt;user&gt; IPMI_PASSWORD='&lt;pass&gt;' \
+  ansible-playbook ansible/playbooks/add-compute.yml \
+  -e node=kvm-node-7 -e confirm=yes
+</code></pre>
+<p>The playbook will PXE-boot node-7 into the golden image. Because it is stateless
+(Warewulf tmpfs root), there is no OS migration — it boots fresh like every other
+compute node. The local NVMe is initialized by the ignition overlay to 16 GiB swap
+plus <code>/scratch/local</code>.</p>
+<h2>Verify all compute nodes are idle</h2>
+<p>Once all eight nodes have been added, confirm from the head:</p>
+<pre><code class="language-bash"># Run from: head
+sinfo
+</code></pre>
+<p>Expected output: all eight compute nodes showing <code>idle</code> in the <code>compute</code> partition.
+Example:</p>
+<pre><code>PARTITION AVAIL  TIMELIMIT  NODES  STATE NODELIST
+compute*     up   infinite      8   idle kvm-node-[1,3-9]
+mpi          up   infinite      7   idle kvm-node-[1,3-8]
+bigmem       up   infinite      1   idle kvm-node-9
+</code></pre>
+<p>If a node shows <code>down</code> or <code>drain</code> rather than <code>idle</code>, check:</p>
+<pre><code class="language-bash"># Run from: head
+sinfo -N -l    # shows reason field
+journalctl -u dnsmasq -f    # watch for PXE activity
+wwctl node list kvm-node-N    # confirm MAC registration
+</code></pre>
+<h2>Troubleshooting</h2>
+<p><strong>Node PXE-boots but gets no image (iPXE error "no filename"):</strong>
+The MAC may not be registered in Warewulf. Run <code>wwctl node list -a</code> and confirm the node
+appears. If missing, re-run <code>ansible-playbook site.yml --tags register</code> on the head, then
+retry the <code>add-compute.yml</code> playbook.</p>
+<p><strong>Node boots old local OS instead of PXE:</strong>
+BIOS boot order is wrong — the disk is higher priority than the NIC. Enter RBSU (F9 on G7)
+and move the 10G NIC to position 1.</p>
+<p><strong>Slurm shows the node <code>down</code> after it boots:</strong>
+The node booted successfully but slurmd could not contact slurmctld. Check that the head's
+munge service is active (<code>systemctl is-active munge</code> on the head) and that the head's
+<code>192.168.5.31</code> IP is reachable from the compute node.</p></div></section>
+<section class="step" id="step-05"><header class="step-head"><div class="step-no">05</div><div class="step-meta"><h2>Provision Storage</h2><span class="where p-head">head + workstation</span></div></header><div class="prose"><p>This step brings up the BeeGFS storage tier: kvm-node-10 and kvm-node-11, buddy-mirrored
+for HA. Both nodes are in <code>ansible/inventory/hosts.ini</code> under <code>[storage]</code>.</p>
+<p><strong>Two entry points:</strong>
+- <strong>From-scratch build (bare metal):</strong> the storage nodes have no OS yet. Run <strong>section 0
+  (PXE-install the storage OS)</strong> first, then continue from section 1.
+- <strong>Add-a-node / nodes already installed:</strong> the nodes already run Rocky 9 and are reachable
+  from the head. <strong>Skip section 0</strong> and start at section 1.</p>
+<h2>Storage node facts</h2>
+<table>
+<thead>
+<tr>
+<th>Node</th>
+<th>Fabric IP</th>
+<th>10G NIC</th>
+<th>10G MAC</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>kvm-node-10</td>
+<td>192.168.5.29</td>
+<td>eno4</td>
+<td>0c:c4:7a:78:a4:b7</td>
+<td>BeeGFS meta #1 + storage #101</td>
+</tr>
+<tr>
+<td>kvm-node-11</td>
+<td>192.168.5.30</td>
+<td>eno4</td>
+<td>0c:c4:7a:7c:35:5d</td>
+<td>BeeGFS meta #2 + storage #201</td>
+</tr>
+</tbody>
+</table>
+<p>The storage role configures: <code>beegfs-meta</code>, <code>beegfs-storage</code>, BeeGFS connauth secret,
+NTP client (chrony → head), nmstate network config, and the buddy mirror group.</p>
+<h2>0. PXE-install the storage OS (from-scratch builds only)</h2>
+<p>For a bare-metal build the storage nodes have no OS. Install Rocky 9 on them via the same
+PXE+kickstart path used for the initial build. The kickstart (<code>provision/kickstart/storage-node.ks.j2</code>)
+carries a <code>%pre</code> MAC guard keyed on each node's <code>storage_10g_mac</code>, so it refuses to partition the
+wrong chassis; <code>ignoredisk --only-use=sda</code> confines all wipes to the OS disk (the BeeGFS NVMe is
+untouched at install time).</p>
+<ol>
+<li>
+<p><strong>Arm the install (head).</strong> In <code>ansible/inventory/hosts.ini</code>, add <code>pxe_install=true</code> to the
+   <code>kvm-node-10</code> and <code>kvm-node-11</code> rows. This is a temporary arming flag — you remove it in step 7.</p>
+</li>
+<li>
+<p><strong>Render the MAC-named kickstarts (head).</strong> The renderer names each file by the node's 10G MAC
+   so iPXE's <code>${mac:hexhyp}</code> resolves it:</p>
+</li>
+</ol>
+<p><code>bash
+   # Run from: head
+   cd /root/cluster/ansible
+   ansible-playbook render-kickstarts.yml
+   ls /srv/provision/ks/0c-c4-7a-78-a4-b7.ks /srv/provision/ks/0c-c4-7a-7c-35-5d.ks   # node-10 / node-11</code></p>
+<ol>
+<li><strong>Re-render dnsmasq with the install tags armed (head).</strong> This adds the <code>ksinstall</code> MAC tags so a
+   booting storage node is offered the Rocky netboot installer instead of the compute image:</li>
+</ol>
+<p><code>bash
+   # Run from: head
+   ansible-playbook site.yml --tags head
+   systemctl is-active install-assets-http dnsmasq
+   curl -sI http://192.168.5.31:8000/ks/0c-c4-7a-78-a4-b7.ks    # expect HTTP/1.0 200</code></p>
+<ol>
+<li><strong>PXE-boot each storage node (workstation).</strong> BMC map: node-10 = <code>192.168.40.29</code>, node-11 =
+   <code>192.168.40.30</code>. The <code>%pre</code> guard protects against a wrong-chassis boot, but confirm the mapping
+   before cycling power. IPMI credentials go in the environment, never stored:</li>
+</ol>
+<p><code>bash
+   # Run from: workstation
+   for B in 29 30; do
+     ipmitool -I lanplus -H 192.168.40.$B -U &lt;user&gt; -E chassis bootdev pxe
+     ipmitool -I lanplus -H 192.168.40.$B -U &lt;user&gt; -E chassis power cycle
+   done
+   # watch one install: ipmitool -I lanplus -H 192.168.40.29 -U &lt;user&gt; -E sol activate</code></p>
+<ol>
+<li><strong>Wait for both to come up reachable (head).</strong></li>
+</ol>
+<p><code>bash
+   # Run from: head
+   ansible storage -m ping    # both must return SUCCESS</code></p>
+<ol>
+<li><strong>Set the storage BMCs disk-first (workstation)</strong> so a later reboot boots the installed OS instead
+   of looping back into PXE:</li>
+</ol>
+<p><code>bash
+   # Run from: workstation
+   for B in 29 30; do
+     ipmitool -I lanplus -H 192.168.40.$B -U &lt;user&gt; -E chassis bootdev disk options=persistent
+   done</code></p>
+<ol>
+<li><strong>Disarm (head).</strong> Remove <code>pxe_install=true</code> from both rows in <code>hosts.ini</code>, then re-render dnsmasq
+   so the install tags are no longer served:</li>
+</ol>
+<p><code>bash
+   # Run from: head
+   ansible-playbook site.yml --tags head</code></p>
+<p>Both nodes now run Rocky 9 and are reachable from the head. Continue to section 1.</p>
+<h2>1. Confirm storage nodes are reachable</h2>
+<pre><code class="language-bash"># Run from: head
+ansible storage -m ping
+</code></pre>
+<p>Both nodes must return <code>SUCCESS</code>. If either fails, check SSH access:</p>
+<pre><code class="language-bash"># Run from: head
+ssh root@192.168.5.29 hostname
+ssh root@192.168.5.30 hostname
+</code></pre>
+<h2>2. Run the storage tag</h2>
+<pre><code class="language-bash"># Run from: head
+cd /root/cluster/ansible
+ansible-playbook site.yml --tags storage
+</code></pre>
+<p><code>site.yml</code> applies the storage role with <code>serial: 1</code> — it configures kvm-node-10 first,
+then kvm-node-11. This is intentional: if the first node fails the second is untouched,
+preserving the existing buddy pair.</p>
+<p>The storage role:
+1. Installs BeeGFS packages (<code>beegfs-meta</code>, <code>beegfs-storage</code>, <code>beegfs-helperd</code>, <code>beegfs-utils</code>).
+2. Writes the BeeGFS connauth file (from vault) to <code>/etc/beegfs/connauthfile</code>.
+3. Configures <code>beegfs-meta.conf</code> and <code>beegfs-storage.conf</code> with the head's mgmtd IP (<code>192.168.5.31</code>).
+4. Starts and enables <code>beegfs-meta</code> and <code>beegfs-storage</code>.
+5. Sets <code>beegfs_target_offline_timeout_secs: 200</code> on all daemons (uniform value for HA consistency).
+6. Registers meta and storage targets with the management daemon on the head.</p>
+<h2>3. Verify targets are registered</h2>
+<p>From the head (which runs <code>beegfs-mgmtd</code>):</p>
+<pre><code class="language-bash"># Run from: head
+
+# Meta nodes
+beegfs-ctl --listnodes --nodetype=meta
+# Expected: 2 nodes (IDs 1 and 2, one per storage host)
+
+# Storage nodes
+beegfs-ctl --listnodes --nodetype=storage
+# Expected: 2 nodes (IDs 101 and 201)
+
+# Storage target states — must show Online/Good
+beegfs-ctl --listtargets --nodetype=storage --state
+</code></pre>
+<h2>4. Verify the buddy mirror group</h2>
+<p>The Ansible storage role creates the buddy mirror group automatically on first run.
+Confirm it exists:</p>
+<pre><code class="language-bash"># Run from: head
+
+# Storage buddy mirror group
+beegfs-ctl --listmirrorgroups --nodetype=storage
+# Expected: one group with primary target 101 (node-10) mirroring to 201 (node-11)
+
+# Meta buddy mirror group
+beegfs-ctl --listmirrorgroups --nodetype=meta
+# Expected: one group with primary meta 1 mirroring to meta 2
+</code></pre>
+<p>If the mirror groups are missing (first-time build), create them:</p>
+<pre><code class="language-bash"># Run from: head
+beegfs-ctl --addmirrorbuddygroup --automatic --nodetype=storage
+beegfs-ctl --addmirrorbuddygroup --automatic --nodetype=meta
+</code></pre>
+<p>Then enable mirroring on the filesystem root:</p>
+<pre><code class="language-bash"># Run from: head
+beegfs-ctl --setpattern --pattern=buddymirror --chunksize=512k --numtargets=1 /mnt/beegfs
+</code></pre>
+<h2>5. Verify the BeeGFS filesystem is mounted</h2>
+<p>The head and compute nodes mount BeeGFS at <code>/mnt/beegfs</code> with bind mounts for
+<code>/home</code>, <code>/scratch</code>, and <code>/opt/ohpc/pub</code>. On the head:</p>
+<pre><code class="language-bash"># Run from: head
+beegfs-ctl --getentryinfo /mnt/beegfs
+mount | grep beegfs
+ls /home /scratch /opt/ohpc/pub
+</code></pre>
+<p>On a compute node (once step 04 is complete):</p>
+<pre><code class="language-bash"># Run from: head
+srun -N1 mount | grep beegfs
+srun -N1 ls /scratch
+</code></pre>
+<h2>Adding a new storage node in the future</h2>
+<p>If you are adding a third or fourth storage node (beyond kvm-node-10/11), use
+<code>playbooks/add-storage.yml</code> instead of site.yml:</p>
+<pre><code class="language-bash"># Run from: head
+# First: add the new node to ansible/inventory/hosts.ini under [storage]
+# Then:
+ansible-playbook playbooks/add-storage.yml -e node=kvm-node-NN -e confirm=yes
+</code></pre>
+<p>See <code>07-lifecycle.md</code> for the full new-storage-node procedure.</p>
+<h2>End state</h2>
+<ul>
+<li>kvm-node-10 and kvm-node-11 running <code>beegfs-meta</code> and <code>beegfs-storage</code>.</li>
+<li>One buddy mirror group for meta and one for storage — no single point of failure.</li>
+<li><code>/mnt/beegfs</code> mounted on the head; <code>/home</code>, <code>/scratch</code>, <code>/opt/ohpc/pub</code> accessible.</li>
+<li>Target states <code>Online/Good</code> in <code>beegfs-ctl --listtargets --state</code>.</li>
+</ul>
+<p>Proceed to <code>06-validate.md</code> to run the full validation suite.</p></div></section>
+<section class="step" id="step-06"><header class="step-head"><div class="step-no">06</div><div class="step-meta"><h2>Validate the Cluster</h2><span class="where p-head">head</span></div></header><div class="prose"><p>With all nodes provisioned and storage up, run the validation suite to confirm the full
+stack is working end-to-end: Slurm scheduling, BeeGFS mounts, MPI multi-node jobs, and
+the automated health check.</p>
+<h2>1. Confirm node count</h2>
+<pre><code class="language-bash"># Run from: head
+sinfo
+</code></pre>
+<p>Expected: 8 compute nodes idle across the three partitions. The head itself is not a
+compute node — sinfo will show exactly 8 nodes, not 11.</p>
+<pre><code>PARTITION AVAIL  TIMELIMIT  NODES  STATE NODELIST
+compute*     up   infinite      8   idle kvm-node-[1,3-9]
+mpi          up   infinite      7   idle kvm-node-[1,3-8]
+bigmem       up   infinite      1   idle kvm-node-9
+</code></pre>
+<p>If any nodes are missing or show <code>down</code>, resolve them before continuing (see
+<code>docs/runbooks/operations.md</code> and <code>08-repair.md</code>).</p>
+<h2>2. One-time job output directory setup</h2>
+<p>Slurm does not create <code>--output</code> directories automatically. Create the scratch dir once:</p>
+<pre><code class="language-bash"># Run from: head
+mkdir -p /scratch/$USER
+</code></pre>
+<h2>3. Submit the validation jobs</h2>
+<p>The validation jobs live in <code>validation/jobs/</code>. Submit all three:</p>
+<pre><code class="language-bash"># Run from: head
+
+# Array job — 16 tasks across compute nodes
+sbatch validation/jobs/hello-array.sbatch
+
+# BeeGFS throughput — 4 concurrent streams writing to /scratch
+sbatch validation/jobs/beegfs-throughput.sbatch
+
+# MPI hello world — spans at least 2 nodes
+sbatch validation/jobs/mpi-hello.sbatch
+</code></pre>
+<h2>4. Monitor and verify job completion</h2>
+<pre><code class="language-bash"># Run from: head
+
+# Watch queue
+watch -n5 squeue
+
+# Check accounting once jobs finish
+sacct -X --format=JobID,JobName,Partition,State,ExitCode | tail -10
+</code></pre>
+<p>All three jobs must complete with <code>State=COMPLETED</code> and <code>ExitCode=0:0</code>.</p>
+<h3>hello-array check</h3>
+<pre><code class="language-bash"># Run from: head
+sacct -j &lt;array-job-id&gt; | grep -c COMPLETED
+# Must be &gt;= 16
+</code></pre>
+<h3>beegfs-throughput check</h3>
+<pre><code class="language-bash"># Run from: head
+# Check the output file for throughput numbers from all 4 streams
+ls /scratch/$USER/beegfs-throughput*.out 2&gt;/dev/null || ls /tmp/beegfs-*.out 2&gt;/dev/null
+# The combined write rate should significantly exceed a single-stream rate (striping works)
+</code></pre>
+<p>If the job fails with <code>Invalid argument</code>, <code>O_DIRECT</code> is unsupported on this BeeGFS
+client build — edit the sbatch to remove <code>oflag=direct</code> from the <code>dd</code> command and resubmit.</p>
+<h3>mpi-hello check</h3>
+<pre><code class="language-bash"># Run from: head
+cat /scratch/$USER/mpi-hello*.out
+# Must show ranks from at least 2 distinct hostnames, e.g.:
+# Hello from rank 0 of 24 on kvm-node-1
+# Hello from rank 12 of 24 on kvm-node-3
+</code></pre>
+<h2>5. Run the automated health check</h2>
+<pre><code class="language-bash"># Run from: head
+cd /root/cluster/ansible
+ansible-playbook playbooks/health-check.yml
+</code></pre>
+<p>This playbook snapshots all node states, classifies each one, auto-resumes nodes that
+are safely resumable (e.g. drained with no active jobs), and exits non-zero if any node
+needs manual attention. A clean cluster exits 0 with:</p>
+<pre><code>TASK [Report unremediated nodes and fail if any] *******
+ok: [kvm-node-12] =&gt; {
+    &quot;msg&quot;: &quot;All nodes healthy or auto-remediated.&quot;
+}
+</code></pre>
+<h2>6. Verify BeeGFS HA</h2>
+<p>This is the no-single-point-of-failure proof. See <code>docs/runbooks/drills.md</code> drill #8 for
+the full procedure. Summary:</p>
+<pre><code class="language-bash"># Run from: head
+
+# Start a long write job
+srun -p compute bash -c 'dd if=/dev/zero of=/scratch/$USER/ha.dat bs=1M count=5000 conv=fsync' &amp;
+
+# While it runs, hard-stop one storage node (from a second terminal on the workstation):
+# ipmitool -I lanplus -H 192.168.40.29 -U &lt;user&gt; -E chassis power off
+
+# The dd job should complete. After bringing node-10 back up:
+beegfs-ctl --listtargets --nodetype=storage --state
+# Node-10's targets show &quot;needs-resync&quot; → self-heal completes within minutes → &quot;Online/Good&quot;
+</code></pre>
+<h2>7. Check monitoring</h2>
+<p>Grafana is bound to <code>192.168.5.31:3000</code>. Access it via SSH tunnel from your workstation:</p>
+<pre><code class="language-bash"># Run from: workstation
+ssh -L 3000:192.168.5.31:3000 root@128.120.143.172
+</code></pre>
+<p>Then open <code>http://localhost:3000</code> in a browser. See <code>docs/runbooks/monitoring.md</code> for
+dashboard descriptions and alert thresholds.</p>
+<h2>End state</h2>
+<p>A fully validated cluster has:
+- All 8 compute nodes idle in <code>sinfo</code>.
+- All three validation jobs completed (<code>sacct</code> shows COMPLETED).
+- <code>ansible-playbook playbooks/health-check.yml</code> exits 0.
+- BeeGFS targets <code>Online/Good</code> (<code>beegfs-ctl --listtargets --state</code>).
+- Grafana dashboards showing live metrics from all nodes.</p>
+<p>The cluster is ready for production use. Proceed to <code>07-lifecycle.md</code> for day-2
+operations, or <code>08-repair.md</code> for repair procedures.</p></div></section>
+<section class="step" id="step-07"><header class="step-head"><div class="step-no">07</div><div class="step-meta"><h2>Lifecycle Operations</h2><span class="where p-ref">reference</span></div></header><div class="prose"><p>This step is a reference for the most common day-2 changes: adding and removing compute
+and storage nodes. All operations use the playbooks in <code>ansible/playbooks/</code>. For a
+complete reference see <code>docs/runbooks/operations.md</code>.</p>
+<hr />
+<h2>Add a compute node</h2>
+<p>Use this procedure when adding a brand-new compute node or re-adding one that was removed.</p>
+<h3>Prerequisites</h3>
+<ol>
+<li>
+<p><strong>Record the MAC.</strong> Get the node's PXE NIC MAC (10G NIC for G7 nodes, <code>ens2f0</code>; I350
+   for kvm-node-9, <code>enp7s0f0</code>). You can read it from the BIOS or capture it by watching
+   <code>journalctl -u dnsmasq -f</code> on the head while the node PXE-attempts.</p>
+</li>
+<li>
+<p><strong>Add the MAC to inventory/macs.csv.</strong> Add a row with <code>proposed_provisioning=yes</code>:</p>
+</li>
+</ol>
+<p><code>kvm-node-NN,ens2f0,&lt;pxe-mac&gt;,,,up,10000Mb,,yes,new node</code></p>
+<p>Commit the change to the repo on the head:</p>
+<p><code>bash
+   # Run from: head
+   cd /root/cluster
+   git add inventory/macs.csv
+   git commit -m "inventory: add kvm-node-NN MAC"</code></p>
+<ol>
+<li><strong>Add the node to slurm.conf.j2.</strong> Edit
+   <code>ansible/roles/head/templates/slurm.conf.j2</code> and add the node to the appropriate
+   <code>NodeName=</code> line and partition(s). Then apply the head role so slurmctld picks it up:</li>
+</ol>
+<p><code>bash
+   # Run from: head
+   cd /root/cluster/ansible
+   ansible-playbook site.yml --tags head
+   scontrol reconfigure</code></p>
+<ol>
+<li><strong>Set BIOS PXE-first.</strong> For G7 nodes: enter RBSU (F9) and move the 10G NIC to
+   boot position 1. For other nodes, consult the BIOS menu.</li>
+</ol>
+<h3>Run the playbook</h3>
+<pre><code class="language-bash"># Run from: workstation
+IPMI_USER=&lt;user&gt; IPMI_PASSWORD='&lt;pass&gt;' \
+  ansible-playbook ansible/playbooks/add-compute.yml \
+  -e node=kvm-node-NN -e confirm=yes
+</code></pre>
+<p>The playbook registers the node in Warewulf, sets a one-time PXE boot via IPMI, powers
+the node on, and polls until <code>sinfo</code> shows it <code>idle</code>.</p>
+<hr />
+<h2>Remove a compute node</h2>
+<p>Use this when decommissioning a node or taking it out of service for hardware work.</p>
+<pre><code class="language-bash"># Run from: head
+cd /root/cluster/ansible
+ansible-playbook playbooks/remove-compute.yml -e node=kvm-node-NN -e confirm=yes
+</code></pre>
+<p>The playbook drains the node in Slurm (waits for running jobs to finish), removes it
+from Warewulf, and powers it off via IPMI. After the playbook completes:</p>
+<ol>
+<li>Remove or comment out the <code>NodeName=</code> entry from <code>ansible/roles/head/templates/slurm.conf.j2</code>.</li>
+<li>Re-run <code>ansible-playbook site.yml --tags head</code> and <code>scontrol reconfigure</code>.</li>
+<li>Optionally remove the MAC row from <code>inventory/macs.csv</code> and commit.</li>
+</ol>
+<hr />
+<h2>Add a storage node</h2>
+<p>Use this to expand the storage tier with a third (or fourth) node. Storage nodes must
+be installed first (Rocky 9 via kickstart in <code>provision/kickstart/storage-node.ks</code>)
+and reachable by SSH from the head before running the playbook.</p>
+<h3>Prerequisites</h3>
+<ol>
+<li><strong>Add the node to hosts.ini.</strong> Edit <code>ansible/inventory/hosts.ini</code> and add the new
+   node under <code>[storage]</code>:</li>
+</ol>
+<p><code>ini
+   [storage]
+   kvm-node-10 ansible_host=192.168.5.29 storage_10g_mac=0c:c4:7a:78:a4:b7
+   kvm-node-11 ansible_host=192.168.5.30 storage_10g_mac=0c:c4:7a:7c:35:5d
+   kvm-node-NN ansible_host=192.168.5.XX storage_10g_mac=&lt;mac&gt;</code></p>
+<ol>
+<li><strong>Assign BeeGFS target IDs.</strong> New meta and storage targets need unique IDs. The
+   existing targets use IDs 1/2 (meta) and 101/201 (storage). Add the new IDs to
+   <code>ansible/group_vars/storage.yml</code> under <code>beegfs_ids</code>.</li>
+</ol>
+<h3>Run the playbook</h3>
+<pre><code class="language-bash"># Run from: head
+cd /root/cluster/ansible
+ansible-playbook playbooks/add-storage.yml -e node=kvm-node-NN -e confirm=yes
+</code></pre>
+<p>After the playbook completes, buddy-mirror the new targets in pairs:</p>
+<pre><code class="language-bash"># Run from: head
+beegfs-ctl --addmirrorbuddygroup --automatic --nodetype=storage
+beegfs-ctl --addmirrorbuddygroup --automatic --nodetype=meta
+</code></pre>
+<p>Verify the new targets appear:</p>
+<pre><code class="language-bash"># Run from: head
+beegfs-ctl --listtargets --nodetype=storage --state
+beegfs-ctl --listmirrorgroups --nodetype=storage
+</code></pre>
+<hr />
+<h2>Remove a storage node</h2>
+<p>Removing a storage node breaks the buddy pair unless the data has been migrated. The
+playbook refuses to proceed if removal would leave a target without a buddy partner,
+unless you explicitly accept the data loss risk:</p>
+<pre><code class="language-bash"># Run from: head
+cd /root/cluster/ansible
+
+# Safe remove (playbook fails if it would break redundancy):
+ansible-playbook playbooks/remove-storage.yml -e node=kvm-node-NN -e confirm=yes
+
+# Force remove (accepts loss of redundancy — only for decommission after full evacuation):
+ansible-playbook playbooks/remove-storage.yml \
+  -e node=kvm-node-NN -e confirm=yes -e force_lose_redundancy=yes
+</code></pre>
+<p>Before removing a storage node, migrate its data:</p>
+<pre><code class="language-bash"># Run from: head
+beegfs-ctl --migrate --nodetype=storage --targetid=&lt;target-id&gt; \
+  --migrateFrom=&lt;target-id&gt; --migrateTo=&lt;other-target-id&gt;
+</code></pre>
+<p>After the migration completes and the playbook succeeds, remove the node from
+<code>ansible/inventory/hosts.ini</code> and commit.</p>
+<hr />
+<h2>Add a cluster user</h2>
+<pre><code class="language-bash"># Run from: head
+
+# 1. Add to group_vars
+#    Edit ansible/group_vars/all/main.yml — append to cluster_users list:
+#    - { name: jsmith, uid: 2002, comment: &quot;Jane Smith&quot;,
+#        pubkey: &quot;ssh-ed25519 AAAA... jsmith@ucdavis.edu&quot; }
+
+# 2. Apply Ansible (creates account on head + storage, syncs into compute image)
+cd /root/cluster/ansible
+ansible-playbook site.yml
+
+# 3. Reboot compute nodes to pick up the new image
+scontrol reboot nextstate=resume kvm-node-[1,3-9]
+
+# 4. Add Slurm accounting record
+sacctmgr -i add user jsmith Account=fiehnlab
+</code></pre>
+<hr />
+<h2>Patch the compute image</h2>
+<p>The one-image model means patching all compute nodes means editing one chroot:</p>
+<pre><code class="language-bash"># Run from: head
+
+# Install or update a package in the compute image
+wwctl container exec rocky9 -- dnf -y install &lt;package&gt;
+# Warewulf auto-rebuilds the image after exec
+
+# Rolling reboot (nodes come back idle after each reboot)
+scontrol reboot nextstate=resume kvm-node-[1,3-9]
+</code></pre>
+<p>See <code>docs/runbooks/operations.md</code> for the full maintenance model and additional day-2 procedures.</p></div></section>
+<section class="step" id="step-08"><header class="step-head"><div class="step-no">08</div><div class="step-meta"><h2>Repair &amp; Health</h2><span class="where p-head">head / workstation</span></div></header><div class="prose"><p>This step covers the three main ongoing operational tools: node reprovisioning, automated
+health checking (with cron), and drift detection. It also includes a quick-reference
+failure-mode table.</p>
+<hr />
+<h2>Reprovision a compute node</h2>
+<p>Reprovisioning wipes a node's local NVMe and re-images it from scratch. Use this when
+a node's local state is corrupt, when you want to verify the "cattle not pets" model, or
+after a hardware swap. This is <strong>destructive</strong> — all data on the node's local NVMe is lost.
+Job data on BeeGFS (<code>/scratch</code>, <code>/home</code>) is not affected.</p>
+<p><strong>Run from: workstation</strong> (needs IPMI for the <code>reboot=ipmi</code> method).</p>
+<pre><code class="language-bash"># Run from: workstation
+IPMI_USER=&lt;user&gt; IPMI_PASSWORD='&lt;pass&gt;' \
+  ansible-playbook ansible/playbooks/reprovision.yml \
+  -e node=kvm-node-N \
+  -e confirm=yes \
+  -e reboot=ipmi
+</code></pre>
+<p>The <code>reboot</code> variable controls how the node is rebooted:</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ipmi</code></td>
+<td>IPMI power cycle via <code>ipmitool -I lanplus</code> (recommended; works even if the OS is unresponsive)</td>
+</tr>
+<tr>
+<td><code>ssh</code></td>
+<td><code>ssh root@&lt;node&gt; reboot</code> (requires the node to be SSH-reachable)</td>
+</tr>
+<tr>
+<td><code>none</code></td>
+<td>Skips the reboot step — you power-cycle the node manually</td>
+</tr>
+</tbody>
+</table>
+<p>The playbook calls <code>scripts/reprovision-node.sh</code> on the head, which:
+1. Drains the node in Slurm and waits for running jobs to finish.
+2. Forces a one-time PXE boot via IPMI (or SSH/manual, per <code>REBOOT</code>).
+3. Power-cycles the node.
+4. Warewulf serves the golden image; the ignition overlay re-initializes swap and <code>/scratch/local</code>.
+5. The node boots, <code>slurmd</code> contacts <code>slurmctld</code>, and the node returns to <code>idle</code>.</p>
+<p>Verify the node is back:</p>
+<pre><code class="language-bash"># Run from: head
+sinfo -n kvm-node-N
+# Expected: idle
+</code></pre>
+<hr />
+<h2>Automated health check</h2>
+<p><code>playbooks/health-check.yml</code> is designed to run from cron on the head. It snapshots all
+node states, classifies each one (idle/allocated/drained/not-responding), auto-resumes
+nodes that are safely resumable (e.g. drained with no jobs and still reachable), restarts
+<code>slurmd</code> on nodes that are not-responding but still reachable via SSH, and exits non-zero
+if any node needs manual attention.</p>
+<p>Run it manually at any time:</p>
+<pre><code class="language-bash"># Run from: head
+cd /root/cluster/ansible
+ansible-playbook playbooks/health-check.yml
+</code></pre>
+<h3>Set up the cron job on the head</h3>
+<p>Add the following to root's crontab on the head:</p>
+<pre><code class="language-bash"># Run from: head
+crontab -e
+</code></pre>
+<p>Add this line (runs every 15 minutes):</p>
+<pre><code>*/15 * * * * cd /root/cluster/ansible &amp;&amp; ansible-playbook playbooks/health-check.yml &gt;&gt; /var/log/cluster-health.log 2&gt;&amp;1
+</code></pre>
+<p>Create the log file so cron can append to it:</p>
+<pre><code class="language-bash"># Run from: head
+touch /var/log/cluster-health.log
+</code></pre>
+<p>The playbook exits non-zero if any node needs manual attention; cron will send mail to
+root if mail is configured. To also alert via Prometheus/Alertmanager, scrape the exit
+code from the log or add a node_exporter textfile metric.</p>
+<hr />
+<h2>Drift check</h2>
+<p><code>playbooks/drift-check.yml</code> is a report-only playbook that compares the live state of
+all managed nodes against what Ansible expects. It does not make any changes.</p>
+<pre><code class="language-bash"># Run from: head
+cd /root/cluster/ansible
+ansible-playbook playbooks/drift-check.yml
+</code></pre>
+<p>Run drift-check after any manual change (emergency <code>nmcli</code>, manual <code>dnf install</code>, etc.)
+to confirm the system has not diverged from the declared state. Schedule it weekly in
+cron to catch configuration decay:</p>
+<pre><code>0 6 * * 1 cd /root/cluster/ansible &amp;&amp; ansible-playbook playbooks/drift-check.yml &gt;&gt; /var/log/cluster-drift.log 2&gt;&amp;1
+</code></pre>
+<hr />
+<h2>Failure-mode quick reference</h2>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>First check</th>
+<th>Resolution</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Node won't PXE-boot (boots local disk or hangs)</td>
+<td>BIOS boot order</td>
+<td>Enter RBSU (G7: F9 at POST) and move the 10G NIC to boot position 1; or force one-time PXE: <code>ipmitool -I lanplus -H 192.168.40.&lt;19+N&gt; -U &lt;user&gt; -E chassis bootdev pxe</code> then power cycle</td>
+</tr>
+<tr>
+<td>Node shows <code>down</code> or <code>drain</code> in <code>sinfo</code></td>
+<td><code>sinfo -N -l</code> for reason field</td>
+<td>Run <code>ansible-playbook playbooks/health-check.yml</code> — it auto-resumes safe cases. For persistent drain investigate the reason: <code>scontrol show node kvm-node-N</code></td>
+</tr>
+<tr>
+<td>Node not-responding but VM is up</td>
+<td>slurmd or munge stopped</td>
+<td><code>ssh root@kvm-node-N systemctl restart munge slurmd</code> — or let health-check.yml do it automatically</td>
+</tr>
+<tr>
+<td>BeeGFS storage target offline / <code>needs-resync</code></td>
+<td><code>beegfs-ctl --listtargets --nodetype=storage --state</code></td>
+<td>Power the affected storage node back on; BeeGFS self-heals the buddy pair within minutes. See <code>docs/runbooks/operations.md</code> for the full storage HA procedure</td>
+</tr>
+<tr>
+<td>Slurm accounting missing / <code>sacct</code> empty</td>
+<td><code>systemctl is-active slurmdbd</code> on head</td>
+<td>Restart slurmdbd; check MariaDB: <code>systemctl is-active mariadb</code></td>
+</tr>
+<tr>
+<td>ECR pull failures (401 Unauthorized)</td>
+<td>Token age</td>
+<td><code>ecr-login</code> on the head to refresh the token (valid 12 hours); optionally add a cron: <code>0 */8 * * * /usr/local/bin/ecr-login</code></td>
+</tr>
+<tr>
+<td>Head node needs rebuild (disaster)</td>
+<td>Nothing left to check</td>
+<td>Kickstart <code>provision/kickstart/head-kvm-node-12.ks</code> → restore munge.key + MariaDB dump from <code>/mnt/beegfs/admin/backups/</code> → <code>ansible-playbook site.yml --limit head</code> → <code>scripts/ww-build-image.sh</code> → <code>scripts/ww-register-nodes.sh</code>. Compute and storage nodes remain unaffected during head rebuild.</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>Further reference</h2>
+<ul>
+<li><code>docs/runbooks/operations.md</code> — full day-2 operations (patch compute image, add users, ECR, backups, security posture).</li>
+<li><code>docs/runbooks/drills.md</code> — validation drill procedures with results log.</li>
+<li><code>docs/runbooks/monitoring.md</code> — Grafana dashboard access, alert thresholds, SSH tunnel setup.</li>
+<li><code>docs/architecture.md</code> — full topology and design rationale.</li>
+</ul></div></section></main>
+</div>
+<footer class="foot">
+  Generated from <b>docs/runbooks/tutorial/00–08</b> by <b>scripts/build-install-guide.py</b> ·
+  companion: the Plan&nbsp;B live-rebuild runbook wraps these steps with verification gates and pause
+  points. Power/PXE run from the <b>workstation</b> (br40 → BMC subnet); converge runs from the <b>head</b>.
+</footer>
+<script>
+const rows=[...document.querySelectorAll('.idx-row')];
+const map=new Map(rows.map(r=>[r.dataset.step,r]));
+const io=new IntersectionObserver((es)=>{
+  es.forEach(e=>{if(e.isIntersecting){
+    rows.forEach(r=>r.classList.remove('active'));
+    const id=e.target.id.replace('step-','');
+    (map.get(id)||{}).classList&&map.get(id).classList.add('active');
+  }});
+},{rootMargin:'-15% 0px -75% 0px',threshold:0});
+document.querySelectorAll('.step').forEach(s=>io.observe(s));
+document.querySelectorAll('.node').forEach((n,i)=>n.style.animationDelay=(i*42)+'ms');
+</script>
+</body>
+</html>

@@ -4,6 +4,11 @@ This nine-part tutorial walks you through building the entire cluster from bare 
 validated, production-ready state. It complements the reference documentation in
 `docs/architecture.md`; read that first to understand the topology before touching hardware.
 
+> **Single-page guide:** all nine steps are also rendered as one navigable HTML page at
+> [`docs/install-guide.html`](../../install-guide.html) — open it in a browser for the full
+> installation guide. Regenerate it after editing any step with
+> `python3 scripts/build-install-guide.py`.
+
 ## Target topology
 
 | Node | Hostname | Fabric IP | Role |
