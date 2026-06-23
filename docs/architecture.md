@@ -276,3 +276,6 @@ compute side's guarantee is at the **warewulfd layer**: the head runs proxyDHCP
 (boot info only, coexisting with the `192.168.5.1` DHCP server we don't control),
 and only **registered MACs** receive a node profile/image from warewulfd — an
 unknown machine that PXE-boots gets iPXE but no image.
+
+**Lifecycle and repair automation:** declarative state (site.yml) establishes
+the initial cluster. Imperative lifecycle/repair tasks (add/remove nodes, reprovision, health checks, drift detection) live in `ansible/playbooks/` and are run on-demand from a workstation or the head node. The from-scratch procedure is documented in `docs/runbooks/tutorial/`.

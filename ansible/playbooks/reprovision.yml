@@ -1,0 +1,33 @@
+---
+# reprovision.yml — wipe + reimage ONE node back to idle.
+# RUN FROM THE WORKSTATION (needs IPMI on br40). Destructive.
+#   ansible-playbook playbooks/reprovision.yml -e node=kvm-node-7 -e confirm=yes \
+#     -e reboot=ipmi   # (ssh|ipmi|none; ipmi needs IPMI_USER/IPMI_PASSWORD in env)
+- name: Confirm
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.import_tasks: _confirm.yml
+
+- name: Reprovision compute node via the head
+  hosts: head
+  gather_facts: false
+  vars:
+    reboot: ssh
+    n: "{{ node.split('-')[-1] }}"
+    bmc: "192.168.40.{{ 19 + (node.split('-')[-1] | int) }}"
+  tasks:
+    - name: Run reprovision-node.sh on the head
+      ansible.builtin.command:
+        cmd: ./scripts/reprovision-node.sh {{ node }}
+        chdir: "{{ cluster_repo_dir | default('/root/cluster') }}"
+      environment:
+        GATEWAY: "{{ cluster_gateway }}"
+        DNS: "{{ cluster_dns | join(' ') }}"
+        REBOOT: "{{ reboot }}"
+        IPMI_HOST: "{{ bmc }}"
+        IPMI_USER: "{{ lookup('env', 'IPMI_USER') }}"
+        IPMI_PASSWORD: "{{ lookup('env', 'IPMI_PASSWORD') }}"
+      register: rp
+      changed_when: rp.rc == 0

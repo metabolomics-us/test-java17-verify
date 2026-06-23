@@ -1,0 +1,23 @@
+---
+- name: Assert inventory/macs.csv is present
+  ansible.builtin.stat:
+    path: "{{ cluster_repo_dir }}/inventory/macs.csv"
+  register: macs_csv
+  tags: [register]
+
+- name: Fail early if macs.csv is missing
+  ansible.builtin.assert:
+    that: macs_csv.stat.exists
+    fail_msg: "{{ cluster_repo_dir }}/inventory/macs.csv not found — clone the repo to {{ cluster_repo_dir }} (handoff.sh)."
+  tags: [register]
+
+- name: Register compute nodes in Warewulf from inventory/macs.csv
+  ansible.builtin.command:
+    cmd: ./scripts/ww-register-nodes.sh
+    chdir: "{{ cluster_repo_dir }}"
+  environment:
+    GATEWAY: "{{ cluster_gateway }}"
+    IMAGE: "{{ warewulf_image_name }}"
+  register: reg
+  changed_when: "'wwctl node add' in reg.stdout"
+  tags: [register]

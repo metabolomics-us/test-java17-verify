@@ -1,0 +1,73 @@
+---
+# add-compute.yml — bring a new/returning compute node into service.
+# RUN FROM THE WORKSTATION (needs IPMI to power the node on). This is the node-7 revival path.
+#   ansible-playbook playbooks/add-compute.yml -e node=kvm-node-7 -e confirm=yes
+# Prereq: the node's PXE MAC is recorded in inventory/macs.csv (proposed_provisioning=yes),
+#         and BIOS PXE/IPL order is set (G7: RBSU 10G PXE first).
+- name: Confirm
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.import_tasks: _confirm.yml
+
+- name: Register + schedule the node (head)
+  hosts: head
+  gather_facts: false
+  tasks:
+    - name: Assert the node has a usable PXE MAC in macs.csv
+      ansible.builtin.command:
+        cmd: >-
+          python3 -c "import csv,sys; rows=[r for r in csv.DictReader(open('{{ cluster_repo_dir | default('/root/cluster') }}/inventory/macs.csv')) if r['node']=='{{ node }}' and r['proposed_provisioning']=='yes' and r['pxe_mac']]; sys.exit(0 if rows else 1)"
+      register: macrow
+      changed_when: false
+      failed_when: macrow.rc != 0
+
+    - name: Register the node in Warewulf (register phase only)
+      ansible.builtin.command:
+        cmd: ansible-playbook site.yml --tags register
+        chdir: "{{ cluster_repo_dir | default('/root/cluster') }}/ansible"
+      register: regrun
+      changed_when: "'changed=' in regrun.stdout"
+
+    - name: Ensure the node is in slurm.conf NodeName / partitions
+      ansible.builtin.debug:
+        msg: >-
+          Confirm {{ node }} appears in roles/head/templates/slurm.conf.j2 NodeName= and the
+          relevant partitions; if you edited it, re-run: ansible-playbook site.yml --tags head
+          then 'scontrol reconfigure'. (Compute nodes 1,3-9 are already templated.)
+
+    - name: Reconfigure slurm to pick up node state
+      ansible.builtin.command: scontrol reconfigure
+      changed_when: false
+
+- name: Power the node on (workstation IPMI)
+  hosts: head
+  gather_facts: false
+  vars:
+    n: "{{ node.split('-')[-1] }}"
+    bmc: "192.168.40.{{ 19 + (node.split('-')[-1] | int) }}"
+  tasks:
+    - name: One-time PXE boot + power on via IPMI
+      ansible.builtin.command: >-
+        ipmitool -I lanplus -H {{ bmc }} -U {{ lookup('env','IPMI_USER') }} -E chassis bootdev pxe
+      delegate_to: localhost
+      environment:
+        IPMI_PASSWORD: "{{ lookup('env','IPMI_PASSWORD') }}"
+      changed_when: true
+
+    - name: Power on
+      ansible.builtin.command: >-
+        ipmitool -I lanplus -H {{ bmc }} -U {{ lookup('env','IPMI_USER') }} -E chassis power on
+      delegate_to: localhost
+      environment:
+        IPMI_PASSWORD: "{{ lookup('env','IPMI_PASSWORD') }}"
+      changed_when: true
+
+    - name: Wait for the node to register as idle in Slurm
+      ansible.builtin.shell: "sinfo -h -n {{ node }} -o '%T' | grep -qE 'idle|mixed|allocated'"
+      register: joined
+      until: joined.rc == 0
+      retries: 60
+      delay: 15
+      changed_when: false

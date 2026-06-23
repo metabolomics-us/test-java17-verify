@@ -1,0 +1,50 @@
+---
+# health-check.yml — detect + auto-resume the safe cases; report the rest. Cron-safe.
+# RUN FROM THE HEAD. Read-only except for scontrol resume / service restarts (reversible).
+#   ansible-playbook playbooks/health-check.yml
+# Exit non-zero if any node needs manual attention (so cron/monitoring can alert).
+- name: Cluster health check + safe auto-remediation
+  hosts: head
+  gather_facts: false
+  vars:
+    repo: "{{ cluster_repo_dir | default('/root/cluster') }}"
+  tasks:
+    - name: Snapshot node states (node, state, reason)
+      ansible.builtin.command: "sinfo -N -h -o '%N|%T|%E'"
+      register: states
+      changed_when: false
+
+    - name: Classify each node
+      ansible.builtin.shell: |
+        set -o pipefail
+        while IFS='|' read -r n s r; do
+          [ -z "$n" ] && continue
+          if ping -c1 -W1 "$n" >/dev/null 2>&1; then reach=yes; else reach=no; fi
+          act=$(printf '%s\t%s\t%s\n' "$s" "$r" "$reach" | python3 {{ repo }}/scripts/health-classify.py --classify)
+          echo "$n $act"
+        done <<< "{{ states.stdout }}"
+      register: actions
+      changed_when: false
+
+    - name: Resume nodes flagged safe-to-resume
+      ansible.builtin.command: "scontrol update nodename={{ item.split(' ')[0] }} state=resume reason=health-check"
+      loop: "{{ actions.stdout_lines | select('search', ' resume$') | list }}"
+      loop_control: { label: "{{ item }}" }
+      changed_when: true
+
+    - name: Restart slurmd on not-responding-but-reachable nodes
+      ansible.builtin.command: "ssh -o BatchMode=yes -o StrictHostKeyChecking=no root@{{ item.split(' ')[0] }} systemctl restart slurmd munge"
+      loop: "{{ actions.stdout_lines | select('search', ' restart$') | list }}"
+      loop_control: { label: "{{ item }}" }
+      changed_when: true
+      failed_when: false
+
+    - name: Collect nodes needing manual attention
+      ansible.builtin.set_fact:
+        needs_attention: "{{ actions.stdout_lines | select('search', ' report$') | map('regex_replace', ' report$', '') | list }}"
+
+    - name: Report unremediated nodes and fail if any
+      ansible.builtin.assert:
+        that: needs_attention | length == 0
+        fail_msg: "Manual attention needed: {{ needs_attention | join(', ') }}"
+        success_msg: "All nodes healthy or auto-remediated."

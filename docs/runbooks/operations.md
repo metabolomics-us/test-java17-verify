@@ -46,3 +46,22 @@ The compute image embeds `munge.key` + BeeGFS `connauthfile` and is served over
 unauthenticated HTTP by Warewulf; known-MACs-only DHCP does not defeat MAC spoofing
 on 192.168.5.0/24. Accepted on the lab-controlled subnet. Hardening path:
 `secure: true` (Warewulf asset keys) in `warewulf.conf` + secrets via per-node overlays.
+
+---
+
+## Automation index (Plan A)
+
+The following Ansible playbooks replace manual procedures. Run all from a workstation
+or the head node (as noted) with the cluster repo and Ansible installed.
+
+| Procedure | Playbook (Ansible-first) | Run from |
+|-----------|--------------------------|----------|
+| Add a compute node / revive node-7 | `ansible-playbook playbooks/add-compute.yml -e node=… -e confirm=yes` | workstation |
+| Remove a compute node | `ansible-playbook playbooks/remove-compute.yml -e node=… -e confirm=yes` | head |
+| Reprovision a node | `ansible-playbook playbooks/reprovision.yml -e node=… -e confirm=yes` | workstation |
+| Add storage capacity | `ansible-playbook playbooks/add-storage.yml -e node=… -e confirm=yes` | workstation+head |
+| Remove storage | `ansible-playbook playbooks/remove-storage.yml -e node=… -e confirm=yes` | head |
+| Health check + auto-resume | `ansible-playbook playbooks/health-check.yml` | head (cron-safe) |
+| Drift detection | `ansible-playbook playbooks/drift-check.yml` | head (cron-safe) |
+
+**From-scratch cluster build:** see `docs/runbooks/tutorial/` for the step-by-step procedure.

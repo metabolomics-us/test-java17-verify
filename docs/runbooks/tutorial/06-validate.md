@@ -1,0 +1,159 @@
+# Step 06: Validate the Cluster
+
+**Run from: head**
+
+With all nodes provisioned and storage up, run the validation suite to confirm the full
+stack is working end-to-end: Slurm scheduling, BeeGFS mounts, MPI multi-node jobs, and
+the automated health check.
+
+## 1. Confirm node count
+
+```bash
+# Run from: head
+sinfo
+```
+
+Expected: 8 compute nodes idle across the three partitions. The head itself is not a
+compute node — sinfo will show exactly 8 nodes, not 11.
+
+```
+PARTITION AVAIL  TIMELIMIT  NODES  STATE NODELIST
+compute*     up   infinite      8   idle kvm-node-[1,3-9]
+mpi          up   infinite      7   idle kvm-node-[1,3-8]
+bigmem       up   infinite      1   idle kvm-node-9
+```
+
+If any nodes are missing or show `down`, resolve them before continuing (see
+`docs/runbooks/operations.md` and `08-repair.md`).
+
+## 2. One-time job output directory setup
+
+Slurm does not create `--output` directories automatically. Create the scratch dir once:
+
+```bash
+# Run from: head
+mkdir -p /scratch/$USER
+```
+
+## 3. Submit the validation jobs
+
+The validation jobs live in `validation/jobs/`. Submit all three:
+
+```bash
+# Run from: head
+
+# Array job — 16 tasks across compute nodes
+sbatch validation/jobs/hello-array.sbatch
+
+# BeeGFS throughput — 4 concurrent streams writing to /scratch
+sbatch validation/jobs/beegfs-throughput.sbatch
+
+# MPI hello world — spans at least 2 nodes
+sbatch validation/jobs/mpi-hello.sbatch
+```
+
+## 4. Monitor and verify job completion
+
+```bash
+# Run from: head
+
+# Watch queue
+watch -n5 squeue
+
+# Check accounting once jobs finish
+sacct -X --format=JobID,JobName,Partition,State,ExitCode | tail -10
+```
+
+All three jobs must complete with `State=COMPLETED` and `ExitCode=0:0`.
+
+### hello-array check
+
+```bash
+# Run from: head
+sacct -j <array-job-id> | grep -c COMPLETED
+# Must be >= 16
+```
+
+### beegfs-throughput check
+
+```bash
+# Run from: head
+# Check the output file for throughput numbers from all 4 streams
+ls /scratch/$USER/beegfs-throughput*.out 2>/dev/null || ls /tmp/beegfs-*.out 2>/dev/null
+# The combined write rate should significantly exceed a single-stream rate (striping works)
+```
+
+If the job fails with `Invalid argument`, `O_DIRECT` is unsupported on this BeeGFS
+client build — edit the sbatch to remove `oflag=direct` from the `dd` command and resubmit.
+
+### mpi-hello check
+
+```bash
+# Run from: head
+cat /scratch/$USER/mpi-hello*.out
+# Must show ranks from at least 2 distinct hostnames, e.g.:
+# Hello from rank 0 of 24 on kvm-node-1
+# Hello from rank 12 of 24 on kvm-node-3
+```
+
+## 5. Run the automated health check
+
+```bash
+# Run from: head
+cd /root/cluster/ansible
+ansible-playbook playbooks/health-check.yml
+```
+
+This playbook snapshots all node states, classifies each one, auto-resumes nodes that
+are safely resumable (e.g. drained with no active jobs), and exits non-zero if any node
+needs manual attention. A clean cluster exits 0 with:
+
+```
+TASK [Report unremediated nodes and fail if any] *******
+ok: [kvm-node-12] => {
+    "msg": "All nodes healthy or auto-remediated."
+}
+```
+
+## 6. Verify BeeGFS HA
+
+This is the no-single-point-of-failure proof. See `docs/runbooks/drills.md` drill #8 for
+the full procedure. Summary:
+
+```bash
+# Run from: head
+
+# Start a long write job
+srun -p compute bash -c 'dd if=/dev/zero of=/scratch/$USER/ha.dat bs=1M count=5000 conv=fsync' &
+
+# While it runs, hard-stop one storage node (from a second terminal on the workstation):
+# ipmitool -I lanplus -H 192.168.40.29 -U <user> -E chassis power off
+
+# The dd job should complete. After bringing node-10 back up:
+beegfs-ctl --listtargets --nodetype=storage --state
+# Node-10's targets show "needs-resync" → self-heal completes within minutes → "Online/Good"
+```
+
+## 7. Check monitoring
+
+Grafana is bound to `192.168.5.31:3000`. Access it via SSH tunnel from your workstation:
+
+```bash
+# Run from: workstation
+ssh -L 3000:192.168.5.31:3000 root@128.120.143.172
+```
+
+Then open `http://localhost:3000` in a browser. See `docs/runbooks/monitoring.md` for
+dashboard descriptions and alert thresholds.
+
+## End state
+
+A fully validated cluster has:
+- All 8 compute nodes idle in `sinfo`.
+- All three validation jobs completed (`sacct` shows COMPLETED).
+- `ansible-playbook playbooks/health-check.yml` exits 0.
+- BeeGFS targets `Online/Good` (`beegfs-ctl --listtargets --state`).
+- Grafana dashboards showing live metrics from all nodes.
+
+The cluster is ready for production use. Proceed to `07-lifecycle.md` for day-2
+operations, or `08-repair.md` for repair procedures.

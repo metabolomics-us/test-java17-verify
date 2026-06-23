@@ -1,0 +1,8 @@
+---
+# Offline harness for _confirm.yml (runs the guard against localhost only).
+- name: Guard test
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.import_tasks: _confirm.yml

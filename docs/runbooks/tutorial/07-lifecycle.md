@@ -1,0 +1,198 @@
+# Step 07: Lifecycle Operations
+
+This step is a reference for the most common day-2 changes: adding and removing compute
+and storage nodes. All operations use the playbooks in `ansible/playbooks/`. For a
+complete reference see `docs/runbooks/operations.md`.
+
+---
+
+## Add a compute node
+
+Use this procedure when adding a brand-new compute node or re-adding one that was removed.
+
+### Prerequisites
+
+1. **Record the MAC.** Get the node's PXE NIC MAC (10G NIC for G7 nodes, `ens2f0`; I350
+   for kvm-node-9, `enp7s0f0`). You can read it from the BIOS or capture it by watching
+   `journalctl -u dnsmasq -f` on the head while the node PXE-attempts.
+
+2. **Add the MAC to inventory/macs.csv.** Add a row with `proposed_provisioning=yes`:
+
+   ```
+   kvm-node-NN,ens2f0,<pxe-mac>,,,up,10000Mb,,yes,new node
+   ```
+
+   Commit the change to the repo on the head:
+
+   ```bash
+   # Run from: head
+   cd /root/cluster
+   git add inventory/macs.csv
+   git commit -m "inventory: add kvm-node-NN MAC"
+   ```
+
+3. **Add the node to slurm.conf.j2.** Edit
+   `ansible/roles/head/templates/slurm.conf.j2` and add the node to the appropriate
+   `NodeName=` line and partition(s). Then apply the head role so slurmctld picks it up:
+
+   ```bash
+   # Run from: head
+   cd /root/cluster/ansible
+   ansible-playbook site.yml --tags head
+   scontrol reconfigure
+   ```
+
+4. **Set BIOS PXE-first.** For G7 nodes: enter RBSU (F9) and move the 10G NIC to
+   boot position 1. For other nodes, consult the BIOS menu.
+
+### Run the playbook
+
+```bash
+# Run from: workstation
+IPMI_USER=<user> IPMI_PASSWORD='<pass>' \
+  ansible-playbook ansible/playbooks/add-compute.yml \
+  -e node=kvm-node-NN -e confirm=yes
+```
+
+The playbook registers the node in Warewulf, sets a one-time PXE boot via IPMI, powers
+the node on, and polls until `sinfo` shows it `idle`.
+
+---
+
+## Remove a compute node
+
+Use this when decommissioning a node or taking it out of service for hardware work.
+
+```bash
+# Run from: head
+cd /root/cluster/ansible
+ansible-playbook playbooks/remove-compute.yml -e node=kvm-node-NN -e confirm=yes
+```
+
+The playbook drains the node in Slurm (waits for running jobs to finish), removes it
+from Warewulf, and powers it off via IPMI. After the playbook completes:
+
+1. Remove or comment out the `NodeName=` entry from `ansible/roles/head/templates/slurm.conf.j2`.
+2. Re-run `ansible-playbook site.yml --tags head` and `scontrol reconfigure`.
+3. Optionally remove the MAC row from `inventory/macs.csv` and commit.
+
+---
+
+## Add a storage node
+
+Use this to expand the storage tier with a third (or fourth) node. Storage nodes must
+be installed first (Rocky 9 via kickstart in `provision/kickstart/storage-node.ks`)
+and reachable by SSH from the head before running the playbook.
+
+### Prerequisites
+
+1. **Add the node to hosts.ini.** Edit `ansible/inventory/hosts.ini` and add the new
+   node under `[storage]`:
+
+   ```ini
+   [storage]
+   kvm-node-10 ansible_host=192.168.5.29 storage_10g_mac=0c:c4:7a:78:a4:b7
+   kvm-node-11 ansible_host=192.168.5.30 storage_10g_mac=0c:c4:7a:7c:35:5d
+   kvm-node-NN ansible_host=192.168.5.XX storage_10g_mac=<mac>
+   ```
+
+2. **Assign BeeGFS target IDs.** New meta and storage targets need unique IDs. The
+   existing targets use IDs 1/2 (meta) and 101/201 (storage). Add the new IDs to
+   `ansible/group_vars/storage.yml` under `beegfs_ids`.
+
+### Run the playbook
+
+```bash
+# Run from: head
+cd /root/cluster/ansible
+ansible-playbook playbooks/add-storage.yml -e node=kvm-node-NN -e confirm=yes
+```
+
+After the playbook completes, buddy-mirror the new targets in pairs:
+
+```bash
+# Run from: head
+beegfs-ctl --addmirrorbuddygroup --automatic --nodetype=storage
+beegfs-ctl --addmirrorbuddygroup --automatic --nodetype=meta
+```
+
+Verify the new targets appear:
+
+```bash
+# Run from: head
+beegfs-ctl --listtargets --nodetype=storage --state
+beegfs-ctl --listmirrorgroups --nodetype=storage
+```
+
+---
+
+## Remove a storage node
+
+Removing a storage node breaks the buddy pair unless the data has been migrated. The
+playbook refuses to proceed if removal would leave a target without a buddy partner,
+unless you explicitly accept the data loss risk:
+
+```bash
+# Run from: head
+cd /root/cluster/ansible
+
+# Safe remove (playbook fails if it would break redundancy):
+ansible-playbook playbooks/remove-storage.yml -e node=kvm-node-NN -e confirm=yes
+
+# Force remove (accepts loss of redundancy — only for decommission after full evacuation):
+ansible-playbook playbooks/remove-storage.yml \
+  -e node=kvm-node-NN -e confirm=yes -e force_lose_redundancy=yes
+```
+
+Before removing a storage node, migrate its data:
+
+```bash
+# Run from: head
+beegfs-ctl --migrate --nodetype=storage --targetid=<target-id> \
+  --migrateFrom=<target-id> --migrateTo=<other-target-id>
+```
+
+After the migration completes and the playbook succeeds, remove the node from
+`ansible/inventory/hosts.ini` and commit.
+
+---
+
+## Add a cluster user
+
+```bash
+# Run from: head
+
+# 1. Add to group_vars
+#    Edit ansible/group_vars/all/main.yml — append to cluster_users list:
+#    - { name: jsmith, uid: 2002, comment: "Jane Smith",
+#        pubkey: "ssh-ed25519 AAAA... jsmith@ucdavis.edu" }
+
+# 2. Apply Ansible (creates account on head + storage, syncs into compute image)
+cd /root/cluster/ansible
+ansible-playbook site.yml
+
+# 3. Reboot compute nodes to pick up the new image
+scontrol reboot nextstate=resume kvm-node-[1,3-9]
+
+# 4. Add Slurm accounting record
+sacctmgr -i add user jsmith Account=fiehnlab
+```
+
+---
+
+## Patch the compute image
+
+The one-image model means patching all compute nodes means editing one chroot:
+
+```bash
+# Run from: head
+
+# Install or update a package in the compute image
+wwctl container exec rocky9 -- dnf -y install <package>
+# Warewulf auto-rebuilds the image after exec
+
+# Rolling reboot (nodes come back idle after each reboot)
+scontrol reboot nextstate=resume kvm-node-[1,3-9]
+```
+
+See `docs/runbooks/operations.md` for the full maintenance model and additional day-2 procedures.

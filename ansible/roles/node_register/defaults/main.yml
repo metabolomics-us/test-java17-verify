@@ -1,0 +1,4 @@
+---
+# Repo root as seen from the head's checkout (handoff.sh clones here).
+cluster_repo_dir: /root/cluster
+warewulf_image_name: rocky9

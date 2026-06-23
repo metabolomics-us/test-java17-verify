@@ -1,0 +1,50 @@
+---
+# add-storage.yml — add a storage node to the BeeGFS tier (additive; no data migration).
+# Kickstart step needs the WORKSTATION (BMC vmedia/PXE); BeeGFS steps run from the head.
+#   1) Add the node to inventory/hosts.ini [storage] with storage_10g_mac=... and commit.
+#   2) ansible-playbook playbooks/add-storage.yml -e node=kvm-node-NN -e confirm=yes
+- name: Confirm
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.import_tasks: _confirm.yml
+
+- name: Render kickstart + converge storage role (head)
+  hosts: head
+  gather_facts: false
+  tasks:
+    - name: Render the per-node kickstart
+      ansible.builtin.command:
+        cmd: ansible-playbook render-kickstarts.yml
+        chdir: "{{ cluster_repo_dir | default('/root/cluster') }}/ansible"
+      changed_when: true
+
+    - name: Reminder — kickstart the node now (workstation)
+      ansible.builtin.debug:
+        msg: >-
+          From the workstation, PXE/vmedia-install {{ node }} (its %pre MAC-guard protects the
+          wrong box). When it's up at its .5 address, press enter to continue the BeeGFS join.
+
+    - name: Wait for the storage node to answer SSH
+      ansible.builtin.wait_for:
+        host: "192.168.5.{{ 19 + (node.split('-')[-1] | int) }}"
+        port: 22
+        timeout: 1200
+
+- name: Converge BeeGFS on the new storage node
+  hosts: head
+  gather_facts: false
+  tasks:
+    - name: Run the storage role on this node
+      ansible.builtin.command:
+        cmd: ansible-playbook site.yml --tags storage --limit {{ node }}
+        chdir: "{{ cluster_repo_dir | default('/root/cluster') }}/ansible"
+      changed_when: true
+
+    - name: Pair new storage targets into a buddy group (automatic)
+      ansible.builtin.command: >-
+        beegfs-ctl --addmirrorbuddygroup --automatic --nodetype=storage --force
+      register: buddy
+      changed_when: "'New buddy group' in buddy.stdout"
+      failed_when: buddy.rc != 0 and 'already' not in buddy.stdout

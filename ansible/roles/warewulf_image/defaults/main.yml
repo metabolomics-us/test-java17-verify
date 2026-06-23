@@ -1,0 +1,3 @@
+---
+cluster_repo_dir: /root/cluster
+warewulf_image_name: rocky9

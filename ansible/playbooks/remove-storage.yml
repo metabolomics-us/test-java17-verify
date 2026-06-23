@@ -1,0 +1,31 @@
+---
+# remove-storage.yml — remove a storage node. RUN FROM THE HEAD. Destructive to the filesystem
+# if redundancy is lost — guarded. BeeGFS has no online target-remove; this drains + reports.
+#   ansible-playbook playbooks/remove-storage.yml -e node=kvm-node-NN -e confirm=yes
+- name: Confirm
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.import_tasks: _confirm.yml
+
+- name: Redundancy guard + drain (head)
+  hosts: head
+  gather_facts: false
+  tasks:
+    - name: Refuse if removing this node would break buddy-group redundancy
+      ansible.builtin.assert:
+        that: (groups['storage'] | length) > 2
+        fail_msg: >-
+          Removing {{ node }} would leave fewer than 2 storage nodes — buddy mirroring needs a
+          pair. Add a replacement first (add-storage.yml) or accept data-loss and re-run with
+          -e force_lose_redundancy=yes.
+        success_msg: "Redundancy preserved after removing {{ node }}."
+      when: not (force_lose_redundancy | default(false) | bool)
+
+    - name: Report manual BeeGFS target-removal steps
+      ansible.builtin.debug:
+        msg: >-
+          BeeGFS has no online storage-target removal. To retire {{ node }}: migrate data off its
+          targets (beegfs-ctl --migrate), remove its buddy group, then deregister. See
+          docs/runbooks/operations.md. Then drop it from inventory [storage] and commit.

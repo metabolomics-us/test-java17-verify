@@ -1,0 +1,45 @@
+---
+# remove-compute.yml — cleanly remove a compute node.
+# RUN FROM THE HEAD (cluster-internal; no IPMI needed). Destructive to scheduling state.
+#   ansible-playbook playbooks/remove-compute.yml -e node=kvm-node-7 -e confirm=yes
+- name: Confirm
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.import_tasks: _confirm.yml
+
+- name: Drain + deregister (head)
+  hosts: head
+  gather_facts: false
+  tasks:
+    - name: Drain the node
+      ansible.builtin.command: >-
+        scontrol update nodename={{ node }} state=drain reason="remove-compute {{ node }}"
+      changed_when: true
+
+    - name: Wait for running jobs to clear (best effort, 10 min)
+      ansible.builtin.shell: "squeue -h -w {{ node }} -t running | wc -l"
+      register: jobs
+      until: jobs.stdout | trim == '0'
+      retries: 40
+      delay: 15
+      changed_when: false
+      failed_when: false
+
+    - name: Delete the node from Warewulf
+      ansible.builtin.command: "wwctl node delete {{ node }} --yes"
+      register: del
+      changed_when: "'deleted' in del.stdout"
+      failed_when: del.rc != 0 and 'not found' not in del.stderr
+
+    - name: Rebuild overlays
+      ansible.builtin.command: wwctl overlay build
+      changed_when: true
+
+    - name: Reminder — remove from slurm.conf.j2 + reconfigure
+      ansible.builtin.debug:
+        msg: >-
+          Remove {{ node }} from roles/head/templates/slurm.conf.j2 (NodeName + partitions) and
+          flip its inventory/macs.csv row to proposed_provisioning=no; commit, then
+          'ansible-playbook site.yml --tags head && scontrol reconfigure'.

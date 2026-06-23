@@ -1,0 +1,14 @@
+---
+# Importable guard. Any destructive playbook imports this FIRST. Requires:
+#   -e confirm=yes  and  -e node=kvm-node-N
+- name: Require explicit confirmation
+  ansible.builtin.assert:
+    that: (confirm | default('')) == 'yes'
+    fail_msg: "Refusing destructive action. Re-run with -e confirm=yes."
+    quiet: true
+
+- name: Validate node name
+  ansible.builtin.assert:
+    that: (node | default('')) is match('^kvm-node-[0-9]+$')
+    fail_msg: "Set -e node=kvm-node-N (got: '{{ node | default('') }}')."
+    quiet: true

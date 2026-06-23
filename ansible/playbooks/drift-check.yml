@@ -1,0 +1,40 @@
+---
+# drift-check.yml — report config/image drift vs the repo. RUN FROM THE HEAD. Read-only.
+#   ansible-playbook playbooks/drift-check.yml
+# Reports only; never remediates. Pair with cron + the monitoring stack.
+- name: Detect drift (report-only)
+  hosts: head
+  gather_facts: false
+  vars:
+    repo: "{{ cluster_repo_dir | default('/root/cluster') }}"
+  tasks:
+    - name: Dry-run converge in check+diff mode (head + storage)
+      ansible.builtin.command:
+        cmd: ansible-playbook site.yml --check --diff --tags head,storage,common,monitoring
+        chdir: "{{ repo }}/ansible"
+      register: drift
+      changed_when: false
+      failed_when: false
+
+    - name: Show would-change summary
+      ansible.builtin.debug:
+        msg: "{{ drift.stdout_lines | select('search', 'changed=[1-9]') | list | default(['no config drift']) }}"
+
+    - name: Compare the built golden image against a recorded checksum (if present)
+      ansible.builtin.shell: |
+        set -o pipefail
+        img=/srv/warewulf/chroots/{{ warewulf_image_name | default('rocky9') }}/rootfs
+        rec={{ repo }}/.image-manifest.sha256
+        if [ -f "$rec" ]; then
+          cur=$(find "$img" -xdev -type f -printf '%P %s\n' 2>/dev/null | sort | sha256sum | awk '{print $1}')
+          want=$(cat "$rec")
+          [ "$cur" = "$want" ] && echo "image: MATCH" || echo "image: DRIFT (current $cur != recorded $want)"
+        else
+          echo "image: no manifest recorded (skip)"
+        fi
+      register: imgdrift
+      changed_when: false
+
+    - name: Image drift result
+      ansible.builtin.debug:
+        msg: "{{ imgdrift.stdout }}"

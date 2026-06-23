@@ -1,0 +1,27 @@
+---
+- name: Assert munge key + beegfs connauth exist (head role must run first)
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: img_prereq
+  loop:
+    - /etc/munge/munge.key
+    - /etc/beegfs/connauthfile
+  tags: [image]
+
+- name: Fail early if image prerequisites missing
+  ansible.builtin.assert:
+    that: img_prereq.results | map(attribute='stat.exists') | min
+    fail_msg: "Run the head role first (munge.key / connauthfile must exist before building the image)."
+  tags: [image]
+
+- name: Build the golden compute image
+  ansible.builtin.command:
+    cmd: ./scripts/ww-build-image.sh
+    chdir: "{{ cluster_repo_dir }}"
+  environment:
+    HEAD_IP: "{{ head_ip }}"
+    DNS: "{{ cluster_dns | join(' ') }}"
+    IMAGE: "{{ warewulf_image_name }}"
+  register: build
+  changed_when: build.rc == 0
+  tags: [image]

@@ -1,0 +1,25 @@
+---
+# Phase 0c: preflight gate, run ON the head after handoff.sh. Re-asserts the
+# preflight inputs early so a missing value fails in seconds, not mid-build.
+#   ansible-playbook playbooks/bootstrap-head.yml
+- name: Head bootstrap preflight
+  hosts: head
+  gather_facts: false
+  tasks:
+    - name: Required preflight inputs are filled
+      ansible.builtin.assert:
+        that:
+          - (cluster_gateway | default('')) | length > 0
+          - (cluster_dns | default([])) | length > 0
+          - (head_ip | default('')) | length > 0
+        fail_msg: "Fill cluster_gateway / cluster_dns / head_ip in group_vars/all/main.yml (preflight)."
+
+    - name: inventory/macs.csv present in the checkout
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/../../inventory/macs.csv"
+      register: macs
+
+    - name: Fail if macs.csv missing
+      ansible.builtin.assert:
+        that: macs.stat.exists
+        fail_msg: "inventory/macs.csv missing from the checkout."

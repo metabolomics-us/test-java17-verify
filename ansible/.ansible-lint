@@ -1,0 +1,11 @@
+---
+# Pragmatic profile: this repo is infra glue, not a published collection.
+profile: basic
+exclude_paths:
+  - .git/
+skip_list:
+  - var-naming[no-role-prefix]   # shared cluster_* vars are intentionally global
+  - command-instead-of-shell     # wwctl/ipmitool wrappers need shell semantics
+  - no-changed-when              # thin command shims set changed_when explicitly where it matters
+warn_list:
+  - experimental
