@@ -23,26 +23,34 @@ The head BMC is a Supermicro IPMI 2.0 unit. Power control and SOL are driven by
 
 ## Phase 0a: Install Rocky 9 on the head
 
-`install-head.sh` handles power control and prints the manual virtual media step it
-cannot perform headlessly. Run it with IPMI credentials in the environment — they are
-never stored in any file:
+`install-head.sh` does three things: it **serves the kickstart** so anaconda can fetch it (a
+stock ISO carries none — without this anaconda drops to the interactive graphical installer),
+prints the **manual virtual-media** step it cannot perform headlessly, and sets one-time CD boot
++ power-cycles the head. Run it with IPMI credentials in the environment — never stored in any file:
 
 ```bash
 # Run from: workstation
 IPMI_USER=<user> \
 IPMI_PASSWORD='<pass>' \
-ISO=/path/to/Rocky-9-x86_64-dvd.iso \
+ISO=/path/to/Rocky-9-x86_64-minimal.iso \
 SMCIPMITOOL=/opt/smcipmitool/SMCIPMITool \
 ./bootstrap/install-head.sh
 ```
 
-The script will print a manual step like:
+The **minimal ISO is sufficient** — the head kickstart does a network install (packages come from
+`dl.rockylinux.org`), so the ISO only has to provide the installer. By default the script serves
+the kickstart over HTTP on the workstation's `192.168.5.x` (cluster-fabric) address — which the head
+can reach during install — and prints the exact `inst.ks=` line to add at the GRUB menu. Its output
+looks like:
 
 ```
-Step 1 (manual — ipmitool cannot mount ISOs on this BMC):
-  Attach virtual media with SMCIPMITool:
-    /opt/smcipmitool/SMCIPMITool 192.168.40.31 "<user>" '<pass>' wsiso mount "/path/to/Rocky-9.iso"
-  ...or via the web iKVM HTML5 console at https://192.168.40.31/ (Virtual Media > attach the ISO).
+Serving kickstart at http://192.168.5.130:8000/head-kvm-node-12.ks (http server pid 12345)
+
+AT THE GRUB MENU: ... append:  inst.ks=http://192.168.5.130:8000/head-kvm-node-12.ks ip=dhcp
+
+Step 1 (manual — this ATEN BMC can't script virtual media): attach the ISO as a virtual CD:
+    SMCIPMITool 192.168.40.31 "<user>" '<pass>' wsiso mount "/path/to/Rocky-9.iso"
+  ...or via web iKVM at https://192.168.40.31/ (Virtual Media > attach the ISO).
 ```
 
 Complete the virtual media attach **before** the node tries to boot from it. The script
@@ -63,6 +71,31 @@ Open a browser on your workstation at `https://192.168.40.31/`. Accept the self-
 certificate, log in with your IPMI credentials, navigate to **Remote Control → iKVM/HTML5**
 to open the console, then use **Virtual Media → CD-ROM Image** to attach the ISO file.
 The iKVM console also lets you watch the install graphically.
+
+### Feed anaconda the kickstart
+
+A stock Rocky ISO carries no kickstart, so anaconda boots straight into the **graphical
+installer**. To run unattended you must point it at the kickstart `install-head.sh` is serving.
+After the head boots the virtual CD, at the **GRUB menu**:
+
+1. Highlight **"Install Rocky Linux 9"** and press **`e`** to edit.
+2. Append to the line starting with `linux` (or `linuxefi`) — use the exact URL the script printed
+   (its `192.168.5.x` address):
+
+   ```
+   inst.ks=http://192.168.5.130:8000/head-kvm-node-12.ks ip=dhcp
+   ```
+
+3. Press **Ctrl-X** (or F10) to boot. anaconda fetches the kickstart and installs unattended.
+
+**Fully unattended (no GRUB edit):** run the script with `EMBED=1` to bake the kickstart into a
+copy of the ISO with `mkksiso` (needs `dnf install lorax`), then mount the generated
+`*-ks-kvm-node-12.iso` instead of the stock ISO — the install then needs no boot-time arguments.
+
+> **If you land in the graphical installer, the kickstart was not delivered.** Recheck the
+> `inst.ks=` URL is reachable from the head (`curl` it from another `.5` host) and that you edited
+> the correct boot entry. Stop the HTTP server once packages start downloading:
+> `pkill -f 'http.server 8000'`.
 
 ## Watch the installation over SOL
 
