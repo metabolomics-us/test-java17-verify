@@ -14,8 +14,9 @@
 #   GATEWAY=<cluster gw> ./scripts/ww-register-nodes.sh
 # Env: CSV=inventory/macs.csv  EXCLUDE="kvm-node-10 kvm-node-11 kvm-node-12"
 #      IMAGE=rocky9  DRY_RUN=1 (print wwctl commands instead of executing)
-# Re-running: `wwctl node add` errors on an already-registered node (set -e aborts).
-# Remove first (`wwctl node delete <name>`) or set EXCLUDE to skip done nodes.
+# Idempotent: an already-registered node is skipped on the `add` (the `set` steps still reapply
+# config), so re-running — including a head re-converge — is safe. To change a node's PXE MAC,
+# `wwctl node delete <name>` first (or use playbooks/add-compute.yml).
 set -euo pipefail
 
 CSV="${CSV:-inventory/macs.csv}"
@@ -57,9 +58,16 @@ for line in "${rows[@]}"; do
   [[ $n =~ ^[0-9]+$ ]] || { echo "WARN: cannot derive IP for $node — unexpected name format" >&2; continue; }
   ip="192.168.5.$((19 + n))"
 
-  run wwctl node add "$node" \
-    --ipaddr "$ip" --hwaddr "$pxe_mac" --netdev "$nic" \
-    --netmask "$NETMASK" --gateway "$GATEWAY"
+  # Idempotent: only add a node that isn't registered yet — re-runs (e.g. a head re-converge)
+  # must not abort with "nodename already exists". The node set steps below still reapply config.
+  # (If a node's PXE MAC changed, `wwctl node delete` it first, or use playbooks/add-compute.yml.)
+  if wwctl node list "$node" >/dev/null 2>&1; then
+    echo "  $node already registered — skipping add" >&2
+  else
+    run wwctl node add "$node" \
+      --ipaddr "$ip" --hwaddr "$pxe_mac" --netdev "$nic" \
+      --netmask "$NETMASK" --gateway "$GATEWAY"
+  fi
 
   # Runtime NIC uses DHCP — the cluster DHCP server reserves the IP by MAC, so the node
   # still comes up on its assigned .5 address. The registered --ipaddr above is kept so the

@@ -55,6 +55,7 @@ else
 fi
 
 # 5. Collections + preflight syntax check
-hssh "cd '$DEST/ansible' && ansible-galaxy install -r requirements.yml"
+# retry: galaxy.ansible.com downloads occasionally hit a transient DNS/uplink blip on the head.
+hssh "cd '$DEST/ansible' && for t in 1 2 3 4 5; do ansible-galaxy install -r requirements.yml && break || { echo \"galaxy retry \$t\"; sleep 5; }; done"
 hssh "cd '$DEST/ansible' && ansible-playbook playbooks/bootstrap-head.yml --syntax-check"
 echo "Control node is now the head ($HEAD), repo at $DEST (mode=$SRC_MODE). Next: run site.yml (tutorial 03)." >&2
