@@ -1,4 +1,7 @@
-# Step 05: Provision Storage Nodes
+# Step 04: Provision Storage Nodes
+
+> **Storage is provisioned before compute** so the BeeGFS tier is ready when compute nodes boot
+> and mount it as clients (step 05).
 
 **Run from: head**
 
@@ -207,7 +210,7 @@ mount | grep beegfs
 ls /home /scratch /opt/ohpc/pub
 ```
 
-On a compute node (once step 04 is complete):
+Later, once compute nodes are provisioned (step 05), verify the client mount from one:
 
 ```bash
 # Run from: head
@@ -236,4 +239,5 @@ See `07-lifecycle.md` for the full new-storage-node procedure.
 - `/mnt/beegfs` mounted on the head; `/home`, `/scratch`, `/opt/ohpc/pub` accessible.
 - Target states `Online/Good` in `beegfs-ctl --listtargets --state`.
 
-Proceed to `06-validate.md` to run the full validation suite.
+Proceed to `05-provision-compute.md` to PXE-boot the compute nodes — the storage tier is now up,
+so each node mounts BeeGFS on boot.

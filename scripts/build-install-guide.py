@@ -24,15 +24,15 @@ STEPS = [
     ("01", "Prerequisites",         "workstation", "ws"),
     ("02", "Bootstrap the Head",    "workstation", "ws"),
     ("03", "Converge the Head",     "head", "head"),
-    ("04", "Provision Compute",     "workstation + head", "ws"),
-    ("05", "Provision Storage",     "head + workstation", "head"),
+    ("04", "Provision Storage",     "head + workstation", "head"),
+    ("05", "Provision Compute",     "workstation + head", "ws"),
     ("06", "Validate the Cluster",  "head", "head"),
     ("07", "Lifecycle Operations",  "reference", "ref"),
     ("08", "Repair & Health",       "head / workstation", "head"),
 ]
 FILES = {
     "00": "00-overview.md", "01": "01-prerequisites.md", "02": "02-bootstrap-head.md",
-    "03": "03-converge.md", "04": "04-provision-compute.md", "05": "05-provision-storage.md",
+    "03": "03-converge.md", "04": "04-provision-storage.md", "05": "05-provision-compute.md",
     "06": "06-validate.md", "07": "07-lifecycle.md", "08": "08-repair.md",
 }
 

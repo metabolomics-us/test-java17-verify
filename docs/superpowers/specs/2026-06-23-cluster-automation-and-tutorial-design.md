@@ -163,8 +163,8 @@ docs/runbooks/tutorial/
   01-prerequisites.md   # workstation tooling, vault, preflight inputs, inventory/macs.csv
   02-bootstrap-head.md  # Phase 0: IPMI vmedia → head kickstart → handoff (NO Redfish; SMCIPMITool/iKVM)
   03-converge.md        # Phase 1: site.yml (head/image/register/storage/monitoring)
-  04-provision-compute.md  # add-compute per node (incl. node-7 revival) → 8 idle nodes
-  05-provision-storage.md  # node-10/11 BeeGFS + buddy mirror
+  04-provision-storage.md  # node-10/11 BeeGFS + buddy mirror (before compute, so clients can mount)
+  05-provision-compute.md  # add-compute per node (incl. node-7 revival) → 8 idle nodes
   06-validate.md        # sinfo, BeeGFS throughput sbatch, MPI hello, end-to-end job
   07-lifecycle.md       # add/remove compute & storage (day-2)
   08-repair.md          # reprovision, health-check, drift-check; common failure modes
@@ -194,8 +194,9 @@ Co-executed live; destructive; operator in the loop:
 2. Operator/physical: rack power, set BIOS PXE/IPL order on G7s, confirm node-7 cabling.
 3. Claude drives every automatable command (IPMI vmedia/power, `ansible-playbook`, `sinfo`
    polling) and verifies each phase's success criteria before advancing.
-4. Order: Phase 0 → converge → compute (8 nodes incl. node-7) → storage → validate, checking off
-   the smoke tests. Pause at every irreversible action.
+4. Order: Phase 0 → converge → storage → compute (8 nodes incl. node-7) → validate, checking off
+   the smoke tests. Storage precedes compute so the BeeGFS tier is up when compute nodes mount it.
+   Pause at every irreversible action.
 
 ## Out of scope
 

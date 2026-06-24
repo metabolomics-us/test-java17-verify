@@ -21,7 +21,7 @@ validated, production-ready state. It complements the reference documentation in
 | kvm-node-4 | compute | 192.168.5.23 | HP G7 compute |
 | kvm-node-5 | compute | 192.168.5.24 | HP G7 compute |
 | kvm-node-6 | compute | 192.168.5.25 | HP G7 compute |
-| kvm-node-7 | compute | 192.168.5.26 | HP G7 compute (revival — see step 04) |
+| kvm-node-7 | compute | 192.168.5.26 | HP G7 compute (revival — see step 05) |
 | kvm-node-8 | compute | 192.168.5.27 | HP G7 compute |
 | kvm-node-9 | compute | 192.168.5.28 | Fat compute: 252 GB RAM, 3.6 TB SSD |
 
@@ -58,8 +58,8 @@ in order through steps 02–08.
 | 01 | 01-prerequisites.md | workstation |
 | 02 | 02-bootstrap-head.md | workstation |
 | 03 | 03-converge.md | head |
-| 04 | 04-provision-compute.md | workstation |
-| 05 | 05-provision-storage.md | head |
+| 04 | 04-provision-storage.md | head + workstation |
+| 05 | 05-provision-compute.md | workstation + head |
 | 06 | 06-validate.md | head |
 | 07 | 07-lifecycle.md | reference |
 | 08 | 08-repair.md | head / workstation |

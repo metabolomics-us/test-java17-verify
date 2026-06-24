@@ -177,8 +177,8 @@ a:focus-visible,.idx-row:focus-visible{outline:2px solid var(--accent);outline-o
 <a class="idx-row" href="#step-01" data-step="01"><span class="idx-num">01</span><span class="idx-title">Prerequisites</span><span class="idx-where p-ws">workstation</span></a>
 <a class="idx-row" href="#step-02" data-step="02"><span class="idx-num">02</span><span class="idx-title">Bootstrap the Head</span><span class="idx-where p-ws">workstation</span></a>
 <a class="idx-row" href="#step-03" data-step="03"><span class="idx-num">03</span><span class="idx-title">Converge the Head</span><span class="idx-where p-head">head</span></a>
-<a class="idx-row" href="#step-04" data-step="04"><span class="idx-num">04</span><span class="idx-title">Provision Compute</span><span class="idx-where p-ws">workstation + head</span></a>
-<a class="idx-row" href="#step-05" data-step="05"><span class="idx-num">05</span><span class="idx-title">Provision Storage</span><span class="idx-where p-head">head + workstation</span></a>
+<a class="idx-row" href="#step-04" data-step="04"><span class="idx-num">04</span><span class="idx-title">Provision Storage</span><span class="idx-where p-head">head + workstation</span></a>
+<a class="idx-row" href="#step-05" data-step="05"><span class="idx-num">05</span><span class="idx-title">Provision Compute</span><span class="idx-where p-ws">workstation + head</span></a>
 <a class="idx-row" href="#step-06" data-step="06"><span class="idx-num">06</span><span class="idx-title">Validate the Cluster</span><span class="idx-where p-head">head</span></a>
 <a class="idx-row" href="#step-07" data-step="07"><span class="idx-num">07</span><span class="idx-title">Lifecycle Operations</span><span class="idx-where p-ref">reference</span></a>
 <a class="idx-row" href="#step-08" data-step="08"><span class="idx-num">08</span><span class="idx-title">Repair & Health</span><span class="idx-where p-head">head / workstation</span></a></nav>
@@ -254,7 +254,7 @@ installation guide. Regenerate it after editing any step with
 <td>kvm-node-7</td>
 <td>compute</td>
 <td>192.168.5.26</td>
-<td>HP G7 compute (revival — see step 04)</td>
+<td>HP G7 compute (revival — see step 05)</td>
 </tr>
 <tr>
 <td>kvm-node-8</td>
@@ -318,13 +318,13 @@ in order through steps 02–08.</p>
 </tr>
 <tr>
 <td>04</td>
-<td>04-provision-compute.md</td>
-<td>workstation</td>
+<td>04-provision-storage.md</td>
+<td>head + workstation</td>
 </tr>
 <tr>
 <td>05</td>
-<td>05-provision-storage.md</td>
-<td>head</td>
+<td>05-provision-compute.md</td>
+<td>workstation + head</td>
 </tr>
 <tr>
 <td>06</td>
@@ -769,7 +769,7 @@ ansible-playbook site.yml
 <tr>
 <td><code>storage</code></td>
 <td>storage</td>
-<td>BeeGFS meta+storage daemons on kvm-node-10/11 (run separately in step 05)</td>
+<td>BeeGFS meta+storage daemons on kvm-node-10/11 (run separately in step 04)</td>
 </tr>
 <tr>
 <td><code>monitoring</code></td>
@@ -832,108 +832,16 @@ that node and re-run <code>ansible-playbook site.yml --tags register</code>.</p>
 <ul>
 <li>Full head control plane running: Warewulf, slurmctld, slurmdbd, munge, dnsmasq, beegfs-mgmtd.</li>
 <li>Compute image built and stored in Warewulf.</li>
-<li>All 8 compute nodes registered by MAC (they will appear in <code>sinfo</code> once PXE-booted in step 04).</li>
+<li>All 8 compute nodes registered by MAC (they will appear in <code>sinfo</code> once PXE-booted in step 05).</li>
 <li>Monitoring stack running (Grafana on <code>192.168.5.31:3000</code>, accessible via SSH tunnel — see <code>docs/runbooks/monitoring.md</code>).</li>
-<li>Storage nodes not yet converged — that is step 05.</li>
+<li>Storage nodes not yet converged — that is step 04 (provisioned before compute).</li>
 </ul>
-<p>Proceed to <code>04-provision-compute.md</code> to PXE-boot the compute nodes.</p></div></section>
-<section class="step" id="step-04"><header class="step-head"><div class="step-no">04</div><div class="step-meta"><h2>Provision Compute</h2><span class="where p-ws">workstation + head</span></div></header><div class="prose"><p><strong>Run from: workstation</strong> (IPMI power control) and <strong>head</strong> (status verification)</p>
-<p>This step PXE-boots all eight compute nodes into the Warewulf golden image. Each node
-is brought in one at a time via <code>playbooks/add-compute.yml</code>, which registers the node
-in Warewulf, sets a one-time PXE boot via IPMI, powers the node on, and waits for it
-to appear idle in Slurm.</p>
-<h2>Prerequisites</h2>
-<ul>
-<li>Step 03 complete: head converged, compute image built, all node MACs registered in Warewulf.</li>
-<li><code>inventory/macs.csv</code> has a <code>proposed_provisioning=yes</code> row for each node.</li>
-<li>IPMI credentials in environment (not stored): <code>IPMI_USER</code> and <code>IPMI_PASSWORD</code>.</li>
-<li>For G7 nodes (1,3,4,5,6,7,8): BIOS set to PXE-first on the 10G NIC (<code>ens2f0</code>).
-  G7 BIOS path: POST → <strong>F9 (RBSU)</strong> → Standard Boot Order → move "Embedded FlexibleLOM 1 Port 1" or
-  the 10G NIC entry to position 1, disk to position 2. Save and exit.</li>
-</ul>
-<h2>BIOS PXE order for HP G7 nodes</h2>
-<p>For each G7 node (kvm-node-1,3,4,5,6,7,8), set PXE-first via RBSU before running the playbook:</p>
-<ol>
-<li>IPMI power on: <code>ipmitool -I lanplus -H 192.168.40.&lt;19+N&gt; -U &lt;user&gt; -E chassis power on</code></li>
-<li>Immediately open SOL: <code>ipmitool -I lanplus -H 192.168.40.&lt;19+N&gt; -U &lt;user&gt; -E sol activate</code></li>
-<li>When the HP logo appears press <strong>F9</strong> to enter RBSU.</li>
-<li>Navigate to <strong>Standard Boot Order (IPL)</strong> and move the 10G NIC to position 1.</li>
-<li>Save and power off. The <code>add-compute.yml</code> playbook will power it on correctly.</li>
-</ol>
-<p>For kvm-node-9 (Supermicro fat node): BIOS → Boot → set PXE on <code>enp7s0f0</code> (I350 first port) first.</p>
-<h2>Add each compute node</h2>
-<p>Run <code>add-compute.yml</code> for each node. Pass IPMI credentials in the environment; they are
-never stored:</p>
-<pre><code class="language-bash"># Run from: workstation
-# Repeat for each node: N = 1, 3, 4, 5, 6, 7, 8, 9
-
-IPMI_USER=&lt;user&gt; IPMI_PASSWORD='&lt;pass&gt;' \
-  ansible-playbook ansible/playbooks/add-compute.yml \
-  -e node=kvm-node-1 -e confirm=yes
-</code></pre>
-<p>The playbook:
-1. Asserts the node's PXE MAC is present in <code>inventory/macs.csv</code> with <code>proposed_provisioning=yes</code>.
-2. Runs <code>ansible-playbook site.yml --tags register</code> on the head to ensure the node is in Warewulf.
-3. Sets a one-time PXE boot via IPMI: <code>ipmitool ... chassis bootdev pxe</code>.
-4. Powers the node on.
-5. Polls <code>sinfo</code> until the node appears <code>idle</code> (up to 15 minutes, checking every 15 seconds).</p>
-<p>Run all eight nodes (you can overlap them — each takes ~5 minutes to boot and register):</p>
-<pre><code class="language-bash"># Run from: workstation
-for N in 1 3 4 5 6 7 8 9; do
-  IPMI_USER=&lt;user&gt; IPMI_PASSWORD='&lt;pass&gt;' \
-    ansible-playbook ansible/playbooks/add-compute.yml \
-    -e node=kvm-node-${N} -e confirm=yes
-done
-</code></pre>
-<h2>node-7 revival</h2>
-<p>kvm-node-7 rejoins the cluster for the first time after being offline. Its PXE MAC
-(fabric NIC <code>ens2f0</code>, assigned IP <code>192.168.5.26</code>) is already recorded in <code>inventory/macs.csv</code>
-as of PR #33 — no additional MAC registration is needed.</p>
-<p>For node-7 specifically:
-1. Confirm <code>macs.csv</code> has a row with <code>node=kvm-node-7</code>, <code>proposed_provisioning=yes</code>, and the PXE MAC filled in.
-2. Check its BIOS boot order (G7 RBSU, same procedure as above): 10G NIC (<code>ens2f0</code>) must be first.
-3. The node's IPMI BMC is at <code>192.168.40.26</code> (formula: 19 + 7 = 26).
-4. Run the playbook:</p>
-<pre><code class="language-bash"># Run from: workstation
-IPMI_USER=&lt;user&gt; IPMI_PASSWORD='&lt;pass&gt;' \
-  ansible-playbook ansible/playbooks/add-compute.yml \
-  -e node=kvm-node-7 -e confirm=yes
-</code></pre>
-<p>The playbook will PXE-boot node-7 into the golden image. Because it is stateless
-(Warewulf tmpfs root), there is no OS migration — it boots fresh like every other
-compute node. The local NVMe is initialized by the ignition overlay to 16 GiB swap
-plus <code>/scratch/local</code>.</p>
-<h2>Verify all compute nodes are idle</h2>
-<p>Once all eight nodes have been added, confirm from the head:</p>
-<pre><code class="language-bash"># Run from: head
-sinfo
-</code></pre>
-<p>Expected output: all eight compute nodes showing <code>idle</code> in the <code>compute</code> partition.
-Example:</p>
-<pre><code>PARTITION AVAIL  TIMELIMIT  NODES  STATE NODELIST
-compute*     up   infinite      8   idle kvm-node-[1,3-9]
-mpi          up   infinite      7   idle kvm-node-[1,3-8]
-bigmem       up   infinite      1   idle kvm-node-9
-</code></pre>
-<p>If a node shows <code>down</code> or <code>drain</code> rather than <code>idle</code>, check:</p>
-<pre><code class="language-bash"># Run from: head
-sinfo -N -l    # shows reason field
-journalctl -u dnsmasq -f    # watch for PXE activity
-wwctl node list kvm-node-N    # confirm MAC registration
-</code></pre>
-<h2>Troubleshooting</h2>
-<p><strong>Node PXE-boots but gets no image (iPXE error "no filename"):</strong>
-The MAC may not be registered in Warewulf. Run <code>wwctl node list -a</code> and confirm the node
-appears. If missing, re-run <code>ansible-playbook site.yml --tags register</code> on the head, then
-retry the <code>add-compute.yml</code> playbook.</p>
-<p><strong>Node boots old local OS instead of PXE:</strong>
-BIOS boot order is wrong — the disk is higher priority than the NIC. Enter RBSU (F9 on G7)
-and move the 10G NIC to position 1.</p>
-<p><strong>Slurm shows the node <code>down</code> after it boots:</strong>
-The node booted successfully but slurmd could not contact slurmctld. Check that the head's
-munge service is active (<code>systemctl is-active munge</code> on the head) and that the head's
-<code>192.168.5.31</code> IP is reachable from the compute node.</p></div></section>
-<section class="step" id="step-05"><header class="step-head"><div class="step-no">05</div><div class="step-meta"><h2>Provision Storage</h2><span class="where p-head">head + workstation</span></div></header><div class="prose"><p>This step brings up the BeeGFS storage tier: kvm-node-10 and kvm-node-11, buddy-mirrored
+<p>Proceed to <code>04-provision-storage.md</code> to bring up the BeeGFS storage tier.</p></div></section>
+<section class="step" id="step-04"><header class="step-head"><div class="step-no">04</div><div class="step-meta"><h2>Provision Storage</h2><span class="where p-head">head + workstation</span></div></header><div class="prose"><blockquote>
+<p><strong>Storage is provisioned before compute</strong> so the BeeGFS tier is ready when compute nodes boot
+and mount it as clients (step 05).</p>
+</blockquote>
+<p>This step brings up the BeeGFS storage tier: kvm-node-10 and kvm-node-11, buddy-mirrored
 for HA. Both nodes are in <code>ansible/inventory/hosts.ini</code> under <code>[storage]</code>.</p>
 <p><strong>Two entry points:</strong>
 - <strong>From-scratch build (bare metal):</strong> the storage nodes have no OS yet. Run <strong>section 0
@@ -1114,7 +1022,7 @@ beegfs-ctl --getentryinfo /mnt/beegfs
 mount | grep beegfs
 ls /home /scratch /opt/ohpc/pub
 </code></pre>
-<p>On a compute node (once step 04 is complete):</p>
+<p>Later, once compute nodes are provisioned (step 05), verify the client mount from one:</p>
 <pre><code class="language-bash"># Run from: head
 srun -N1 mount | grep beegfs
 srun -N1 ls /scratch
@@ -1135,7 +1043,107 @@ ansible-playbook playbooks/add-storage.yml -e node=kvm-node-NN -e confirm=yes
 <li><code>/mnt/beegfs</code> mounted on the head; <code>/home</code>, <code>/scratch</code>, <code>/opt/ohpc/pub</code> accessible.</li>
 <li>Target states <code>Online/Good</code> in <code>beegfs-ctl --listtargets --state</code>.</li>
 </ul>
-<p>Proceed to <code>06-validate.md</code> to run the full validation suite.</p></div></section>
+<p>Proceed to <code>05-provision-compute.md</code> to PXE-boot the compute nodes — the storage tier is now up,
+so each node mounts BeeGFS on boot.</p></div></section>
+<section class="step" id="step-05"><header class="step-head"><div class="step-no">05</div><div class="step-meta"><h2>Provision Compute</h2><span class="where p-ws">workstation + head</span></div></header><div class="prose"><p><strong>Run from: workstation</strong> (IPMI power control) and <strong>head</strong> (status verification)</p>
+<p>This step PXE-boots all eight compute nodes into the Warewulf golden image. Each node
+is brought in one at a time via <code>playbooks/add-compute.yml</code>, which registers the node
+in Warewulf, sets a one-time PXE boot via IPMI, powers the node on, and waits for it
+to appear idle in Slurm.</p>
+<h2>Prerequisites</h2>
+<ul>
+<li>Steps 03–04 complete: head converged, compute image built + MACs registered, <strong>and the storage
+  tier (step 04) is up</strong> — so each node mounts BeeGFS on boot rather than coming up without <code>/scratch</code>.</li>
+<li><code>inventory/macs.csv</code> has a <code>proposed_provisioning=yes</code> row for each node.</li>
+<li>IPMI credentials in environment (not stored): <code>IPMI_USER</code> and <code>IPMI_PASSWORD</code>.</li>
+<li>For G7 nodes (1,3,4,5,6,7,8): BIOS set to PXE-first on the 10G NIC (<code>ens2f0</code>).
+  G7 BIOS path: POST → <strong>F9 (RBSU)</strong> → Standard Boot Order → move "Embedded FlexibleLOM 1 Port 1" or
+  the 10G NIC entry to position 1, disk to position 2. Save and exit.</li>
+</ul>
+<h2>BIOS PXE order for HP G7 nodes</h2>
+<p>For each G7 node (kvm-node-1,3,4,5,6,7,8), set PXE-first via RBSU before running the playbook:</p>
+<ol>
+<li>IPMI power on: <code>ipmitool -I lanplus -H 192.168.40.&lt;19+N&gt; -U &lt;user&gt; -E chassis power on</code></li>
+<li>Immediately open SOL: <code>ipmitool -I lanplus -H 192.168.40.&lt;19+N&gt; -U &lt;user&gt; -E sol activate</code></li>
+<li>When the HP logo appears press <strong>F9</strong> to enter RBSU.</li>
+<li>Navigate to <strong>Standard Boot Order (IPL)</strong> and move the 10G NIC to position 1.</li>
+<li>Save and power off. The <code>add-compute.yml</code> playbook will power it on correctly.</li>
+</ol>
+<p>For kvm-node-9 (Supermicro fat node): BIOS → Boot → set PXE on <code>enp7s0f0</code> (I350 first port) first.</p>
+<h2>Add each compute node</h2>
+<p>Run <code>add-compute.yml</code> for each node. Pass IPMI credentials in the environment; they are
+never stored:</p>
+<pre><code class="language-bash"># Run from: workstation
+# Repeat for each node: N = 1, 3, 4, 5, 6, 7, 8, 9
+
+IPMI_USER=&lt;user&gt; IPMI_PASSWORD='&lt;pass&gt;' \
+  ansible-playbook ansible/playbooks/add-compute.yml \
+  -e node=kvm-node-1 -e confirm=yes
+</code></pre>
+<p>The playbook:
+1. Asserts the node's PXE MAC is present in <code>inventory/macs.csv</code> with <code>proposed_provisioning=yes</code>.
+2. Runs <code>ansible-playbook site.yml --tags register</code> on the head to ensure the node is in Warewulf.
+3. Sets a one-time PXE boot via IPMI: <code>ipmitool ... chassis bootdev pxe</code>.
+4. Powers the node on.
+5. Polls <code>sinfo</code> until the node appears <code>idle</code> (up to 15 minutes, checking every 15 seconds).</p>
+<p>Run all eight nodes (you can overlap them — each takes ~5 minutes to boot and register):</p>
+<pre><code class="language-bash"># Run from: workstation
+for N in 1 3 4 5 6 7 8 9; do
+  IPMI_USER=&lt;user&gt; IPMI_PASSWORD='&lt;pass&gt;' \
+    ansible-playbook ansible/playbooks/add-compute.yml \
+    -e node=kvm-node-${N} -e confirm=yes
+done
+</code></pre>
+<h2>node-7 revival</h2>
+<p>kvm-node-7 rejoins the cluster for the first time after being offline. Its PXE MAC
+(fabric NIC <code>ens2f0</code>, assigned IP <code>192.168.5.26</code>) is already recorded in <code>inventory/macs.csv</code>
+as of PR #33 — no additional MAC registration is needed.</p>
+<p>For node-7 specifically:
+1. Confirm <code>macs.csv</code> has a row with <code>node=kvm-node-7</code>, <code>proposed_provisioning=yes</code>, and the PXE MAC filled in.
+2. Check its BIOS boot order (G7 RBSU, same procedure as above): 10G NIC (<code>ens2f0</code>) must be first.
+3. The node's IPMI BMC is at <code>192.168.40.26</code> (formula: 19 + 7 = 26).
+4. Run the playbook:</p>
+<pre><code class="language-bash"># Run from: workstation
+IPMI_USER=&lt;user&gt; IPMI_PASSWORD='&lt;pass&gt;' \
+  ansible-playbook ansible/playbooks/add-compute.yml \
+  -e node=kvm-node-7 -e confirm=yes
+</code></pre>
+<p>The playbook will PXE-boot node-7 into the golden image. Because it is stateless
+(Warewulf tmpfs root), there is no OS migration — it boots fresh like every other
+compute node. The local NVMe is initialized by the ignition overlay to 16 GiB swap
+plus <code>/scratch/local</code>.</p>
+<h2>Verify all compute nodes are idle</h2>
+<p>Once all eight nodes have been added, confirm from the head:</p>
+<pre><code class="language-bash"># Run from: head
+sinfo
+</code></pre>
+<p>Expected output: all eight compute nodes showing <code>idle</code> in the <code>compute</code> partition.
+Example:</p>
+<pre><code>PARTITION AVAIL  TIMELIMIT  NODES  STATE NODELIST
+compute*     up   infinite      8   idle kvm-node-[1,3-9]
+mpi          up   infinite      7   idle kvm-node-[1,3-8]
+bigmem       up   infinite      1   idle kvm-node-9
+</code></pre>
+<p>If a node shows <code>down</code> or <code>drain</code> rather than <code>idle</code>, check:</p>
+<pre><code class="language-bash"># Run from: head
+sinfo -N -l    # shows reason field
+journalctl -u dnsmasq -f    # watch for PXE activity
+wwctl node list kvm-node-N    # confirm MAC registration
+</code></pre>
+<p>With all eight nodes <code>idle</code> and BeeGFS mounted (the storage tier from step 04), proceed to
+<code>06-validate.md</code> to run the full validation suite.</p>
+<h2>Troubleshooting</h2>
+<p><strong>Node PXE-boots but gets no image (iPXE error "no filename"):</strong>
+The MAC may not be registered in Warewulf. Run <code>wwctl node list -a</code> and confirm the node
+appears. If missing, re-run <code>ansible-playbook site.yml --tags register</code> on the head, then
+retry the <code>add-compute.yml</code> playbook.</p>
+<p><strong>Node boots old local OS instead of PXE:</strong>
+BIOS boot order is wrong — the disk is higher priority than the NIC. Enter RBSU (F9 on G7)
+and move the 10G NIC to position 1.</p>
+<p><strong>Slurm shows the node <code>down</code> after it boots:</strong>
+The node booted successfully but slurmd could not contact slurmctld. Check that the head's
+munge service is active (<code>systemctl is-active munge</code> on the head) and that the head's
+<code>192.168.5.31</code> IP is reachable from the compute node.</p></div></section>
 <section class="step" id="step-06"><header class="step-head"><div class="step-no">06</div><div class="step-meta"><h2>Validate the Cluster</h2><span class="where p-head">head</span></div></header><div class="prose"><p>With all nodes provisioned and storage up, run the validation suite to confirm the full
 stack is working end-to-end: Slurm scheduling, BeeGFS mounts, MPI multi-node jobs, and
 the automated health check.</p>

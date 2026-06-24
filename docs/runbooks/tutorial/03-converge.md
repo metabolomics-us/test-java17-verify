@@ -51,7 +51,7 @@ site.yml applies roles in this order, which is also the dependency order:
 | `head` | head | Warewulf, slurmctld, slurmdbd, MariaDB, munge, dnsmasq proxyDHCP, network (nmstate), BeeGFS mgmtd |
 | `image` | warewulf_image | Builds the Rocky 9 compute image (dnf chroot install) |
 | `register` | node_register | Registers all `proposed_provisioning=yes` MACs from `inventory/macs.csv` into Warewulf |
-| `storage` | storage | BeeGFS meta+storage daemons on kvm-node-10/11 (run separately in step 05) |
+| `storage` | storage | BeeGFS meta+storage daemons on kvm-node-10/11 (run separately in step 04) |
 | `monitoring` | monitoring | Prometheus, Grafana, node/Slurm/BeeGFS exporters on the head |
 
 ### Per-phase tags (optional)
@@ -120,8 +120,8 @@ that node and re-run `ansible-playbook site.yml --tags register`.
 
 - Full head control plane running: Warewulf, slurmctld, slurmdbd, munge, dnsmasq, beegfs-mgmtd.
 - Compute image built and stored in Warewulf.
-- All 8 compute nodes registered by MAC (they will appear in `sinfo` once PXE-booted in step 04).
+- All 8 compute nodes registered by MAC (they will appear in `sinfo` once PXE-booted in step 05).
 - Monitoring stack running (Grafana on `192.168.5.31:3000`, accessible via SSH tunnel — see `docs/runbooks/monitoring.md`).
-- Storage nodes not yet converged — that is step 05.
+- Storage nodes not yet converged — that is step 04 (provisioned before compute).
 
-Proceed to `04-provision-compute.md` to PXE-boot the compute nodes.
+Proceed to `04-provision-storage.md` to bring up the BeeGFS storage tier.

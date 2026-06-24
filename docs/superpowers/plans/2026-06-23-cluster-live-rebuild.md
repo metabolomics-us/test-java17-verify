@@ -33,7 +33,7 @@ run from the **head**.
 - **Data is disposable** (operator decision 2026-06-23) — no pre-wipe backup. ALL current `/home`,
   `/scratch`, `/opt/ohpc/pub` data is permanently destroyed.
 - **Storage is wiped to bare metal** (operator decision 2026-06-23) — node-10/11 get a fresh Rocky
-  PXE-install, not just a BeeGFS rebuild. This requires **Phase 3a** below, which the tutorial lacks.
+  PXE-install, not just a BeeGFS rebuild. This requires **Phase 2a** below, which the tutorial lacks.
 - **`⛔ PAUSE` = stop and get explicit operator confirmation** before running the next (irreversible)
   command. Every disk-wipe / power-cycle of a fresh chassis is a pause point.
 - **Single common G7 iLO password** for nodes 1,3,4,5,6,7,8 (user `diego`); node-9 + head + storage
@@ -52,13 +52,13 @@ repo first, on this branch, so the operator can follow the tutorial without hitt
 ### Task 0: Arm the storage nodes for from-scratch PXE install
 
 **Files:**
-- Modify: `ansible/inventory/hosts.ini` (add `pxe_install=true` to node-10/11 — temporary, removed in Phase 3c)
+- Modify: `ansible/inventory/hosts.ini` (add `pxe_install=true` to node-10/11 — temporary, removed in Phase 2a Step 7)
 - Reference: `ansible/roles/head/tasks/pxe-install.yml`, `ansible/roles/head/templates/rocky-install.ipxe.j2`,
   `ansible/render-kickstarts.yml`, `provision/kickstart/storage-node.ks.j2`
 
-**Why:** `docs/runbooks/tutorial/05-provision-storage.md` assumes node-10/11 are *already installed*.
+**Why:** `docs/runbooks/tutorial/04-provision-storage.md` assumes node-10/11 are *already installed*.
 For a bare-metal wipe they are not. The PXE-installer capability exists but `pxe_install` is set
-**nowhere** in inventory, so nothing arms it. Phase 3a uses it; this task makes it real.
+**nowhere** in inventory, so nothing arms it. Phase 2a uses it; this task makes it real.
 
 - [ ] **Step 1: Confirm `storage_10g_mac` is set for both storage hosts** (the kickstart `%pre` guard
       and the MAC-named rendered file both depend on it)
@@ -71,29 +71,29 @@ Expected: node-10 row carries `storage_10g_mac=0c:c4:7a:78:a4:b7`, node-11 `0c:c
 If absent, add them (these are the captured X540 `eno4` MACs from `docs/runbooks/preflight.md` §B).
 
 - [ ] **Step 2: Do NOT commit `pxe_install=true` long-term** — it is a live arming flag. It is set in
-      Phase 3a and removed in Phase 3c. Note this in the runbook only; the durable repo change is
+      Phase 2a and removed in Phase 2a Step 7. Note this in the runbook only; the durable repo change is
       Step 1 (the MACs) + Task 1 (the tutorial fix).
 
-### Task 1: Patch tutorial step 05 to cover storage from-scratch install
+### Task 1: Patch tutorial step 04 to cover storage from-scratch install
 
 **Files:**
-- Modify: `docs/runbooks/tutorial/05-provision-storage.md`
+- Modify: `docs/runbooks/tutorial/04-provision-storage.md`
 
 **Why:** So the tutorial the operator is following is actually correct for a from-zero run.
 
-- [ ] **Step 1: Insert a "Phase 3a: PXE-install the storage OS" section before the current step 1**,
+- [ ] **Step 1: Insert a "Phase 2a: PXE-install the storage OS" section before the current step 1**,
       documenting: set `pxe_install=true`, `ansible-playbook render-kickstarts.yml`,
       `ansible-playbook site.yml --tags head` (re-renders dnsmasq with the ksinstall tags armed),
       PXE-boot each storage node from the workstation (MAC `%pre` guard protects the wrong chassis),
-      wait for SSH, then remove `pxe_install=true`. The exact commands are in **Phase 3a** below —
+      wait for SSH, then remove `pxe_install=true`. The exact commands are in **Phase 2a** below —
       copy them verbatim into the tutorial.
 
 - [ ] **Step 2: Change the opening line** of 05 from "Both nodes are already installed…" to note that
-      a from-scratch build runs Phase 3a first, and an add-a-node build (nodes already up) skips it.
+      a from-scratch build runs Phase 2a first, and an add-a-node build (nodes already up) skips it.
 
 - [ ] **Step 3: Commit the gap fixes**
 ```bash
-git add ansible/inventory/hosts.ini docs/runbooks/tutorial/05-provision-storage.md
+git add ansible/inventory/hosts.ini docs/runbooks/tutorial/04-provision-storage.md
 git commit -m "fix(tutorial): cover storage from-scratch PXE install (Plan B gap)"
 ```
 
@@ -178,7 +178,7 @@ printf '%s' '<vault-password>' > ~/.fiehnlab-vault-pass && chmod 600 ~/.fiehnlab
       GATE: vault decrypts (`ansible-vault view group_vars/all/vault.yml` works).
 - [ ] **Step 3: Full converge** (`03` §3): `ansible-playbook site.yml`
       (applies `common`→`head`→`image`→`register`→`storage`→`monitoring`; `storage` is a no-op until
-      Phase 3 since storage hosts aren't up yet — expected.)
+      Phase 2 since storage hosts aren't up yet — expected.)
 - [ ] **Step 4: GATE — head healthy** (`03` §4): each returns active/present:
 ```bash
 systemctl is-active warewulfd slurmctld slurmdbd dnsmasq beegfs-mgmtd prometheus grafana-server
@@ -193,45 +193,13 @@ ls /var/lib/tftpboot/undionly.kpxe          # iPXE bootfile staged
 
 ---
 
-## Phase 2 — Provision compute (tutorial 04) · WORKSTATION (power) + HEAD (verify)
+## Phase 2 — Provision storage from bare metal (tutorial 04) · WORKSTATION (PXE) + HEAD (converge)
 
-**Deliverable:** all 8 compute nodes PXE-booted into the golden image and `idle` in Slurm.
+**Deliverable:** node-10/11 freshly installed, BeeGFS meta+storage up, buddy-mirrored, and the head
+mounting `/mnt/beegfs` — so the tier is ready **before** compute boots and mounts it. **This phase
+replaces tutorial-04's "already installed" assumption (see Task 1).**
 
-- [ ] **Step 1: BIOS PXE order — per-node operator/physical.** Each G7 (1,3,4,5,6,7,8): RBSU (F9) →
-      Standard Boot Order (IPL) → 10G NIC (`ens2f0`, "Embedded FlexibleLOM") to **position 1**, disk 2.
-      Memory note: G7s need **10G PXE enabled + IPL:1**; the proxyDHCP gPXE→iPXE→pxe-service chain
-      (shipped) handles BIOS end-to-end. node-9 (Supermicro): BIOS → Boot → PXE on `enp7s0f0` first —
-      **node-9 historically needed a console fix to enable UEFI network boot; budget time for it.**
-- [ ] **Step 2: ⛔ PAUSE per node before power-on** — confirm you are cycling the intended chassis
-      (compute nodes are stateless, so this only re-images, never wipes a stateful disk — but pause anyway).
-- [ ] **Step 3: 🔑 CREDENTIAL — add each node** (`04`; common iLO pw for G7s, `diego` user):
-```bash
-for N in 1 3 4 5 6 7 8 9; do
-  IPMI_USER=diego IPMI_PASSWORD="$IPMI_PASSWORD" \
-    ansible-playbook ansible/playbooks/add-compute.yml -e node=kvm-node-${N} -e confirm=yes
-done
-```
-(`add-compute.yml` asserts the MAC, ensures Warewulf registration, sets one-time PXE via IPMI, powers
-on, polls `sinfo` to `idle` ≤15 min. node-7 needs no extra MAC step — it's in `macs.csv` per PR #33.)
-- [ ] **Step 4: GATE — all 8 idle** (from head, `04` §"Verify"): `sinfo`
-```
-compute*  up  infinite  8  idle kvm-node-[1,3-9]
-mpi       up  infinite  7  idle kvm-node-[1,3-8]
-bigmem    up  infinite  1  idle kvm-node-9
-```
-If a node is `down`/`drain`: `sinfo -N -l` (reason), `journalctl -u dnsmasq -f` (PXE), `wwctl node list kvm-node-N`.
-
-**PHASE 2 GATE:** exactly 8 compute nodes `idle`. (Jobs needing `/scratch` will still fail until
-Phase 3 — BeeGFS clients have no targets yet. That's expected; validate in Phase 4.) **STOP on failure.**
-
----
-
-## Phase 3 — Provision storage from bare metal · WORKSTATION (PXE) + HEAD (converge)
-
-**Deliverable:** node-10/11 freshly installed, BeeGFS meta+storage up, buddy-mirrored, `/mnt/beegfs`
-mounted cluster-wide. **This phase replaces tutorial-05's "already installed" assumption (see Task 1).**
-
-### Phase 3a — PXE-install the storage OS (the tutorial gap; run on HEAD then WORKSTATION)
+### Phase 2a — PXE-install the storage OS (the tutorial gap; run on HEAD then WORKSTATION)
 
 - [ ] **Step 1: Arm the install (head).** Set `pxe_install=true` for node-10/11 in
       `/root/cluster/ansible/inventory/hosts.ini` (per Task 0).
@@ -264,11 +232,11 @@ for B in 29 30; do ipmitool -I lanplus -H 192.168.40.$B -U diego -E chassis boot
 ansible-playbook site.yml --tags head   # re-render dnsmasq with ksinstall tags disarmed
 ```
 
-### Phase 3b — Converge storage (tutorial 05 §2 onward, run from HEAD)
+### Phase 2b — Converge storage (tutorial 04 §2 onward, run from HEAD)
 
 - [ ] **Step 1: `ansible-playbook site.yml --tags storage`** (serial:1 — node-10 then node-11; if the
       first fails the second is untouched).
-- [ ] **Step 2: GATE — targets + buddy groups** (`05` §3–4):
+- [ ] **Step 2: GATE — targets + buddy groups** (`04` §3–4):
 ```bash
 beegfs-ctl --listnodes --nodetype=meta        # IDs 1,2
 beegfs-ctl --listnodes --nodetype=storage     # IDs 101,201
@@ -276,20 +244,61 @@ beegfs-ctl --listtargets --nodetype=storage --state   # Online/Good
 beegfs-ctl --listmirrorgroups --nodetype=storage      # group: primary 101 → 201
 beegfs-ctl --listmirrorgroups --nodetype=meta         # group: primary 1 → 2
 ```
-- [ ] **Step 3: GATE — filesystem mounted + data-HA pattern** (`05` §5; memory: data must be
-      `buddymirror`, not RAID0 — the storage role now `setpattern`s it):
+
+### Phase 2c — Enable the head BeeGFS client (flip `beegfs_storage_ready`)
+
+- [ ] **Step 1: Flip the gate + mount on the head** (`04` §4.5; the flag defaults false, so the head
+      converged with mgmtd-only in Phase 1 — now that storage exists, mount it):
+```bash
+ansible-playbook site.yml --tags head -e beegfs_storage_ready=true   # head mounts /mnt/beegfs + seeds shared trees
+```
+- [ ] **Step 2: GATE — head mounted + data-HA pattern** (`04` §5; memory: data must be `buddymirror`,
+      not RAID0 — the storage role `setpattern`s it):
 ```bash
 mount | grep beegfs && ls /home /scratch /opt/ohpc/pub
 beegfs-ctl --getentryinfo /mnt/beegfs | grep -i buddy
 ```
 
-### Phase 3c — Compute clients pick up BeeGFS
+**PHASE 2 GATE:** node-10/11 freshly installed; meta+storage Online/Good; both buddy groups present;
+head mounts `/mnt/beegfs`; data pattern = buddymirror. The tier is ready for compute. **STOP on failure.**
 
-- [ ] **Step 1: GATE — a compute node sees BeeGFS** (from head): `srun -N1 mount | grep beegfs && srun -N1 ls /scratch`
-      (BeeGFS client attr cache lags a few seconds across nodes — re-test after a beat if empty.)
+---
 
-**PHASE 3 GATE:** node-10/11 freshly installed; meta+storage Online/Good; both buddy groups present;
-`/mnt/beegfs` mounted on head + compute; data pattern = buddymirror. **STOP on failure.**
+## Phase 3 — Provision compute (tutorial 05) · WORKSTATION (power) + HEAD (verify)
+
+**Deliverable:** all 8 compute nodes PXE-booted into the golden image, `idle` in Slurm, and mounting
+BeeGFS (the storage tier from Phase 2 is already up).
+
+- [ ] **Step 1: BIOS PXE order — per-node operator/physical.** Each G7 (1,3,4,5,6,7,8): RBSU (F9) →
+      Standard Boot Order (IPL) → 10G NIC (`ens2f0`, "Embedded FlexibleLOM") to **position 1**, disk 2.
+      Memory note: G7s need **10G PXE enabled + IPL:1**; the proxyDHCP gPXE→iPXE→pxe-service chain
+      (shipped) handles BIOS end-to-end. node-9 (Supermicro): BIOS → Boot → PXE on `enp7s0f0` first —
+      **node-9 historically needed a console fix to enable UEFI network boot; budget time for it.**
+- [ ] **Step 2: ⛔ PAUSE per node before power-on** — confirm you are cycling the intended chassis
+      (compute nodes are stateless, so this only re-images, never wipes a stateful disk — but pause anyway).
+- [ ] **Step 3: 🔑 CREDENTIAL — add each node** (`05`; common iLO pw for G7s, `diego` user):
+```bash
+for N in 1 3 4 5 6 7 8 9; do
+  IPMI_USER=diego IPMI_PASSWORD="$IPMI_PASSWORD" \
+    ansible-playbook ansible/playbooks/add-compute.yml -e node=kvm-node-${N} -e confirm=yes
+done
+```
+(`add-compute.yml` asserts the MAC, ensures Warewulf registration, sets one-time PXE via IPMI, powers
+on, polls `sinfo` to `idle` ≤15 min. node-7 needs no extra MAC step — it's in `macs.csv` per PR #33.)
+- [ ] **Step 4: GATE — all 8 idle** (from head, `05` §"Verify"): `sinfo`
+```
+compute*  up  infinite  8  idle kvm-node-[1,3-9]
+mpi       up  infinite  7  idle kvm-node-[1,3-8]
+bigmem    up  infinite  1  idle kvm-node-9
+```
+If a node is `down`/`drain`: `sinfo -N -l` (reason), `journalctl -u dnsmasq -f` (PXE), `wwctl node list kvm-node-N`.
+- [ ] **Step 5: GATE — compute nodes mount BeeGFS** (storage is up from Phase 2; from head):
+```bash
+srun -N1 mount | grep beegfs && srun -N1 ls /scratch
+```
+(BeeGFS client attr cache lags a few seconds across nodes — re-test after a beat if empty.)
+
+**PHASE 3 GATE:** exactly 8 compute nodes `idle` and mounting BeeGFS. **STOP on failure.**
 
 ---
 
@@ -330,11 +339,11 @@ beegfs-ctl --getentryinfo /mnt/beegfs | grep -i buddy
       resolved by fresh clone.
 - [ ] **Merge the gap fixes** (Tasks 0/1) to `main` via `/gw:merge-it` if not already (so the tutorial
       is durably correct for the next from-scratch build).
-- [ ] **Confirm storage BMCs left DISK-FIRST** (Phase 3a Step 7) and `pxe_install` removed from inventory.
+- [ ] **Confirm storage BMCs left DISK-FIRST** (Phase 2a Step 7) and `pxe_install` removed from inventory.
 
 ## Self-review notes (gaps this runbook closes vs. a verbatim tutorial run)
 
-1. **Storage from-scratch install** — tutorial 05 assumed pre-installed; Phase 3a + Task 1 add it.
+1. **Storage from-scratch install** — tutorial 04 assumed pre-installed; Phase 2a + Task 1 add it.
 2. **Data-loss warning** — made explicit (disposable, no backup) at the Pre-flight PASS gate.
 3. **Head repo divergence** — resolved automatically by `handoff.sh`'s fresh clone (no manual reconcile).
 4. **Credential points** — every IPMI/vault use is marked `🔑`; nothing stored.

@@ -1,4 +1,4 @@
-# Step 04: Provision Compute Nodes
+# Step 05: Provision Compute Nodes
 
 **Run from: workstation** (IPMI power control) and **head** (status verification)
 
@@ -9,7 +9,8 @@ to appear idle in Slurm.
 
 ## Prerequisites
 
-- Step 03 complete: head converged, compute image built, all node MACs registered in Warewulf.
+- Steps 03–04 complete: head converged, compute image built + MACs registered, **and the storage
+  tier (step 04) is up** — so each node mounts BeeGFS on boot rather than coming up without `/scratch`.
 - `inventory/macs.csv` has a `proposed_provisioning=yes` row for each node.
 - IPMI credentials in environment (not stored): `IPMI_USER` and `IPMI_PASSWORD`.
 - For G7 nodes (1,3,4,5,6,7,8): BIOS set to PXE-first on the 10G NIC (`ens2f0`).
@@ -111,6 +112,9 @@ sinfo -N -l    # shows reason field
 journalctl -u dnsmasq -f    # watch for PXE activity
 wwctl node list kvm-node-N    # confirm MAC registration
 ```
+
+With all eight nodes `idle` and BeeGFS mounted (the storage tier from step 04), proceed to
+`06-validate.md` to run the full validation suite.
 
 ## Troubleshooting
 
