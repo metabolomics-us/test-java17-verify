@@ -65,6 +65,12 @@ untouched at install time).
    and the controlled power-on, a PXE-first BIOS can never reboot back into the installer (the loop
    that would otherwise hit only some nodes). The `%pre` MAC guard still protects the wrong chassis.
 
+   > **No BIOS change needed.** Storage nodes may be left **PXE-first** in BIOS — the persistent IPMI
+   > disk override set here boots them from disk on every boot. (And in steady state `ksinstall` is
+   > disarmed, so a stray PXE attempt gets nothing from the head and falls through to disk — no loop.)
+   > **Compute nodes stay PXE-first by design** — they're stateless and PXE-boot the Warewulf image
+   > every time, so don't set the whole fleet disk-first.
+
    ```bash
    # Run from: workstation — both storage nodes (or NODES="11" for one)
    IPMI_USER=<user> IPMI_PASSWORD='<pass>' ./bootstrap/install-storage.sh
