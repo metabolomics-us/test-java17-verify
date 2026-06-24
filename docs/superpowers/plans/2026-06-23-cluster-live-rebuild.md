@@ -280,15 +280,17 @@ BeeGFS (the storage tier from Phase 2 is already up).
       **node-9 historically needed a console fix to enable UEFI network boot; budget time for it.**
 - [ ] **Step 2: ⛔ PAUSE per node before power-on** — confirm you are cycling the intended chassis
       (compute nodes are stateless, so this only re-images, never wipes a stateful disk — but pause anyway).
-- [ ] **Step 3: 🔑 CREDENTIAL — add each node** (`05`; common iLO pw for G7s, `diego` user):
+- [ ] **Step 3: 🔑 CREDENTIAL — power all compute on (WORKSTATION)** — one script; it owns the .40 BMC
+      VLAN. Registration/slurm config are already done head-side (Phase 1), so this only does IPMI:
 ```bash
-for N in 1 3 4 5 6 7 8 9; do
-  IPMI_USER=diego IPMI_PASSWORD="$IPMI_PASSWORD" \
-    ansible-playbook ansible/playbooks/add-compute.yml -e node=kvm-node-${N} -e confirm=yes
-done
+# from the WORKSTATION (br40):
+read -rsp 'compute iLO password: ' IPMI_PASSWORD; export IPMI_PASSWORD IPMI_USER=diego
+WAIT=1 ./bootstrap/power-compute.sh           # all of 1,3-9: one-time PXE + power on, then wait for idle
+unset IPMI_PASSWORD
 ```
-(`add-compute.yml` asserts the MAC, ensures Warewulf registration, sets one-time PXE via IPMI, powers
-on, polls `sinfo` to `idle` ≤15 min. node-7 needs no extra MAC step — it's in `macs.csv` per PR #33.)
+(`power-compute.sh` sets one-time PXE + powers each node on via IPMI, then polls `sinfo` on the head to
+`idle`. Per node: `NODES="9"`. Other actions: `ACTION=status|off|cycle`. BMC = `192.168.40.(19+N)`.
+The legacy single-node Ansible path is `playbooks/add-compute.yml` (also workstation-run).)
 - [ ] **Step 4: GATE — all 8 idle** (from head, `05` §"Verify"): `sinfo`
 ```
 compute*  up  infinite  8  idle kvm-node-[1,3-9]
