@@ -57,9 +57,10 @@ cluster_users: []
 ecr_account_id: ""
 ecr_region: ""
 
-# Flipped true once the BeeGFS storage tier is up (gates beegfs client mounts in head + storage roles).
-# Storage tier built + buddy-mirrored on kvm-node-10/11 (Stage 1-3, 2026-06-22).
-beegfs_storage_ready: true
+# Gates the BeeGFS *client* mount in the head + storage roles. Keep FALSE for a from-scratch
+# build (the head runs mgmtd only until the storage tier exists) and set it true — via group_vars
+# or `-e beegfs_storage_ready=true` — once kvm-node-10/11 are up (tutorial step 05 / Plan B Phase 3).
+beegfs_storage_ready: false
 
 ohpc_release_rpm: "https://repos.openhpc.community/OpenHPC/3/EL_9/x86_64/ohpc-release-3-1.el9.x86_64.rpm"
 beegfs_repo_url: "https://www.beegfs.io/release/beegfs_7.4.6/dists/beegfs-rhel9.repo"

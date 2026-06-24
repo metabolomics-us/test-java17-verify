@@ -123,34 +123,64 @@ ssh root@192.168.5.31
 
 ## Phase 0b: Hand off the control role to the head
 
-Once the head is up and reachable over SSH, run `handoff.sh` from your workstation.
-This clones the repo onto the head, installs Ansible, and verifies the playbook syntax:
+Once the head is reachable over SSH, run `handoff.sh` from your workstation. It delivers the
+repo to the head, installs Ansible, gives the head a self-SSH key, stages the vault password,
+and syntax-checks the preflight:
 
 ```bash
-# Run from: workstation
-HEAD=root@128.120.143.172 \
-REPO=<this-repo-git-url> \
+# Run from: workstation — defaults to the fabric IP and an rsync of THIS checkout
 ./bootstrap/handoff.sh
 ```
 
-`handoff.sh` performs these steps on the head via SSH:
-1. `dnf install -y ansible-core git`
-2. `git clone --branch main <REPO> /root/cluster`
-3. `ansible-galaxy install -r requirements.yml`
-4. `ansible-playbook playbooks/bootstrap-head.yml --syntax-check`
+> **Use the fabric IP, not the campus IP.** `handoff.sh` defaults to `HEAD=root@192.168.5.31`
+> because the workstation is on the `.5` fabric and usually has **no route** to the head's campus
+> address (`128.120.143.172`).
+
+> **The repo is private.** By default `handoff.sh` **rsyncs this local checkout** to the head —
+> the head has no GitHub credentials, so a `git clone` of a private repo would fail. For a public
+> repo (and a head that can reach it), use `SRC_MODE=git REPO=<url> ./bootstrap/handoff.sh`.
+
+`handoff.sh` performs, over SSH:
+1. `dnf install -y ansible-core git rsync`
+2. rsync this checkout → `/root/cluster` (or `git clone` when `SRC_MODE=git`)
+3. generate a head-local root SSH key + self-authorize it — Ansible targets the head at its own
+   IP over SSH, so the head must be able to SSH to **itself** (the kickstart only authorizes the
+   workstation key)
+4. stage `~/.fiehnlab-vault-pass` → the head (if present locally)
+5. `ansible-galaxy install -r requirements.yml`
+6. `ansible-playbook playbooks/bootstrap-head.yml --syntax-check`
 
 When it completes you will see:
 
 ```
-Control node is now the head (root@128.120.143.172), repo at /root/cluster. Next: run site.yml (see tutorial 03).
+Control node is now the head (root@192.168.5.31), repo at /root/cluster (mode=rsync). Next: run site.yml (tutorial 03).
+```
+
+### SSH prep (avoids two snags after a reinstall)
+
+A reinstalled head presents a **new SSH host key**, and your agent may offer many identities
+(sshd rejects with `MaxAuthTries` before reaching the right one). Clear the stale key and pin
+the cluster key once:
+
+```bash
+# Run from: workstation
+ssh-keygen -R 192.168.5.31              # drop the stale host key from the previous build
+cat >> ~/.ssh/config <<'EOF'
+Host kvm-node-12 192.168.5.31
+    HostName 192.168.5.31
+    User root
+    IdentityFile ~/.ssh/fiehnlab_cluster_ed25519
+    IdentitiesOnly yes
+    StrictHostKeyChecking accept-new
+EOF
 ```
 
 ## End state
 
 - Rocky 9 installed on kvm-node-12 with UEFI boot.
 - Head reachable at `128.120.143.172` (campus) and `192.168.5.31` (fabric).
-- Repo cloned at `/root/cluster` on the head.
-- Ansible and all galaxy roles installed.
+- Repo delivered to `/root/cluster` on the head (rsync of the workstation checkout by default).
+- Ansible and all galaxy roles installed; head self-SSH key + vault password staged.
 - All subsequent Ansible runs happen **from the head** — see `03-converge.md`.
 
 ## Troubleshooting
@@ -162,5 +192,13 @@ the virtual CD. Confirm virtual media is attached, then force a one-time CD boot
 **`%pre` guard aborts with "MAC not found":** You booted the wrong chassis. Power off,
 re-check which machine is `192.168.40.31`, and retry.
 
-**`handoff.sh` fails on git clone:** Confirm the head can reach the repo URL (campus DNS
-and routing are up on ens1f0). Try `ssh root@128.120.143.172 curl -sI <repo-host>`.
+**`handoff.sh` can't reach the head:** Use the fabric IP (`HEAD=root@192.168.5.31`) — the
+workstation usually has no route to the campus IP. If SSH is refused right after a reinstall, the
+host key changed: `ssh-keygen -R 192.168.5.31`, then pin the cluster key (see "SSH prep" above).
+
+**`handoff.sh` fails cloning a private repo:** Use the default `rsync` mode (it copies this local
+checkout) — only `SRC_MODE=git` clones, and the head has no GitHub credentials for a private repo.
+
+**Brute-force login attempts on the head:** expected — `ens1f0` is a public campus IP. The common
+role applies key-only SSH (`PasswordAuthentication no`), so attempts fail; rotate the bootstrap
+`diego` password and consider restricting campus-zone SSH to known source ranges.

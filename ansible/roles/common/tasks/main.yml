@@ -19,6 +19,22 @@
     policy: targeted
     state: permissive
 
+# SSH hardening: key-only auth. The head's campus NIC (ens1f0) is internet-reachable and gets
+# brute-forced; password auth + the kickstart's bootstrap 'diego' password is the exposure.
+# root stays key-only (rootpw is locked anyway); the diego account remains for console/sudo.
+- name: SSH hardening drop-in (key-only auth)
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/99-hardening.conf
+    mode: "0600"
+    validate: "/usr/sbin/sshd -t -f %s"
+    content: |
+      # Managed by Ansible (common role) — key-only SSH.
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+      MaxAuthTries 4
+  notify: reload sshd
+
 - name: Cluster groups
   ansible.builtin.group:
     name: "{{ item.name }}"
@@ -48,6 +64,10 @@
     url: "https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}/node_exporter-{{ node_exporter_version }}.linux-amd64.tar.gz"
     dest: "/tmp/node_exporter-{{ node_exporter_version }}.tar.gz"
     mode: "0644"
+  register: node_exporter_dl
+  until: node_exporter_dl is succeeded
+  retries: 3
+  delay: 5
 
 - name: Install node_exporter binary to /usr/local/bin
   ansible.builtin.unarchive:

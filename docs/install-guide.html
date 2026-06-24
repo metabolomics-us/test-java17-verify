@@ -646,27 +646,53 @@ ssh root@128.120.143.172    # campus uplink — available immediately after firs
 ssh root@192.168.5.31
 </code></pre>
 <h2>Phase 0b: Hand off the control role to the head</h2>
-<p>Once the head is up and reachable over SSH, run <code>handoff.sh</code> from your workstation.
-This clones the repo onto the head, installs Ansible, and verifies the playbook syntax:</p>
-<pre><code class="language-bash"># Run from: workstation
-HEAD=root@128.120.143.172 \
-REPO=&lt;this-repo-git-url&gt; \
+<p>Once the head is reachable over SSH, run <code>handoff.sh</code> from your workstation. It delivers the
+repo to the head, installs Ansible, gives the head a self-SSH key, stages the vault password,
+and syntax-checks the preflight:</p>
+<pre><code class="language-bash"># Run from: workstation — defaults to the fabric IP and an rsync of THIS checkout
 ./bootstrap/handoff.sh
 </code></pre>
-<p><code>handoff.sh</code> performs these steps on the head via SSH:
-1. <code>dnf install -y ansible-core git</code>
-2. <code>git clone --branch main &lt;REPO&gt; /root/cluster</code>
-3. <code>ansible-galaxy install -r requirements.yml</code>
-4. <code>ansible-playbook playbooks/bootstrap-head.yml --syntax-check</code></p>
+<blockquote>
+<p><strong>Use the fabric IP, not the campus IP.</strong> <code>handoff.sh</code> defaults to <code>HEAD=root@192.168.5.31</code>
+because the workstation is on the <code>.5</code> fabric and usually has <strong>no route</strong> to the head's campus
+address (<code>128.120.143.172</code>).</p>
+<p><strong>The repo is private.</strong> By default <code>handoff.sh</code> <strong>rsyncs this local checkout</strong> to the head —
+the head has no GitHub credentials, so a <code>git clone</code> of a private repo would fail. For a public
+repo (and a head that can reach it), use <code>SRC_MODE=git REPO=&lt;url&gt; ./bootstrap/handoff.sh</code>.</p>
+</blockquote>
+<p><code>handoff.sh</code> performs, over SSH:
+1. <code>dnf install -y ansible-core git rsync</code>
+2. rsync this checkout → <code>/root/cluster</code> (or <code>git clone</code> when <code>SRC_MODE=git</code>)
+3. generate a head-local root SSH key + self-authorize it — Ansible targets the head at its own
+   IP over SSH, so the head must be able to SSH to <strong>itself</strong> (the kickstart only authorizes the
+   workstation key)
+4. stage <code>~/.fiehnlab-vault-pass</code> → the head (if present locally)
+5. <code>ansible-galaxy install -r requirements.yml</code>
+6. <code>ansible-playbook playbooks/bootstrap-head.yml --syntax-check</code></p>
 <p>When it completes you will see:</p>
-<pre><code>Control node is now the head (root@128.120.143.172), repo at /root/cluster. Next: run site.yml (see tutorial 03).
+<pre><code>Control node is now the head (root@192.168.5.31), repo at /root/cluster (mode=rsync). Next: run site.yml (tutorial 03).
+</code></pre>
+<h3>SSH prep (avoids two snags after a reinstall)</h3>
+<p>A reinstalled head presents a <strong>new SSH host key</strong>, and your agent may offer many identities
+(sshd rejects with <code>MaxAuthTries</code> before reaching the right one). Clear the stale key and pin
+the cluster key once:</p>
+<pre><code class="language-bash"># Run from: workstation
+ssh-keygen -R 192.168.5.31              # drop the stale host key from the previous build
+cat &gt;&gt; ~/.ssh/config &lt;&lt;'EOF'
+Host kvm-node-12 192.168.5.31
+    HostName 192.168.5.31
+    User root
+    IdentityFile ~/.ssh/fiehnlab_cluster_ed25519
+    IdentitiesOnly yes
+    StrictHostKeyChecking accept-new
+EOF
 </code></pre>
 <h2>End state</h2>
 <ul>
 <li>Rocky 9 installed on kvm-node-12 with UEFI boot.</li>
 <li>Head reachable at <code>128.120.143.172</code> (campus) and <code>192.168.5.31</code> (fabric).</li>
-<li>Repo cloned at <code>/root/cluster</code> on the head.</li>
-<li>Ansible and all galaxy roles installed.</li>
+<li>Repo delivered to <code>/root/cluster</code> on the head (rsync of the workstation checkout by default).</li>
+<li>Ansible and all galaxy roles installed; head self-SSH key + vault password staged.</li>
 <li>All subsequent Ansible runs happen <strong>from the head</strong> — see <code>03-converge.md</code>.</li>
 </ul>
 <h2>Troubleshooting</h2>
@@ -675,8 +701,14 @@ the virtual CD. Confirm virtual media is attached, then force a one-time CD boot
 <code>ipmitool -I lanplus -H 192.168.40.31 -U &lt;user&gt; -E chassis bootdev cdrom &amp;&amp; ipmitool ... chassis power cycle</code></p>
 <p><strong><code>%pre</code> guard aborts with "MAC not found":</strong> You booted the wrong chassis. Power off,
 re-check which machine is <code>192.168.40.31</code>, and retry.</p>
-<p><strong><code>handoff.sh</code> fails on git clone:</strong> Confirm the head can reach the repo URL (campus DNS
-and routing are up on ens1f0). Try <code>ssh root@128.120.143.172 curl -sI &lt;repo-host&gt;</code>.</p></div></section>
+<p><strong><code>handoff.sh</code> can't reach the head:</strong> Use the fabric IP (<code>HEAD=root@192.168.5.31</code>) — the
+workstation usually has no route to the campus IP. If SSH is refused right after a reinstall, the
+host key changed: <code>ssh-keygen -R 192.168.5.31</code>, then pin the cluster key (see "SSH prep" above).</p>
+<p><strong><code>handoff.sh</code> fails cloning a private repo:</strong> Use the default <code>rsync</code> mode (it copies this local
+checkout) — only <code>SRC_MODE=git</code> clones, and the head has no GitHub credentials for a private repo.</p>
+<p><strong>Brute-force login attempts on the head:</strong> expected — <code>ens1f0</code> is a public campus IP. The common
+role applies key-only SSH (<code>PasswordAuthentication no</code>), so attempts fail; rotate the bootstrap
+<code>diego</code> password and consider restricting campus-zone SSH to known source ranges.</p></div></section>
 <section class="step" id="step-03"><header class="step-head"><div class="step-no">03</div><div class="step-meta"><h2>Converge the Head</h2><span class="where p-head">head</span></div></header><div class="prose"><p>With the repo at <code>/root/cluster</code> on the head, run Ansible to configure the full control
 plane: Warewulf, Slurm, BeeGFS management daemon, dnsmasq proxyDHCP, monitoring, and the
 compute image build + node registration.</p>
@@ -1062,6 +1094,16 @@ beegfs-ctl --addmirrorbuddygroup --automatic --nodetype=meta
 <pre><code class="language-bash"># Run from: head
 beegfs-ctl --setpattern --pattern=buddymirror --chunksize=512k --numtargets=1 /mnt/beegfs
 </code></pre>
+<h2>4.5 Enable the BeeGFS clients (flip <code>beegfs_storage_ready</code>)</h2>
+<p>The BeeGFS <strong>client</strong> mount on the head (and compute) is gated by <code>beegfs_storage_ready</code>, which
+defaults to <strong>false</strong> so a from-scratch head converges with mgmtd only. Now that the storage tier
+is up, flip it true and re-converge the head so it mounts <code>/mnt/beegfs</code> and seeds the shared trees:</p>
+<pre><code class="language-bash"># Run from: head
+cd /root/cluster/ansible
+# durable: set beegfs_storage_ready: true in group_vars/all/main.yml, or pass it for this run:
+ansible-playbook site.yml --tags head -e beegfs_storage_ready=true
+</code></pre>
+<p>Compute nodes pick up the mount on their next boot (the image already carries the client config).</p>
 <h2>5. Verify the BeeGFS filesystem is mounted</h2>
 <p>The head and compute nodes mount BeeGFS at <code>/mnt/beegfs</code> with bind mounts for
 <code>/home</code>, <code>/scratch</code>, and <code>/opt/ohpc/pub</code>. On the head:</p>

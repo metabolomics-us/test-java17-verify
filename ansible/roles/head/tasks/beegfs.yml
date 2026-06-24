@@ -4,6 +4,10 @@
     url: "{{ beegfs_repo_url }}"
     dest: /etc/yum.repos.d/beegfs.repo
     mode: "0644"
+  register: beegfs_repo_dl
+  until: beegfs_repo_dl is succeeded
+  retries: 3
+  delay: 5
 
 - name: BeeGFS mgmtd + tools (+client bits for the head mount)
   ansible.builtin.dnf:

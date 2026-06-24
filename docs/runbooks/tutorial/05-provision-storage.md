@@ -180,6 +180,21 @@ Then enable mirroring on the filesystem root:
 beegfs-ctl --setpattern --pattern=buddymirror --chunksize=512k --numtargets=1 /mnt/beegfs
 ```
 
+## 4.5 Enable the BeeGFS clients (flip `beegfs_storage_ready`)
+
+The BeeGFS **client** mount on the head (and compute) is gated by `beegfs_storage_ready`, which
+defaults to **false** so a from-scratch head converges with mgmtd only. Now that the storage tier
+is up, flip it true and re-converge the head so it mounts `/mnt/beegfs` and seeds the shared trees:
+
+```bash
+# Run from: head
+cd /root/cluster/ansible
+# durable: set beegfs_storage_ready: true in group_vars/all/main.yml, or pass it for this run:
+ansible-playbook site.yml --tags head -e beegfs_storage_ready=true
+```
+
+Compute nodes pick up the mount on their next boot (the image already carries the client config).
+
 ## 5. Verify the BeeGFS filesystem is mounted
 
 The head and compute nodes mount BeeGFS at `/mnt/beegfs` with bind mounts for

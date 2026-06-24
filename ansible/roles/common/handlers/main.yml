@@ -1,3 +1,6 @@
 ---
 - name: restart node_exporter
   ansible.builtin.systemd: { name: node_exporter, state: restarted }
+
+- name: reload sshd
+  ansible.builtin.systemd: { name: sshd, state: reloaded }

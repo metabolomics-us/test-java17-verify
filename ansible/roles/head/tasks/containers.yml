@@ -4,18 +4,27 @@
     name: [apptainer, unzip]
     state: present
 
+# AWS CLI is only needed for ECR (container image pulls). Skip the whole thing when ECR is
+# unconfigured, so a from-scratch build never depends on the (intermittently flaky) amazonaws.com
+# download; retry a few times when it IS used, to ride out transient uplink blips.
 - name: AWS CLI v2 (not packaged for EL9)
   ansible.builtin.unarchive:
     src: https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
     dest: /opt
     remote_src: true
     creates: /opt/aws/install
+  register: awscli_dl
+  until: awscli_dl is succeeded
+  retries: 3
+  delay: 5
+  when: ecr_account_id | length > 0
 
 # To upgrade AWS CLI: rm -rf /opt/aws/install /usr/local/bin/aws, then re-run (creates: guards skip otherwise).
 - name: Install AWS CLI
   ansible.builtin.command: /opt/aws/install --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli
   args:
     creates: /usr/local/bin/aws
+  when: ecr_account_id | length > 0
 
 - name: ECR environment
   ansible.builtin.template:
@@ -29,3 +38,4 @@
     src: ecr-login
     dest: /usr/local/bin/ecr-login
     mode: "0755"
+  when: ecr_account_id | length > 0
