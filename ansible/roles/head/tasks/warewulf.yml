@@ -100,3 +100,21 @@
     enabled: true
     state: started
   loop: [dnsmasq, warewulfd]
+
+# `wwctl configure --all` (above) generates a fresh head->node SSH key (/root/.ssh/cluster) on
+# every install, which would NOT match the key storage authorized at kickstart time (root_ssh_pubkeys).
+# Override it with the stable key from the vault so the head's identity is identical across reinstalls.
+# Runs after wwctl configure but before the image/overlay build, so nodes get this pub.
+- name: Install the stable head->node SSH key from the vault (overrides Warewulf's per-install key)
+  ansible.builtin.copy:
+    content: "{{ vault_cluster_ssh_private_key_b64 | b64decode }}"
+    dest: /root/.ssh/cluster
+    owner: root
+    group: root
+    mode: "0600"
+  register: cluster_key
+  no_log: true
+
+- name: Regenerate cluster.pub to match the stable private key
+  ansible.builtin.shell: ssh-keygen -y -f /root/.ssh/cluster > /root/.ssh/cluster.pub
+  when: cluster_key is changed

@@ -11,8 +11,12 @@ head_ip: 192.168.5.31
 # key (Warewulf cluster key = /root/.ssh/cluster.pub on the head — REQUIRED for the head to manage
 # the node out of the box) and the workstation key (fiehnlab-cluster-root). Match the keys the
 # compute Warewulf image trusts so head AND workstation can reach stateful nodes.
+# Stable head->node SSH key. Private key is in the vault (vault_cluster_ssh_private_key_b64); the
+# head role installs it as /root/.ssh/cluster so the head's key is IDENTICAL across reinstalls.
+# Storage bakes these into root's authorized_keys at kickstart time, so the head keeps trusting it
+# after a rebuild. (Compute gets the head's cluster.pub dynamically via the Warewulf overlay.)
 root_ssh_pubkeys:
-  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGWuSpdJ1fBk3M6ZTxMe+0nYHjI6gEG/l3d8vZgGUKSr Warewulf Cluster key"
+  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDg2p6xDxBIfkuGrxpIfFWzZ3yiLrs15xaxSVQD6RUqN fiehnlab-cluster head->node key"
   - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOmSiTTnqe3Dpnzr/BJBtFZ9CvLZymmwXVbJge06pXEG fiehnlab-cluster-root 20260608"
 
 # ---- Head NIC mapping (confirmed at hardware time 2026-06-09) ----
