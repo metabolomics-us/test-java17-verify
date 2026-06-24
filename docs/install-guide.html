@@ -887,7 +887,7 @@ untouched at install time).</p>
 <ol>
 <li>
 <p><strong>Arm the install (head).</strong> In <code>ansible/inventory/hosts.ini</code>, add <code>pxe_install=true</code> to the
-   <code>kvm-node-10</code> and <code>kvm-node-11</code> rows. This is a temporary arming flag — you remove it in step 7.</p>
+   <code>kvm-node-10</code> and <code>kvm-node-11</code> rows. This is a temporary arming flag — you remove it in step 6.</p>
 </li>
 <li>
 <p><strong>Render the MAC-named kickstarts (head).</strong> The renderer names each file by the node's 10G MAC
@@ -909,17 +909,18 @@ untouched at install time).</p>
    systemctl is-active install-assets-http dnsmasq
    curl -sI http://192.168.5.31:8000/ks/0c-c4-7a-78-a4-b7.ks    # expect HTTP/1.0 200</code></p>
 <ol>
-<li><strong>PXE-boot each storage node (workstation).</strong> BMC map: node-10 = <code>192.168.40.29</code>, node-11 =
-   <code>192.168.40.30</code>. The <code>%pre</code> guard protects against a wrong-chassis boot, but confirm the mapping
-   before cycling power. IPMI credentials go in the environment, never stored:</li>
+<li><strong>Install each storage node (workstation) — loop-safe, identical for every node.</strong>
+   <code>install-storage.sh</code> does, per node: one-time PXE + power-cycle → the kickstart installs and then
+   <strong>powers the node off</strong> (the ks ends in <code>poweroff</code>) → it polls IPMI until the node is off → sets
+   the BMC <strong>disk-first (persistent)</strong> → powers it back on. Because the node is <em>off</em> between install
+   and the controlled power-on, a PXE-first BIOS can never reboot back into the installer (the loop
+   that would otherwise hit only some nodes). The <code>%pre</code> MAC guard still protects the wrong chassis.</li>
 </ol>
 <p><code>bash
-   # Run from: workstation
-   for B in 29 30; do
-     ipmitool -I lanplus -H 192.168.40.$B -U &lt;user&gt; -E chassis bootdev pxe
-     ipmitool -I lanplus -H 192.168.40.$B -U &lt;user&gt; -E chassis power cycle
-   done
-   # watch one install: ipmitool -I lanplus -H 192.168.40.29 -U &lt;user&gt; -E sol activate</code></p>
+   # Run from: workstation — both storage nodes (or NODES="11" for one)
+   IPMI_USER=&lt;user&gt; IPMI_PASSWORD='&lt;pass&gt;' ./bootstrap/install-storage.sh
+   # watch an install over SOL in another terminal:
+   #   ipmitool -I lanplus -H 192.168.40.29 -U &lt;user&gt; -E sol activate</code></p>
 <ol>
 <li><strong>Wait for both to come up reachable (head).</strong></li>
 </ol>
@@ -927,20 +928,12 @@ untouched at install time).</p>
    # Run from: head
    ansible storage -m ping    # both must return SUCCESS</code></p>
 <ol>
-<li><strong>Set the storage BMCs disk-first (workstation)</strong> so a later reboot boots the installed OS instead
-   of looping back into PXE:</li>
-</ol>
-<p><code>bash
-   # Run from: workstation
-   for B in 29 30; do
-     ipmitool -I lanplus -H 192.168.40.$B -U &lt;user&gt; -E chassis bootdev disk options=persistent
-   done</code></p>
-<ol>
 <li><strong>Disarm (head).</strong> Remove <code>pxe_install=true</code> from both rows in <code>hosts.ini</code>, then re-render dnsmasq
-   so the install tags are no longer served:</li>
+   so the install tags are no longer served (the BMCs are already disk-first from step 4):</li>
 </ol>
 <p><code>bash
    # Run from: head
+   sed -i -E 's/ pxe_install=true//' inventory/hosts.ini
    ansible-playbook site.yml --tags head</code></p>
 <p>Both nodes now run Rocky 9 and are reachable from the head. Continue to section 1.</p>
 <h2>1. Confirm storage nodes are reachable</h2>

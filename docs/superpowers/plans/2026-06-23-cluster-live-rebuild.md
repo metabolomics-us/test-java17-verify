@@ -213,23 +213,22 @@ ls /srv/provision/ks/0c-c4-7a-78-a4-b7.ks /srv/provision/ks/0c-c4-7a-7c-35-5d.ks
       GATE: `curl -sI http://192.168.5.31:8000/ks/0c-c4-7a-78-a4-b7.ks` → 200.
 - [ ] **Step 4: ⛔ PAUSE — storage OS wipe.** The `%pre` MAC guard (`storage_10g_mac`) refuses the
       wrong chassis, but confirm `192.168.40.29` = node-10, `.30` = node-11 before power-cycling.
-- [ ] **Step 5: 🔑 CREDENTIAL — PXE-boot each storage node (workstation):**
+- [ ] **Step 5: 🔑 CREDENTIAL — install each storage node (workstation), loop-safe:**
 ```bash
-for B in 29 30; do
-  ipmitool -I lanplus -H 192.168.40.$B -U diego -E chassis bootdev pxe
-  ipmitool -I lanplus -H 192.168.40.$B -U diego -E chassis power cycle
-done
-# watch one install over SOL: ipmitool -I lanplus -H 192.168.40.29 -U diego -E sol activate
+IPMI_USER=diego IPMI_PASSWORD="$IPMI_PASSWORD" ./bootstrap/install-storage.sh   # both; NODES="11" for one
+# per node: one-time PXE → kickstart installs + POWERS OFF → poll until off → BMC disk-first → power on.
+# Powering off after install means a PXE-first BIOS can't loop; every node behaves identically.
+# watch SOL: ipmitool -I lanplus -H 192.168.40.29 -U diego -E sol activate
 ```
 - [ ] **Step 6: GATE — both installed + reachable (head):**
 ```bash
 ansible storage -m ping    # 2 × SUCCESS
 ```
-- [ ] **Step 7: Disarm — remove `pxe_install=true`** from `hosts.ini` and set the storage BMCs
-      DISK-FIRST so a future reboot doesn't PXE-loop:
+- [ ] **Step 7: Disarm (head)** — remove `pxe_install=true` + re-render dnsmasq (BMCs are already
+      disk-first from step 5):
 ```bash
-for B in 29 30; do ipmitool -I lanplus -H 192.168.40.$B -U diego -E chassis bootdev disk options=persistent; done
-ansible-playbook site.yml --tags head   # re-render dnsmasq with ksinstall tags disarmed
+sed -i -E 's/ pxe_install=true//' /root/cluster/ansible/inventory/hosts.ini
+ansible-playbook site.yml --tags head
 ```
 
 ### Phase 2b — Converge storage (tutorial 04 §2 onward, run from HEAD)
@@ -339,7 +338,8 @@ srun -N1 mount | grep beegfs && srun -N1 ls /scratch
       resolved by fresh clone.
 - [ ] **Merge the gap fixes** (Tasks 0/1) to `main` via `/gw:merge-it` if not already (so the tutorial
       is durably correct for the next from-scratch build).
-- [ ] **Confirm storage BMCs left DISK-FIRST** (Phase 2a Step 7) and `pxe_install` removed from inventory.
+- [ ] **Confirm storage BMCs left DISK-FIRST** (set by `install-storage.sh` in Phase 2a Step 5) and
+      `pxe_install` removed from inventory (Phase 2a Step 7).
 
 ## Self-review notes (gaps this runbook closes vs. a verbatim tutorial run)
 

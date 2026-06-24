@@ -51,4 +51,9 @@ part / --fstype=xfs --grow --ondisk=sda
 chrony
 %end
 
-reboot
+# Power OFF (not reboot) when the install finishes. A reboot would re-enter the BIOS boot
+# order, and a PXE-first node would PXE-boot again — re-running the (still-armed) installer in
+# a loop. Powering off makes a post-install loop impossible regardless of BIOS order; the
+# install procedure (bootstrap/install-storage.sh) then sets the BMC disk-first and powers the
+# node back on, so every storage node behaves identically.
+poweroff
