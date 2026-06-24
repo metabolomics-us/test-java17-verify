@@ -118,3 +118,11 @@
 - name: Regenerate cluster.pub to match the stable private key
   ansible.builtin.shell: ssh-keygen -y -f /root/.ssh/cluster > /root/.ssh/cluster.pub
   when: cluster_key is changed
+
+# The inventory targets the head at its own IP, so the head SSHes to ITSELF (via /root/.ssh/cluster,
+# per Warewulf's `Host *` config) to run Ansible. It must therefore trust its own cluster key —
+# otherwise a head play fails 'unreachable' right after the key is overridden.
+- name: Authorize the head's own cluster key (head SSHes to itself for Ansible)
+  ansible.posix.authorized_key:
+    user: root
+    key: "{{ lookup('file', '/root/.ssh/cluster.pub') }}"
