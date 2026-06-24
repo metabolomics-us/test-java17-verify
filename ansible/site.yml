@@ -22,9 +22,23 @@
     - { role: node_register, tags: [register] }
     - { role: monitoring, tags: [monitoring] }
 
-- name: Storage nodes (BeeGFS meta + storage)
+- name: Storage nodes (BeeGFS meta + storage) — per-host setup
   hosts: storage
   serial: 1
   tags: [storage]
   roles:
     - { role: storage, tags: [storage] }
+
+# Cluster-wide buddy mirroring runs AFTER both storage nodes finish per-host setup. It must not
+# be serial: with serial:1 the role's run_once tasks fire during node-10's batch (before node-11
+# registers), so --automatic only ever sees one target. This non-serial play executes once both
+# nodes are up, so run_once sees a full pair. See roles/storage/tasks/mirror.yml.
+- name: Storage cluster-wide finalize (BeeGFS buddy mirroring + data patterning)
+  hosts: storage
+  tags: [storage]
+  tasks:
+    - name: BeeGFS buddy mirroring + data-redundancy patterning
+      ansible.builtin.import_role:
+        name: storage
+        tasks_from: mirror.yml
+      tags: [storage]

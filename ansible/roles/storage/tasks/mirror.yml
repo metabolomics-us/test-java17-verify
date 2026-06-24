@@ -1,0 +1,120 @@
+---
+# ---- Cluster-wide BeeGFS buddy mirroring + data-redundancy patterning ----
+# Imported by the dedicated, NON-serial storage finalize play in site.yml. By the time this
+# runs both storage nodes have completed per-host setup (main.yml) and started their meta +
+# storage daemons, so --automatic sees a full pair. Everything here is run_once (driven from
+# the first storage host) — beegfs-ctl reads sysMgmtdHost + connAuthFile from the local
+# /etc/beegfs/beegfs-client.conf that main.yml populated.
+
+# Daemon registration with mgmtd is asynchronous (a few seconds after start). With serial:1
+# the second node only just started, so wait for both targets/nodes to appear before pairing,
+# otherwise --automatic races and pairs nothing.
+- name: Wait until both storage targets are registered with mgmtd
+  ansible.builtin.command: beegfs-ctl --listtargets --nodetype=storage
+  run_once: true
+  changed_when: false
+  register: tgt_wait
+  until: tgt_wait.stdout_lines | select('match', '^\s*[0-9]+') | list | length >= 2
+  retries: 24
+  delay: 5
+
+- name: Wait until both metadata nodes are registered with mgmtd
+  ansible.builtin.command: beegfs-ctl --listnodes --nodetype=meta
+  run_once: true
+  changed_when: false
+  register: meta_wait
+  until: meta_wait.stdout_lines | select('search', '\[ID:') | list | length >= 2
+  retries: 24
+  delay: 5
+
+# ---- Buddy mirroring (spec §5.3): pair meta + storage targets across the two storage nodes ----
+# Idempotency: --addmirrorgroup --automatic is NOT a no-op on re-run — with no unpaired targets
+# left it prints "An error occurred during mirror group generation" (no "already" string), so we
+# gate it on a --listmirrorgroups probe instead. A defined group shows a "<id> <id>" data row.
+- name: Probe existing storage mirror groups
+  ansible.builtin.command: beegfs-ctl --listmirrorgroups --nodetype=storage
+  run_once: true
+  changed_when: false
+  register: smg_probe
+
+- name: Define storage buddy mirror group (automatic; only when none exist yet)
+  ansible.builtin.command: beegfs-ctl --addmirrorgroup --automatic --nodetype=storage --force
+  run_once: true
+  when: smg_probe.stdout is not search('(?m)^\s*[0-9]+\s+[0-9]+')
+  register: bmg_storage
+  changed_when: bmg_storage.rc == 0
+  failed_when: bmg_storage.rc != 0
+
+- name: Probe existing metadata mirror groups
+  ansible.builtin.command: beegfs-ctl --listmirrorgroups --nodetype=meta
+  run_once: true
+  changed_when: false
+  register: mmg_probe
+
+- name: Define metadata buddy mirror group (automatic; only when none exist yet)
+  ansible.builtin.command: beegfs-ctl --addmirrorgroup --automatic --nodetype=meta --force
+  run_once: true
+  when: mmg_probe.stdout is not search('(?m)^\s*[0-9]+\s+[0-9]+')
+  register: bmg_meta
+  changed_when: bmg_meta.rc == 0
+  failed_when: bmg_meta.rc != 0
+
+# Enabling root-inode mirroring: rc 0 + "Operation succeeded." on first run; rc 3 +
+# "Meta mirroring is already enabled" thereafter (treated as a no-op, not a failure).
+- name: Enable metadata mirroring on the root inode (one-time; needs both meta nodes reachable)
+  ansible.builtin.command: beegfs-ctl --mirrormd
+  run_once: true
+  register: mirrormd
+  changed_when: "'succeeded' in (mirrormd.stdout | lower)"
+  failed_when: mirrormd.rc != 0 and 'already enabled' not in ((mirrormd.stdout + mirrormd.stderr) | lower)
+
+# --mirrormd's own NOTE: "restart all metadata services now" to finish activating mirroring.
+# Runs on both storage hosts only when mirroring was just enabled (no clients yet, so safe).
+- name: Restart beegfs-meta to finish activating metadata mirroring (per --mirrormd NOTE)
+  ansible.builtin.systemd:
+    name: beegfs-meta
+    state: restarted
+  when: mirrormd is changed
+
+# ---- Storage DATA redundancy (spec §5.3): buddy-mirror file contents, not just metadata ----
+# Creating the storage buddy group (above) does NOT mirror file DATA — that needs the stripe
+# pattern set to buddymirror. setpattern is per-directory, non-recursive, and only affects NEW
+# files. The shared trees were created + seeded by the head role earlier (RAID0, since the buddy
+# group didn't exist yet), so here (run_once from a storage client, after the group exists) we
+# set the pattern on every dir and one-time re-stripe existing files. These need the storage
+# nodes mounted as clients, so they're gated on beegfs_storage_ready (Stage 4 / Phase 2c).
+# numtargets=1 = stripe across the single storage buddy group (= RAID1 across node-10/11).
+- name: Probe BeeGFS root stripe pattern
+  ansible.builtin.command: beegfs-ctl --getentryinfo /mnt/beegfs
+  run_once: true
+  changed_when: false
+  register: bee_root_pattern
+  when: beegfs_storage_ready | bool
+
+- name: Set buddymirror stripe pattern on all BeeGFS directories
+  ansible.builtin.shell: >
+    set -o pipefail;
+    find /mnt/beegfs -type d -print0 |
+    xargs -0 -n1 -P4 beegfs-ctl --setpattern --pattern=buddymirror --numtargets=1 --chunksize=512k
+  args:
+    executable: /bin/bash
+  run_once: true
+  when:
+    - beegfs_storage_ready | bool
+    - "'Buddy Mirror' not in (bee_root_pattern.stdout | default(''))"
+
+# One-time: rewrite existing files so they inherit the now-mirrored pattern (new files already do).
+# Sentinel-guarded so it never re-runs (rewriting all shared data is expensive). Scoped to the
+# migrated trees; /scratch is user data created post-mirroring so it's already buddymirror.
+- name: One-time re-stripe of migrated files to the mirrored pattern (sentinel-guarded)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    while IFS= read -r -d '' f; do
+      cp -a --reflink=never "$f" "$f.remir.$$" && mv -f "$f.remir.$$" "$f"
+    done < <(find /mnt/beegfs/home /mnt/beegfs/opt-ohpc-pub -type f -print0)
+    touch /mnt/beegfs/.buddymirror-seeded
+  args:
+    creates: /mnt/beegfs/.buddymirror-seeded
+    executable: /bin/bash
+  run_once: true
+  when: beegfs_storage_ready | bool

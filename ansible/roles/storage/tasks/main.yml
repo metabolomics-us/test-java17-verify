@@ -89,15 +89,60 @@
     - 8006/udp
     - "{{ node_exporter_port }}/tcp"
 
+# ---- Bare-metal data-disk wipe (flag-gated; OFF by default) ----
+# A from-scratch rebuild (Plan B) reinstalls the OS but the BeeGFS data disk (nvme0n1)
+# survives, so a stale format.conf from the previous cluster generation lingers. That makes
+# beegfs-setup-{meta,storage} skip (their `creates: format.conf` guard) while the freshly
+# installed package conf stays unpopulated — the daemons then fail ("No metadata storage
+# directory specified" / "No storage target directories defined") and never register. Set
+# `storage_wipe=true` to zero the disk so the partition + setup tasks below run truly fresh.
+# DESTRUCTIVE: only pass the flag on a disposable-data rebuild. Default false keeps every
+# normal converge non-destructive (a stateful storage node never loses data unintentionally).
+- name: Wipe stale BeeGFS data disk (storage_wipe only — DESTRUCTIVE)
+  when: storage_wipe | default(false) | bool
+  block:
+    - name: Ensure gdisk present (for sgdisk --zap-all)
+      ansible.builtin.dnf:
+        name: gdisk
+        state: present
+
+    - name: Stop BeeGFS daemons before wipe (ignore if absent/failed)
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+      loop: [beegfs-client, beegfs-helperd, beegfs-storage, beegfs-meta]
+      failed_when: false
+
+    - name: Unmount BeeGFS data filesystems (ignore if not mounted)
+      ansible.posix.mount:
+        path: "{{ item }}"
+        state: unmounted
+      loop: [/data/beegfs/meta, /data/beegfs/storage]
+
+    - name: Zap nvme0n1 — filesystem signatures + GPT (primary and backup)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for p in /dev/nvme0n1p1 /dev/nvme0n1p2; do
+          [ -b "$p" ] && wipefs -a "$p" || true
+        done
+        wipefs -a /dev/nvme0n1 || true
+        sgdisk --zap-all /dev/nvme0n1
+        partprobe /dev/nvme0n1 || true
+      changed_when: true
+
 # ---- NVMe layout (spec §5.3): p1 meta 100GiB ext4, p2 storage rest xfs ----
 # A single deterministic parted call builds the whole GPT layout atomically. The
 # community.general.parted module produced an msdos table + scrambled partitions across reruns
 # (label:gpt didn't take, p2 never registered), so we use the parted CLI directly. Guarded to
 # only run on a BLANK disk (the buildout wipes stale nvme0n1 first) — never clobbers a live FS.
+# `storage_wipe` forces it too: gathered facts predate the wipe above, so the partition count is
+# stale within this run — the flag means "the disk was just zeroed, repartition it."
 - name: Partition nvme0n1 — GPT p1=100GiB meta, p2=rest storage (blank-disk only)
   ansible.builtin.command:
     cmd: parted -s -a optimal /dev/nvme0n1 mklabel gpt mkpart meta ext4 1MiB 100GiB mkpart storage xfs 100GiB 100%
-  when: ansible_devices.nvme0n1.partitions | default({}) | length == 0
+  when: >-
+    (storage_wipe | default(false) | bool)
+    or (ansible_devices.nvme0n1.partitions | default({}) | length == 0)
 
 - name: Settle partition device nodes (parted's reread can lag the /dev/nvme0n1pN nodes)
   ansible.builtin.command: partprobe /dev/nvme0n1
@@ -216,95 +261,10 @@
   loop: [beegfs-helperd, beegfs-client]
   when: beegfs_storage_ready | bool
 
-# ---- Buddy mirroring (spec §5.3): pair meta + storage targets across the two storage nodes ----
-# Run once (from the first storage host) so --automatic sees both nodes registered with mgmtd.
-# beegfs-ctl reads sysMgmtdHost + connAuthFile from /etc/beegfs/beegfs-client.conf (set above).
-# Idempotency: --addmirrorgroup --automatic is NOT a no-op on re-run — with no unpaired targets
-# left it prints "An error occurred during mirror group generation" (no "already" string), so we
-# gate it on a --listmirrorgroups probe instead. A defined group shows a "<id> <id>" data row.
-- name: Probe existing storage mirror groups
-  ansible.builtin.command: beegfs-ctl --listmirrorgroups --nodetype=storage
-  run_once: true
-  changed_when: false
-  register: smg_probe
-
-- name: Define storage buddy mirror group (automatic; only when none exist yet)
-  ansible.builtin.command: beegfs-ctl --addmirrorgroup --automatic --nodetype=storage --force
-  run_once: true
-  when: smg_probe.stdout is not search('(?m)^\s*[0-9]+\s+[0-9]+')
-  register: bmg_storage
-  changed_when: bmg_storage.rc == 0
-  failed_when: bmg_storage.rc != 0
-
-- name: Probe existing metadata mirror groups
-  ansible.builtin.command: beegfs-ctl --listmirrorgroups --nodetype=meta
-  run_once: true
-  changed_when: false
-  register: mmg_probe
-
-- name: Define metadata buddy mirror group (automatic; only when none exist yet)
-  ansible.builtin.command: beegfs-ctl --addmirrorgroup --automatic --nodetype=meta --force
-  run_once: true
-  when: mmg_probe.stdout is not search('(?m)^\s*[0-9]+\s+[0-9]+')
-  register: bmg_meta
-  changed_when: bmg_meta.rc == 0
-  failed_when: bmg_meta.rc != 0
-
-# Enabling root-inode mirroring: rc 0 + "Operation succeeded." on first run; rc 3 +
-# "Meta mirroring is already enabled" thereafter (treated as a no-op, not a failure).
-- name: Enable metadata mirroring on the root inode (one-time; needs both meta nodes reachable)
-  ansible.builtin.command: beegfs-ctl --mirrormd
-  run_once: true
-  register: mirrormd
-  changed_when: "'succeeded' in (mirrormd.stdout | lower)"
-  failed_when: mirrormd.rc != 0 and 'already enabled' not in ((mirrormd.stdout + mirrormd.stderr) | lower)
-
-# --mirrormd's own NOTE: "restart all metadata services now" to finish activating mirroring.
-# Runs on both storage hosts only when mirroring was just enabled (no clients yet, so safe).
-- name: Restart beegfs-meta to finish activating metadata mirroring (per --mirrormd NOTE)
-  ansible.builtin.systemd:
-    name: beegfs-meta
-    state: restarted
-  when: mirrormd is changed
-
-# ---- Storage DATA redundancy (spec §5.3): buddy-mirror file contents, not just metadata ----
-# Creating the storage buddy group (above) does NOT mirror file DATA — that needs the stripe
-# pattern set to buddymirror. setpattern is per-directory, non-recursive, and only affects NEW
-# files. The shared trees were created + seeded by the head role earlier in this play (RAID0,
-# since the buddy group didn't exist yet), so here (run_once from a storage client, after the
-# group exists) we set the pattern on every dir and one-time re-stripe existing files.
-# numtargets=1 = stripe across the single storage buddy group (= RAID1 across node-10/11).
-- name: Probe BeeGFS root stripe pattern
-  ansible.builtin.command: beegfs-ctl --getentryinfo /mnt/beegfs
-  run_once: true
-  changed_when: false
-  register: bee_root_pattern
-  when: beegfs_storage_ready | bool
-
-- name: Set buddymirror stripe pattern on all BeeGFS directories
-  ansible.builtin.shell: >
-    set -o pipefail;
-    find /mnt/beegfs -type d -print0 |
-    xargs -0 -n1 -P4 beegfs-ctl --setpattern --pattern=buddymirror --numtargets=1 --chunksize=512k
-  args:
-    executable: /bin/bash
-  run_once: true
-  when:
-    - beegfs_storage_ready | bool
-    - "'Buddy Mirror' not in (bee_root_pattern.stdout | default(''))"
-
-# One-time: rewrite existing files so they inherit the now-mirrored pattern (new files already do).
-# Sentinel-guarded so it never re-runs (rewriting all shared data is expensive). Scoped to the
-# migrated trees; /scratch is user data created post-mirroring so it's already buddymirror.
-- name: One-time re-stripe of migrated files to the mirrored pattern (sentinel-guarded)
-  ansible.builtin.shell: |
-    set -euo pipefail
-    while IFS= read -r -d '' f; do
-      cp -a --reflink=never "$f" "$f.remir.$$" && mv -f "$f.remir.$$" "$f"
-    done < <(find /mnt/beegfs/home /mnt/beegfs/opt-ohpc-pub -type f -print0)
-    touch /mnt/beegfs/.buddymirror-seeded
-  args:
-    creates: /mnt/beegfs/.buddymirror-seeded
-    executable: /bin/bash
-  run_once: true
-  when: beegfs_storage_ready | bool
+# ---- Buddy mirroring + data-redundancy patterning ----
+# These are CLUSTER-WIDE (run_once) operations that require BOTH storage nodes registered with
+# mgmtd. They cannot live in this serial:1 play: with serial:1 Ansible runs the whole role for
+# node-10 (including run_once) before node-11 starts, so --automatic only ever sees one target.
+# They now run in a dedicated, non-serial play (see site.yml) that executes AFTER both nodes
+# have completed this per-host setup — so run_once fires once with both targets registered.
+# (File: roles/storage/tasks/mirror.yml — imported by that play.)
