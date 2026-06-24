@@ -116,6 +116,27 @@ inchroot 'rm -f /etc/systemd/system/{home,scratch,opt-ohpc-pub}.mount \
   /etc/systemd/system/multi-user.target.wants/{home,scratch,opt-ohpc-pub}.mount \
   /etc/systemd/system/multi-user.target.wants/{home,scratch,opt-ohpc-pub}.automount'
 
+# Trigger the shared-tree automounts at boot so they are mounted HOST-WIDE before any job.
+# Slurm runs jobs contained (PrologFlags=contain): a contained task inherits already-mounted
+# filesystems but CANNOT trigger a fresh x-systemd.automount, so the first job to touch a
+# not-yet-mounted bind (typically /scratch — /home & /opt/ohpc/pub get triggered by login/
+# modulefiles at boot) fails with EPERM. This oneshot accesses all three after beegfs-client,
+# turning the lazy automounts into real mounts so contained jobs inherit them. timeout-guarded
+# so a storage outage can't hang boot (the binds are nofail anyway).
+write /etc/systemd/system/beegfs-shared-mounts-trigger.service <<EOF
+[Unit]
+Description=Trigger BeeGFS shared bind automounts (so contained Slurm jobs inherit them)
+After=beegfs-client.service
+Wants=beegfs-client.service
+ConditionPathIsMountPoint=/mnt/beegfs
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for d in /home /scratch /opt/ohpc/pub; do timeout 20 ls "\$d" >/dev/null 2>&1 || true; done'
+[Install]
+WantedBy=multi-user.target
+EOF
+
 # 6b. node_exporter (Prometheus node metrics) — upstream static binary (no rpm in repos)
 NE_VERSION="1.8.2"
 NE_TARBALL="node_exporter-${NE_VERSION}.linux-amd64.tar.gz"
@@ -148,7 +169,7 @@ inchroot '
   sed -i "s/^buildEnabled.*/buildEnabled=false/" /etc/beegfs/beegfs-client-autobuild.conf || true'
 
 # 8. Services
-inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client node_exporter; systemctl disable firewalld 2>/dev/null || true'
+inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client node_exporter beegfs-shared-mounts-trigger; systemctl disable firewalld 2>/dev/null || true'
 
 # 9. Tear down chroot mounts before packing the image.
 unmount_chroot
