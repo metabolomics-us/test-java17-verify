@@ -15,7 +15,12 @@ expect "drain"   "health-check"     "yes" "resume"
 expect "drained" "Low RealMemory"   "yes" "report"    # hardware/data keyword -> report
 expect "drained" "beegfs unmounted" "yes" "report"
 expect "down"    "node down"        "no"  "report"    # unreachable -> never auto-fix
-expect "idle"    ""                 "yes" "report"    # healthy idle -> nothing to do (report=no-op)
+expect "idle"    ""                 "yes" "ok"        # healthy idle -> ok (NOT report; report = needs attention -> fails health-check)
+expect "idle"    "none"             "yes" "ok"        # sinfo %E can render "none"
+expect "allocated" ""               "yes" "ok"        # running jobs -> healthy
+expect "mixed"   ""                 "yes" "ok"
+expect "completing" ""              "yes" "ok"
+expect "maint"   "scheduled"        "yes" "report"    # not a healthy state -> escalate (unknown/non-healthy)
 expect "down"    ""                 "yes" "report"    # down + no reason + reachable -> NEVER auto-resume (C1)
 expect "down"    "reboot"           "yes" "report"    # down + transient-sounding reason still escalates
 expect "drain"   "operator note"    "yes" "resume"    # drain + unknown non-danger reason -> conservative resume (pins policy)

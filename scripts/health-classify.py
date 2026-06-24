@@ -9,7 +9,12 @@ Rules (only safe, reversible actions are auto-applied by health-check.yml):
   - state ends with '*'    -> restart  (slurmd not responding but host reachable)
   - drain/drained + transient reason -> resume
   - drain/drained + danger keyword   -> report
-  - anything else (incl. healthy)    -> report (no-op for health-check)
+  - healthy operational state        -> ok      (nothing to do; NOT flagged by health-check)
+  - anything else (unknown/failed)   -> report  (escalate to a human)
+
+Note: healthy nodes MUST classify as 'ok', not 'report'. health-check.yml treats every
+'report' as "needs manual attention" and fails the run, so 'report' is reserved for genuine
+problems — a healthy idle/allocated node is 'ok'.
 """
 import sys
 
@@ -17,6 +22,8 @@ TRANSIENT = {"", "reboot", "health-check", "scratch-fix",
              "node unexpectedly rebooted", "reboot timed out"}
 DANGER = ("mem", "ecc", "disk", "hardware", "beegfs", "data",
           "temperature", "fault", "nvme", "raid")
+# Healthy operational Slurm states (long form from `sinfo %T`, plus short variants).
+HEALTHY = {"idle", "allocated", "alloc", "mixed", "completing", "comp"}
 
 
 def classify(state, reason, reachable):
@@ -38,6 +45,8 @@ def classify(state, reason, reachable):
         # drain/drained with an unknown, non-danger reason: operator-drained, safe to
         # resume once cleared. `down` (no danger keyword) still escalates to report.
         return "resume" if base != "down" else "report"
+    if base in HEALTHY:
+        return "ok"
     return "report"
 
 
