@@ -910,7 +910,8 @@ untouched at install time).</p>
    curl -sI http://192.168.5.31:8000/ks/0c-c4-7a-78-a4-b7.ks    # expect HTTP/1.0 200</code></p>
 <ol>
 <li><strong>Install each storage node (workstation) — loop-safe, identical for every node.</strong>
-   <code>install-storage.sh</code> does, per node: one-time PXE + power-cycle → the kickstart installs and then
+   <code>install-storage.sh</code> does, per node: one-time PXE boot (cycling the node if it's on, powering it
+   on if off) → the kickstart installs and then
    <strong>powers the node off</strong> (the ks ends in <code>poweroff</code>) → it polls IPMI until the node is off → sets
    the BMC <strong>disk-first (persistent)</strong> → powers it back on. Because the node is <em>off</em> between install
    and the controlled power-on, a PXE-first BIOS can never reboot back into the installer (the loop

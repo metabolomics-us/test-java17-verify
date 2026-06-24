@@ -58,7 +58,8 @@ untouched at install time).
    ```
 
 4. **Install each storage node (workstation) — loop-safe, identical for every node.**
-   `install-storage.sh` does, per node: one-time PXE + power-cycle → the kickstart installs and then
+   `install-storage.sh` does, per node: one-time PXE boot (cycling the node if it's on, powering it
+   on if off) → the kickstart installs and then
    **powers the node off** (the ks ends in `poweroff`) → it polls IPMI until the node is off → sets
    the BMC **disk-first (persistent)** → powers it back on. Because the node is *off* between install
    and the controlled power-on, a PXE-first BIOS can never reboot back into the installer (the loop
