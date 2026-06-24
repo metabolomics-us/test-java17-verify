@@ -21,3 +21,25 @@
   register: reg
   changed_when: "'wwctl node add' in reg.stdout"
   tags: [register]
+
+# Point the Warewulf default profile's shared mounts at the BeeGFS trees (replacing the stock
+# warewulf:/home + warewulf:/opt NFS resources) so compute nodes bind-mount /home, /scratch and
+# /opt/ohpc/pub from /mnt/beegfs. Without this a freshly-reinstalled head keeps the stock NFS
+# entries and compute boots with node-local /home + /scratch (NOT shared). This was previously a
+# manual post-step (scripts/ww-set-shared-mounts.sh) that a from-scratch rebuild silently skipped;
+# wiring it into register makes the converge self-sufficient. Idempotent: only runs when the
+# profile isn't already pointed at BeeGFS.
+- name: Probe current default-profile fstab resources
+  ansible.builtin.command: wwctl profile list --all
+  changed_when: false
+  register: ww_profile
+  tags: [register]
+
+- name: Point default-profile shared mounts at BeeGFS (idempotent)
+  ansible.builtin.command:
+    cmd: ./scripts/ww-set-shared-mounts.sh
+    chdir: "{{ cluster_repo_dir }}"
+  when: "'/mnt/beegfs/home' not in ww_profile.stdout"
+  register: shared_mounts
+  changed_when: "'set default resources.fstab' in shared_mounts.stdout"
+  tags: [register]
