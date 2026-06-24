@@ -233,8 +233,11 @@ ansible-playbook site.yml --tags head
 
 ### Phase 2b — Converge storage (tutorial 04 §2 onward, run from HEAD)
 
-- [ ] **Step 1: `ansible-playbook site.yml --tags storage -e storage_wipe=true`**
+- [ ] **Step 1: `ansible-playbook site.yml --tags common,storage -e storage_wipe=true`**
       (serial:1 per-host setup, then a non-serial finalize play forms the buddy groups).
+      **Include `common`** — it installs `node_exporter` on the storage nodes (the `common` role runs on
+      `hosts: cluster` = head+storage); a `--tags storage`-only run skips it, leaving node-10/11 invisible
+      to Prometheus. (`common` on the head is an idempotent no-op.)
       **The `-e storage_wipe=true` is REQUIRED on a from-scratch rebuild:** Phase 2a reinstalls the
       OS but the BeeGFS data disk (`nvme0n1`) survives, so a stale `format.conf` from the previous
       cluster makes `beegfs-setup-{meta,storage}` skip and the daemons fail to start. The flag zeroes
