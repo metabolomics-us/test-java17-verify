@@ -28,9 +28,14 @@ for m in $NODES; do
   bmc="192.168.40.$((19 + m))"; fab="192.168.5.$((19 + m))"; node="kvm-node-$m"
   echo "== $node  (BMC $bmc, fabric $fab) ==" >&2
 
-  echo "-- step 1: one-time PXE + power cycle (kickstart installs, then powers off) --" >&2
+  echo "-- step 1: one-time PXE, then boot into it (kickstart installs, then powers off) --" >&2
   ipmi "$bmc" chassis bootdev pxe
-  ipmi "$bmc" chassis power cycle
+  # Boot into PXE whether the node is currently on or off — 'power cycle' is unreliable when off.
+  if [ "$(powerstate "$bmc" 2>/dev/null)" = "on" ]; then
+    ipmi "$bmc" chassis power cycle
+  else
+    ipmi "$bmc" chassis power on
+  fi
 
   echo "-- step 2: wait for the install to finish (node powers itself off) --" >&2
   if [ "${DRY_RUN:-0}" != "1" ]; then
