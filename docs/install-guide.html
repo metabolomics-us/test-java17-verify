@@ -706,9 +706,11 @@ workstation usually has no route to the campus IP. If SSH is refused right after
 host key changed: <code>ssh-keygen -R 192.168.5.31</code>, then pin the cluster key (see "SSH prep" above).</p>
 <p><strong><code>handoff.sh</code> fails cloning a private repo:</strong> Use the default <code>rsync</code> mode (it copies this local
 checkout) — only <code>SRC_MODE=git</code> clones, and the head has no GitHub credentials for a private repo.</p>
-<p><strong>Brute-force login attempts on the head:</strong> expected — <code>ens1f0</code> is a public campus IP. The common
-role applies key-only SSH (<code>PasswordAuthentication no</code>), so attempts fail; rotate the bootstrap
-<code>diego</code> password and consider restricting campus-zone SSH to known source ranges.</p></div></section>
+<p><strong>Brute-force login attempts on the head:</strong> expected — <code>ens1f0</code> is a public campus IP. The head
+<strong>boots hardened</strong> (the kickstart <code>%post</code> writes the SSH policy and installs fail2ban; the common +
+head roles keep them converged): key-only from outside, password allowed only for <strong>non-root from
+the <code>.5</code> fabric</strong>, <strong>root key-only everywhere</strong>, and <strong>fail2ban</strong> bans repeat offenders
+(<code>fail2ban-client status sshd</code>). Rotate the bootstrap <code>diego</code> password after first login.</p></div></section>
 <section class="step" id="step-03"><header class="step-head"><div class="step-no">03</div><div class="step-meta"><h2>Converge the Head</h2><span class="where p-head">head</span></div></header><div class="prose"><p>With the repo at <code>/root/cluster</code> on the head, run Ansible to configure the full control
 plane: Warewulf, Slurm, BeeGFS management daemon, dnsmasq proxyDHCP, monitoring, and the
 compute image build + node registration.</p>

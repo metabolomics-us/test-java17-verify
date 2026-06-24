@@ -1,0 +1,40 @@
+---
+# Brute-force protection on the head — its campus NIC (ens1f0) is internet-reachable and sees
+# constant sshd login attempts. fail2ban (from EPEL) bans IPs after repeated auth failures.
+# Key-only SSH (common role) already defeats password guessing; this rate-limits/blocks the noise.
+- name: EPEL release (provides fail2ban)
+  ansible.builtin.dnf:
+    name: epel-release
+    state: present
+  register: epel_pkg
+  until: epel_pkg is succeeded
+  retries: 3
+  delay: 5
+
+- name: fail2ban
+  ansible.builtin.dnf:
+    name: fail2ban
+    state: present
+  register: f2b_pkg
+  until: f2b_pkg is succeeded
+  retries: 3
+  delay: 5
+
+- name: fail2ban sshd jail (reads the systemd journal)
+  ansible.builtin.copy:
+    dest: /etc/fail2ban/jail.d/sshd.local
+    mode: "0644"
+    content: |
+      [sshd]
+      enabled  = true
+      backend  = systemd
+      maxretry = 4
+      findtime = 10m
+      bantime  = 1h
+  notify: restart fail2ban
+
+- name: fail2ban enabled + running
+  ansible.builtin.systemd:
+    name: fail2ban
+    enabled: true
+    state: started

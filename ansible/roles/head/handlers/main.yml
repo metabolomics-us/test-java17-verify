@@ -14,3 +14,5 @@
   ansible.builtin.systemd: { name: install-assets-http, state: restarted }
 - name: restart beegfs-mgmtd
   ansible.builtin.systemd: { name: beegfs-mgmtd, state: restarted }
+- name: restart fail2ban
+  ansible.builtin.systemd: { name: fail2ban, state: restarted }

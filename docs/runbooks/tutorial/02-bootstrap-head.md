@@ -199,6 +199,8 @@ host key changed: `ssh-keygen -R 192.168.5.31`, then pin the cluster key (see "S
 **`handoff.sh` fails cloning a private repo:** Use the default `rsync` mode (it copies this local
 checkout) — only `SRC_MODE=git` clones, and the head has no GitHub credentials for a private repo.
 
-**Brute-force login attempts on the head:** expected — `ens1f0` is a public campus IP. The common
-role applies key-only SSH (`PasswordAuthentication no`), so attempts fail; rotate the bootstrap
-`diego` password and consider restricting campus-zone SSH to known source ranges.
+**Brute-force login attempts on the head:** expected — `ens1f0` is a public campus IP. The head
+**boots hardened** (the kickstart `%post` writes the SSH policy and installs fail2ban; the common +
+head roles keep them converged): key-only from outside, password allowed only for **non-root from
+the `.5` fabric**, **root key-only everywhere**, and **fail2ban** bans repeat offenders
+(`fail2ban-client status sshd`). Rotate the bootstrap `diego` password after first login.

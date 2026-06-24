@@ -19,20 +19,27 @@
     policy: targeted
     state: permissive
 
-# SSH hardening: key-only auth. The head's campus NIC (ens1f0) is internet-reachable and gets
-# brute-forced; password auth + the kickstart's bootstrap 'diego' password is the exposure.
-# root stays key-only (rootpw is locked anyway); the diego account remains for console/sudo.
-- name: SSH hardening drop-in (key-only auth)
+# SSH hardening: zone-based policy. The head's campus NIC (ens1f0) is internet-reachable and gets
+# brute-forced, so the default is key-only for everyone. From the .5 cluster fabric we allow
+# password auth for non-root accounts (operator convenience on the trusted net); root is key-only
+# everywhere (rootpw is locked anyway). Kept identical to the kickstart %post so first-boot ==
+# converged. The kickstart writes this same file so the head is hardened before Ansible ever runs.
+- name: "SSH hardening drop-in (zone-based: key-only outside, password for non-root on the fabric)"
   ansible.builtin.copy:
     dest: /etc/ssh/sshd_config.d/99-hardening.conf
     mode: "0600"
     validate: "/usr/sbin/sshd -t -f %s"
     content: |
-      # Managed by Ansible (common role) — key-only SSH.
+      # Managed by Ansible (common role) + kickstart %post — zone-based SSH policy.
+      # Default (incl. the campus/public NIC): key-only for everyone.
       PasswordAuthentication no
       KbdInteractiveAuthentication no
       PermitRootLogin prohibit-password
       MaxAuthTries 4
+      # From the .5 cluster fabric: allow password auth for non-root; root stays key-only.
+      Match Address {{ cluster_fabric_cidr }}
+          PasswordAuthentication yes
+          PermitRootLogin prohibit-password
   notify: reload sshd
 
 - name: Cluster groups

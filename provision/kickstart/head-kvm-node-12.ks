@@ -113,6 +113,37 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 SVCEOF
 systemctl enable head-netstate.service
+
+# --- SSH hardening on FIRST boot (before Ansible) — the campus NIC is internet-reachable ---
+# Mirrors the common role: key-only from outside; password for non-root on the .5 fabric; root
+# key-only everywhere. No network needed, so this protection is guaranteed at first boot.
+cat > /etc/ssh/sshd_config.d/99-hardening.conf <<'SSHEOF'
+# Default (incl. the campus/public NIC): key-only for everyone.
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+MaxAuthTries 4
+# From the .5 cluster fabric: allow password auth for non-root; root stays key-only.
+Match Address 192.168.5.0/24
+    PasswordAuthentication yes
+    PermitRootLogin prohibit-password
+SSHEOF
+chmod 600 /etc/ssh/sshd_config.d/99-hardening.conf
+
+# --- fail2ban (best-effort; a transient repo blip falls through to the Ansible converge) ---
+if dnf -y install epel-release && dnf -y install fail2ban; then
+  cat > /etc/fail2ban/jail.d/sshd.local <<'F2BEOF'
+[sshd]
+enabled  = true
+backend  = systemd
+maxretry = 4
+findtime = 10m
+bantime  = 1h
+F2BEOF
+  systemctl enable fail2ban
+else
+  echo "WARN: fail2ban not installed in %post; Ansible converge will install it" >&2
+fi
 %end
 
 reboot

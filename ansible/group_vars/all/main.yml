@@ -26,6 +26,7 @@ head_disabled_nics: [eno1, eno2]
 # 192.168.5.1 router = gateway + DNS + DHCP for the fabric (captured 2026-06-08).
 cluster_gateway: "192.168.5.1"     # next-hop on the .5 fabric (compute/storage egress)
 cluster_dns: ["192.168.5.1"]       # cluster-side resolver; resolves openhpc/beegfs/amazonaws
+cluster_fabric_cidr: "192.168.5.0/24"  # the trusted .5 fabric (SSH password allowed for non-root here)
 # Head campus uplink (the head's own default route + DNS), confirmed 2026-06-09:
 head_public_ip: "128.120.143.172"        # on head_campus_nic (ens1f0)
 head_public_prefix: 24
