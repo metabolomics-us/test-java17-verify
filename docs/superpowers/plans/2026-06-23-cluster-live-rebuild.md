@@ -233,8 +233,13 @@ ansible-playbook site.yml --tags head
 
 ### Phase 2b — Converge storage (tutorial 04 §2 onward, run from HEAD)
 
-- [ ] **Step 1: `ansible-playbook site.yml --tags storage`** (serial:1 — node-10 then node-11; if the
-      first fails the second is untouched).
+- [ ] **Step 1: `ansible-playbook site.yml --tags storage -e storage_wipe=true`**
+      (serial:1 per-host setup, then a non-serial finalize play forms the buddy groups).
+      **The `-e storage_wipe=true` is REQUIRED on a from-scratch rebuild:** Phase 2a reinstalls the
+      OS but the BeeGFS data disk (`nvme0n1`) survives, so a stale `format.conf` from the previous
+      cluster makes `beegfs-setup-{meta,storage}` skip and the daemons fail to start. The flag zeroes
+      `nvme0n1` (DESTRUCTIVE — disposable data only) so setup runs fresh. **Omit the flag** for an
+      add-a-node / re-converge where the data must be preserved (default is non-destructive).
 - [ ] **Step 2: GATE — targets + buddy groups** (`04` §3–4):
 ```bash
 beegfs-ctl --listnodes --nodetype=meta        # IDs 1,2
@@ -249,7 +254,7 @@ beegfs-ctl --listmirrorgroups --nodetype=meta         # group: primary 1 → 2
 - [ ] **Step 1: Flip the gate + mount on the head** (`04` §4.5; the flag defaults false, so the head
       converged with mgmtd-only in Phase 1 — now that storage exists, mount it):
 ```bash
-ansible-playbook site.yml --tags head -e beegfs_storage_ready=true   # head mounts /mnt/beegfs + seeds shared trees
+ansible-playbook site.yml --tags head,storage -e beegfs_storage_ready=true   # head mounts /mnt/beegfs; storage finalize sets the buddymirror pattern
 ```
 - [ ] **Step 2: GATE — head mounted + data-HA pattern** (`04` §5; memory: data must be `buddymirror`,
       not RAID0 — the storage role `setpattern`s it):

@@ -116,12 +116,20 @@ ssh root@192.168.5.30 hostname
 ```bash
 # Run from: head
 cd /root/cluster/ansible
-ansible-playbook site.yml --tags storage
+ansible-playbook site.yml --tags storage                       # add-a-node / re-converge (preserves data)
+# ansible-playbook site.yml --tags storage -e storage_wipe=true  # from-scratch rebuild ONLY (see note)
 ```
 
-`site.yml` applies the storage role with `serial: 1` — it configures kvm-node-10 first,
+> **From-scratch rebuild:** pass `-e storage_wipe=true`. A bare-metal rebuild reinstalls the OS but
+> leaves the BeeGFS data disk (`nvme0n1`) intact, so a stale `format.conf` from the previous cluster
+> makes `beegfs-setup-{meta,storage}` skip and the daemons fail (`No metadata storage directory
+> specified`). The flag zeroes `nvme0n1` (DESTRUCTIVE — disposable data only). **Omit it** for an
+> add-a-node or re-converge where the data must survive; the default path never touches the disk.
+
+`site.yml` applies the per-host storage setup with `serial: 1` — it configures kvm-node-10 first,
 then kvm-node-11. This is intentional: if the first node fails the second is untouched,
-preserving the existing buddy pair.
+preserving the existing buddy pair. Buddy-mirror group creation then runs in a separate,
+**non-serial** finalize play (after both nodes are up), so automatic pairing sees both targets.
 
 The storage role:
 1. Installs BeeGFS packages (`beegfs-meta`, `beegfs-storage`, `beegfs-helperd`, `beegfs-utils`).
@@ -192,7 +200,7 @@ is up, flip it true and re-converge the head so it mounts `/mnt/beegfs` and seed
 # Run from: head
 cd /root/cluster/ansible
 # durable: set beegfs_storage_ready: true in group_vars/all/main.yml, or pass it for this run:
-ansible-playbook site.yml --tags head -e beegfs_storage_ready=true
+ansible-playbook site.yml --tags head,storage -e beegfs_storage_ready=true
 ```
 
 Compute nodes pick up the mount on their next boot (the image already carries the client config).
