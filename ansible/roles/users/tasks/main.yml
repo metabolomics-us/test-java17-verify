@@ -16,7 +16,6 @@
     group: "{{ item.name }}"
     comment: "{{ item.comment | default('') }}"
     shell: /bin/bash
-    home_mode: "0700"
   loop: "{{ cluster_users | default([]) }}"
   loop_control: { label: "{{ item.name }}" }
   tags: [users]
