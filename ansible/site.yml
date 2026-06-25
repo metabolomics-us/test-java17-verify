@@ -22,6 +22,12 @@
     - { role: node_register, tags: [register] }
     - { role: monitoring, tags: [monitoring] }
 
+- name: Cluster users (head accounts + live Warewulf users overlay)
+  hosts: head
+  tags: [users]
+  roles:
+    - { role: users, tags: [users] }
+
 - name: Storage nodes (BeeGFS meta + storage) — per-host setup
   hosts: storage
   serial: 1
