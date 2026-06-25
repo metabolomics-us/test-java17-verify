@@ -98,6 +98,13 @@ inchroot "/opt/beegfs/sbin/beegfs-setup-client -m $HEAD_IP"
 inchroot "sed -i 's|^connAuthFile.*|connAuthFile = /etc/beegfs/connauthfile|' /etc/beegfs/beegfs-client.conf /etc/beegfs/beegfs-helperd.conf"
 # Storage-target offline-detection timeout — keep in sync with group_vars beegfs_target_offline_timeout_secs (200).
 inchroot "sed -i 's|^sysTargetOfflineTimeoutSecs.*|sysTargetOfflineTimeoutSecs = 200|' /etc/beegfs/beegfs-client.conf"
+# TCP retransmit tuning: lower from the 924s default (tcp_retries2=15) so a stuck TCP connection
+# to a hard-powered-off storage node gives up in ~100s. Without this, clients stall until TCP
+# times out (~600s observed) even though mgmtd switches the buddy group at sysTargetOfflineTimeoutSecs
+# (200s). With tcp_retries2=8 the stall is bounded at ~200s (mgmtd detection), not ~600s.
+write /etc/sysctl.d/90-beegfs-ha.conf <<EOF
+net.ipv4.tcp_retries2 = 8
+EOF
 write /etc/beegfs/beegfs-mounts.conf <<EOF
 /mnt/beegfs /etc/beegfs/beegfs-client.conf
 EOF
