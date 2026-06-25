@@ -187,6 +187,9 @@ CVMFS_CACHE_BASE=/var/cache/cvmfs
 EOF
 
 inchroot "cvmfs_config setup"
+# cvmfs_config setup enables autofs — disable it. Compute nodes don't run autofs;
+# CVMFS is accessed on-demand by user shells via the profile.d MODULEPATH, not at boot.
+inchroot "systemctl disable autofs 2>/dev/null || true"
 
 write /etc/profile.d/cvmfs-modules.sh <<'EOF'
 # UC Davis HPCCF module stack via CVMFS (hpc.ucdavis.edu)
@@ -208,6 +211,12 @@ inchroot '
 
 # 8. Services
 inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client node_exporter beegfs-shared-mounts-trigger; systemctl disable firewalld 2>/dev/null || true'
+
+# Disable SELinux in the image. Warewulf boots nodes from tmpfs (rootfs), which has no
+# xattr support. With SELinux=enforcing, dbus-broker can't label its socket and crashes,
+# taking down NetworkManager and the entire boot. Permissive/disabled is safe here since
+# all access control happens at the head (Slurm, SSH, BeeGFS auth).
+inchroot "sed -i 's/^SELINUX=.*/SELINUX=disabled/' /etc/selinux/config"
 
 # 9. Tear down chroot mounts before packing the image.
 unmount_chroot
