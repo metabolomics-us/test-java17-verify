@@ -20,6 +20,17 @@
   loop_control: { label: "{{ item.name }}" }
   tags: [users]
 
+- name: Ensure home directories exist (idempotent — user module skips this for pre-existing users)
+  ansible.builtin.file:
+    path: "/home/{{ item.name }}"
+    state: directory
+    owner: "{{ item.name }}"
+    group: "{{ item.name }}"
+    mode: "0700"
+  loop: "{{ cluster_users | default([]) }}"
+  loop_control: { label: "{{ item.name }}" }
+  tags: [users]
+
 - name: Authorized keys
   ansible.posix.authorized_key:
     user: "{{ item.name }}"
