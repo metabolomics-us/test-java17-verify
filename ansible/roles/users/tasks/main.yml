@@ -53,14 +53,17 @@
 - name: Ensure 'users' is in the default profile runtime overlays + rebuild
   ansible.builtin.shell: |
     set -euo pipefail
+    # WW 4.7 prints `default  RuntimeOverlay  a,b,c` — space-separated, comma-list, NO brackets.
+    # Take the value field only when the line has one, so we read the current list and append
+    # 'users' to it (never clobber other runtime overlays).
     cur="$(wwctl profile list default --all 2>/dev/null \
-            | awk -F'[][]' '/RuntimeOverlay/ {print $2}' | tr -d ' ')"
+            | awk '/ RuntimeOverlay / && NF>2 {print $NF}' | tr -d ' ')"
     case ",$cur," in
-      *,users,*) : ;;                                   # already present
-      *) new="${cur:+$cur,}users"
-         wwctl profile set --yes default --runtime-overlays "$new" ;;
+      *,users,*) ;;                                       # already present — nothing to set
+      *) wwctl profile set --yes default --runtime-overlays "${cur:+$cur,}users"
+         echo CHANGED_ASSIGN ;;
     esac
     wwctl overlay build
   register: ov_assign
-  changed_when: "'users' not in (ov_assign.stdout | default(''))"
+  changed_when: "'CHANGED_ASSIGN' in ov_assign.stdout"
   tags: [users]
