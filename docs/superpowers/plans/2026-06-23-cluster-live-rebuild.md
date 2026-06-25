@@ -188,7 +188,7 @@ ls /var/lib/tftpboot/undionly.kpxe          # iPXE bootfile staged
 - [ ] **Step 5: GATE — compute MACs registered** (`03` §5): `wwctl node list -a | grep kvm-node`
       Expected: 8 rows (nodes 1,3,4,5,6,7,8,9) with IPs `.20 .22 .23 .24 .25 .26 .27 .28` and burned-in MACs.
 
-**PHASE 1 GATE:** all services active, image built (`wwctl container list` shows the rocky9 image),
+**PHASE 1 GATE:** all services active, image built (`wwctl image list` shows the rocky9 image),
 8 nodes registered. `sinfo` shows the partitions with **no nodes up yet** — expected. **STOP on failure.**
 
 ---
