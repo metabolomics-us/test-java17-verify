@@ -2,10 +2,14 @@
 
 **Run from: workstation** (IPMI power control) and **head** (status verification)
 
-This step PXE-boots all eight compute nodes into the Warewulf golden image. Each node
-is brought in one at a time via `playbooks/add-compute.yml`, which registers the node
-in Warewulf, sets a one-time PXE boot via IPMI, powers the node on, and waits for it
-to appear idle in Slurm.
+This step PXE-boots all eight compute nodes into the Warewulf golden image. Registration
+into Warewulf + Slurm already happened during the head converge (step 03); compute is
+**stateless**, so provisioning is just "PXE-boot into the image." Drive the IPMI power/PXE
+from the **workstation** with `bootstrap/power-compute.sh` (it owns the `.40.x` BMC VLAN that the
+head can't route to), then watch nodes reach `idle` in Slurm from the head.
+
+> The single-node Ansible path `playbooks/add-compute.yml` still exists for reviving one node
+> (it also asserts the MAC + re-runs Warewulf registration); see "Single-node / node-7 revival" below.
 
 ## Prerequisites
 
@@ -25,65 +29,48 @@ For each G7 node (kvm-node-1,3,4,5,6,7,8), set PXE-first via RBSU before running
 2. Immediately open SOL: `ipmitool -I lanplus -H 192.168.40.<19+N> -U <user> -E sol activate`
 3. When the HP logo appears press **F9** to enter RBSU.
 4. Navigate to **Standard Boot Order (IPL)** and move the 10G NIC to position 1.
-5. Save and power off. The `add-compute.yml` playbook will power it on correctly.
+5. Save and power off. `power-compute.sh` will power it on correctly.
 
 For kvm-node-9 (Supermicro fat node): BIOS → Boot → set PXE on `enp7s0f0` (I350 first port) first.
 
-## Add each compute node
+## Provision all compute nodes (workstation)
 
-Run `add-compute.yml` for each node. Pass IPMI credentials in the environment; they are
-never stored:
-
-```bash
-# Run from: workstation
-# Repeat for each node: N = 1, 3, 4, 5, 6, 7, 8, 9
-
-IPMI_USER=<user> IPMI_PASSWORD='<pass>' \
-  ansible-playbook ansible/playbooks/add-compute.yml \
-  -e node=kvm-node-1 -e confirm=yes
-```
-
-The playbook:
-1. Asserts the node's PXE MAC is present in `inventory/macs.csv` with `proposed_provisioning=yes`.
-2. Runs `ansible-playbook site.yml --tags register` on the head to ensure the node is in Warewulf.
-3. Sets a one-time PXE boot via IPMI: `ipmitool ... chassis bootdev pxe`.
-4. Powers the node on.
-5. Polls `sinfo` until the node appears `idle` (up to 15 minutes, checking every 15 seconds).
-
-Run all eight nodes (you can overlap them — each takes ~5 minutes to boot and register):
+Run `bootstrap/power-compute.sh` from the workstation. It sets a one-time PXE boot + powers on each
+node via IPMI, then (`WAIT=1`) polls `sinfo` on the head until every node reaches `idle`. Credentials
+come from the environment and are never stored:
 
 ```bash
 # Run from: workstation
-for N in 1 3 4 5 6 7 8 9; do
-  IPMI_USER=<user> IPMI_PASSWORD='<pass>' \
-    ansible-playbook ansible/playbooks/add-compute.yml \
-    -e node=kvm-node-${N} -e confirm=yes
-done
+IPMI_USER=diego IPMI_PASSWORD='<pass>' WAIT=1 ./bootstrap/power-compute.sh
 ```
 
-## node-7 revival
+- `NODES="1 3 4 5 6 7 8 9"` (default = all compute). For one node: `NODES="7"`.
+- `ACTION=on|off|status|cycle` (default `on`; use `cycle` to reboot a running node onto a fresh image).
+- BMC mapping: `192.168.40.(19+N)` → node-1 `.40.20` … node-9 `.40.28`.
+- Without `WAIT=1` it's fire-and-forget; watch progress from the head with `ssh root@192.168.5.31 sinfo`.
 
-kvm-node-7 rejoins the cluster for the first time after being offline. Its PXE MAC
-(fabric NIC `ens2f0`, assigned IP `192.168.5.26`) is already recorded in `inventory/macs.csv`
-as of PR #33 — no additional MAC registration is needed.
+Compute is stateless: booting a node re-images it from the head's golden image — it never wipes a
+stateful disk. The local NVMe is initialized by the ignition overlay (swap + `/localscratch`); shared
+`/home`, `/scratch`, `/opt/ohpc/pub` come from BeeGFS (configured automatically during step 03 register).
 
-For node-7 specifically:
-1. Confirm `macs.csv` has a row with `node=kvm-node-7`, `proposed_provisioning=yes`, and the PXE MAC filled in.
-2. Check its BIOS boot order (G7 RBSU, same procedure as above): 10G NIC (`ens2f0`) must be first.
-3. The node's IPMI BMC is at `192.168.40.26` (formula: 19 + 7 = 26).
-4. Run the playbook:
+## Single-node / node-7 revival
+
+To provision just one node (e.g. reviving node-7), use `NODES`:
 
 ```bash
 # Run from: workstation
-IPMI_USER=<user> IPMI_PASSWORD='<pass>' \
-  ansible-playbook ansible/playbooks/add-compute.yml \
-  -e node=kvm-node-7 -e confirm=yes
+IPMI_USER=diego IPMI_PASSWORD='<pass>' NODES="7" WAIT=1 ./bootstrap/power-compute.sh
 ```
 
-The playbook will PXE-boot node-7 into the golden image. Because it is stateless
-(Warewulf tmpfs root), there is no OS migration — it boots fresh like every other
-compute node. The local NVMe is initialized by the ignition overlay to 16 GiB swap
-plus `/scratch/local`.
+node-7's PXE MAC (fabric NIC `ens2f0`, IP `192.168.5.26`, BMC `192.168.40.26`) is already in
+`inventory/macs.csv` (PR #33). The legacy single-node Ansible path also works and additionally
+asserts the MAC + re-runs Warewulf registration:
+
+```bash
+# Run from: workstation
+IPMI_USER=diego IPMI_PASSWORD='<pass>' \
+  ansible-playbook ansible/playbooks/add-compute.yml -e node=kvm-node-7 -e confirm=yes
+```
 
 ## Verify all compute nodes are idle
 
@@ -121,7 +108,7 @@ With all eight nodes `idle` and BeeGFS mounted (the storage tier from step 04), 
 **Node PXE-boots but gets no image (iPXE error "no filename"):**
 The MAC may not be registered in Warewulf. Run `wwctl node list -a` and confirm the node
 appears. If missing, re-run `ansible-playbook site.yml --tags register` on the head, then
-retry the `add-compute.yml` playbook.
+retry `power-compute.sh` (or `add-compute.yml`).
 
 **Node boots old local OS instead of PXE:**
 BIOS boot order is wrong — the disk is higher priority than the NIC. Enter RBSU (F9 on G7)

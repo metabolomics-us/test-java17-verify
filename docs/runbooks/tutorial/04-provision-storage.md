@@ -116,9 +116,13 @@ ssh root@192.168.5.30 hostname
 ```bash
 # Run from: head
 cd /root/cluster/ansible
-ansible-playbook site.yml --tags storage                       # add-a-node / re-converge (preserves data)
-# ansible-playbook site.yml --tags storage -e storage_wipe=true  # from-scratch rebuild ONLY (see note)
+ansible-playbook site.yml --tags common,storage                       # add-a-node / re-converge (preserves data)
+# ansible-playbook site.yml --tags common,storage -e storage_wipe=true  # from-scratch rebuild ONLY (see note)
 ```
+
+> **Include `common`:** the `common` role (runs on `hosts: cluster` = head + storage) installs
+> `node_exporter` on the storage nodes — a `--tags storage`-only run skips it, leaving node-10/11
+> invisible to Prometheus/Grafana. `common` on the head is an idempotent no-op.
 
 > **From-scratch rebuild:** pass `-e storage_wipe=true`. A bare-metal rebuild reinstalls the OS but
 > leaves the BeeGFS data disk (`nvme0n1`) intact, so a stale `format.conf` from the previous cluster

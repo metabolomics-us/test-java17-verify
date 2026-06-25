@@ -56,7 +56,8 @@ or the head node (as noted) with the cluster repo and Ansible installed.
 
 | Procedure | Playbook (Ansible-first) | Run from |
 |-----------|--------------------------|----------|
-| Add a compute node / revive node-7 | `ansible-playbook playbooks/add-compute.yml -e node=… -e confirm=yes` | workstation |
+| Provision/(re)boot compute (bulk or one) | `IPMI_USER=diego IPMI_PASSWORD=… [NODES="N …"] WAIT=1 ./bootstrap/power-compute.sh` | workstation |
+| Add a compute node / revive node-7 (single, +register) | `ansible-playbook playbooks/add-compute.yml -e node=… -e confirm=yes` | workstation |
 | Remove a compute node | `ansible-playbook playbooks/remove-compute.yml -e node=… -e confirm=yes` | head |
 | Reprovision a node | `ansible-playbook playbooks/reprovision.yml -e node=… -e confirm=yes` | workstation |
 | Add storage capacity | `ansible-playbook playbooks/add-storage.yml -e node=… -e confirm=yes` | workstation+head |
