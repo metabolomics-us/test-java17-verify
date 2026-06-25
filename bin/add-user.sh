@@ -12,6 +12,7 @@ NAME="${1:?usage: add-user.sh NAME UID PUBKEY [COMMENT]}"
 UID_="${2:?need uid (>=1000, unique, stable)}"
 PUBKEY="${3:?need ssh pubkey}"
 COMMENT="${4:-}"
+COMMENT="${COMMENT//\"/}"   # strip " — would break YAML inline value
 
 [[ "$NAME" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo "bad user name: $NAME" >&2; exit 1; }
 [[ "$UID_" =~ ^[0-9]+$ ]] && [ "$UID_" -ge 1000 ] || { echo "uid must be an integer >=1000" >&2; exit 1; }

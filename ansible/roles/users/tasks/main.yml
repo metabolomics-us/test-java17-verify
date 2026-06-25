@@ -37,16 +37,21 @@
   tags: [users]
 
 - name: Render passwd/group into the 'users' overlay (from cluster_users + image base accounts)
-  ansible.builtin.command:
-    cmd: >-
-      ./scripts/render-users-overlay.py
-      --base-passwd /srv/warewulf/chroots/{{ warewulf_image_name | default('rocky9') }}/rootfs/etc/passwd
-      --base-group  /srv/warewulf/chroots/{{ warewulf_image_name | default('rocky9') }}/rootfs/etc/group
+  ansible.builtin.shell: |
+    set -euo pipefail
+    ETCDIR=/var/lib/warewulf/overlays/users/rootfs/etc
+    pre=$(md5sum "$ETCDIR/passwd" "$ETCDIR/group" 2>/dev/null || true)
+    ./scripts/render-users-overlay.py \
+      --base-passwd /srv/warewulf/chroots/{{ warewulf_image_name | default('rocky9') }}/rootfs/etc/passwd \
+      --base-group  /srv/warewulf/chroots/{{ warewulf_image_name | default('rocky9') }}/rootfs/etc/group \
       --out-dir     /var/lib/warewulf/overlays/users/rootfs
+    post=$(md5sum "$ETCDIR/passwd" "$ETCDIR/group" 2>/dev/null || true)
+    [ "$pre" != "$post" ] && echo CHANGED_RENDER || true
+  args:
     chdir: "{{ cluster_repo_dir | default('/root/cluster') }}"
     stdin: "{{ cluster_users | default([]) | to_json }}"
   register: render
-  changed_when: true
+  changed_when: "'CHANGED_RENDER' in render.stdout"
   tags: [users]
 
 - name: Ensure 'users' is in the default profile runtime overlays + rebuild
