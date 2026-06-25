@@ -161,26 +161,21 @@ After the migration completes and the playbook succeeds, remove the node from
 
 ---
 
-## Add a cluster user
+## Add / remove a user
 
+One command on the head (live to compute in ~60 s, no reboot):
 ```bash
-# Run from: head
-
-# 1. Add to group_vars
-#    Edit ansible/group_vars/all/main.yml — append to cluster_users list:
-#    - { name: jsmith, uid: 2002, comment: "Jane Smith",
-#        pubkey: "ssh-ed25519 AAAA... jsmith@ucdavis.edu" }
-
-# 2. Apply Ansible (creates account on head + storage, syncs into compute image)
-cd /root/cluster/ansible
-ansible-playbook site.yml
-
-# 3. Reboot compute nodes to pick up the new image
-scontrol reboot nextstate=resume kvm-node-[1,3-9]
-
-# 4. Add Slurm accounting record
-sacctmgr -i add user jsmith Account=fiehnlab
+bin/add-user.sh NAME UID PUBKEY [COMMENT]      # uid: unique, stable, >=1000
+git add ansible/group_vars/all/users.yml && git commit
 ```
+
+Remove with:
+```bash
+bin/del-user.sh NAME                           # remove from live cluster + repo
+bin/del-user.sh NAME --purge                   # also drop head account + BeeGFS home
+```
+
+See `docs/runbooks/operations.md` for details.
 
 ---
 
