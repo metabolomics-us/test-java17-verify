@@ -8,3 +8,4 @@
 - ansible.builtin.import_tasks: beegfs.yml
 - ansible.builtin.import_tasks: containers.yml
 - ansible.builtin.import_tasks: fail2ban.yml
+- ansible.builtin.import_tasks: github.yml

@@ -7,3 +7,7 @@
 vault_slurmdbd_db_password: "CHANGE-ME-hex"      # openssl rand -hex 16
 vault_beegfs_conn_auth: "CHANGE-ME-64-hex-chars" # 32 random bytes: openssl rand -hex 32
 vault_grafana_admin_password: "CHANGE-ME"        # Grafana admin login (localhost/SSH-tunnel only)
+vault_github_deploy_key_b64: "CHANGE-ME"         # base64 of the GitHub deploy private key:
+                                                  #   ssh-keygen -t ed25519 -C "kvm-node-12 deploy" -f /tmp/gh_deploy -N ""
+                                                  #   base64 -w0 /tmp/gh_deploy && echo
+                                                  # Then add /tmp/gh_deploy.pub as a deploy key on the GitHub repo.
