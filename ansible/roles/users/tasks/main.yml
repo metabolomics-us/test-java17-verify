@@ -41,8 +41,8 @@
   ansible.builtin.command:
     cmd: >-
       ./scripts/render-users-overlay.py
-      --base-passwd /srv/warewulf/chroots/{{ warewulf_image_name }}/rootfs/etc/passwd
-      --base-group  /srv/warewulf/chroots/{{ warewulf_image_name }}/rootfs/etc/group
+      --base-passwd /srv/warewulf/chroots/{{ warewulf_image_name | default('rocky9') }}/rootfs/etc/passwd
+      --base-group  /srv/warewulf/chroots/{{ warewulf_image_name | default('rocky9') }}/rootfs/etc/group
       --out-dir     /var/lib/warewulf/overlays/users/rootfs
     chdir: "{{ cluster_repo_dir | default('/root/cluster') }}"
     stdin: "{{ cluster_users | default([]) | to_json }}"
