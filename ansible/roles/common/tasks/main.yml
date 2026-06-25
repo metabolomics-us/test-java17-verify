@@ -42,29 +42,6 @@
           PermitRootLogin prohibit-password
   notify: reload sshd
 
-- name: Cluster groups
-  ansible.builtin.group:
-    name: "{{ item.name }}"
-    gid: "{{ item.uid }}"
-  loop: "{{ cluster_users }}"
-
-- name: Cluster users (fixed uid/gid so BeeGFS files agree across nodes)
-  ansible.builtin.user:
-    name: "{{ item.name }}"
-    uid: "{{ item.uid }}"
-    group: "{{ item.name }}"
-    comment: "{{ item.comment | default('') }}"
-    shell: /bin/bash
-    home_mode: "0700"
-  loop: "{{ cluster_users }}"
-
-- name: Authorized keys
-  ansible.posix.authorized_key:
-    user: "{{ item.name }}"
-    key: "{{ item.pubkey }}"
-  loop: "{{ cluster_users }}"
-  when: item.pubkey is defined and item.pubkey | length > 0
-
 # ---- node_exporter (Prometheus node metrics) — upstream static binary (no rpm in repos) ----
 - name: Download node_exporter static binary
   ansible.builtin.get_url:

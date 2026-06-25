@@ -52,12 +52,6 @@ cluster_nodes:
   - { name: kvm-node-11, ip: 192.168.5.30 }
   - { name: kvm-node-12, ip: 192.168.5.31 }
 
-# ---- Filled in Task 19 ----
-cluster_users: []
-# cluster_users:
-#   - { name: dpedrosa, uid: 2001, comment: "Diego Pedrosa",
-#       pubkey: "ssh-ed25519 AAAA... dpedrosa@ucdavis.edu" }
-
 # ---- Filled in Task 20 ----
 ecr_account_id: ""
 ecr_region: ""

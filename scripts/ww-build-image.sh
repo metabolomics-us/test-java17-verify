@@ -175,7 +175,7 @@ inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client nod
 unmount_chroot
 trap - EXIT
 
-# 10. Users (from head /etc/passwd — created by ansible) then final build
-run wwctl image syncuser --write "$IMAGE"
+# 10. Final build. Cluster users are NOT baked in — they ship via the 'users' runtime overlay
+#     (scripts/render-users-overlay.py + roles/users), so they propagate live without an image rebuild.
 run wwctl image build "$IMAGE"
 echo "image '$IMAGE' built. nodes pick it up on next PXE boot." >&2

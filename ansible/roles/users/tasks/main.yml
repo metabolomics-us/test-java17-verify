@@ -1,0 +1,73 @@
+---
+# Cluster users: head accounts (BeeGFS-shared home) + a Warewulf RUNTIME overlay carrying
+# passwd/group for compute. wwclient (60s) propagates the overlay live — no reboot, no image rebuild.
+- name: Cluster groups (fixed gid)
+  ansible.builtin.group:
+    name: "{{ item.name }}"
+    gid: "{{ item.uid }}"
+  loop: "{{ cluster_users | default([]) }}"
+  loop_control: { label: "{{ item.name }}" }
+  tags: [users]
+
+- name: Cluster users (fixed uid/gid so BeeGFS ownership agrees fleet-wide; home on BeeGFS /home)
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    uid: "{{ item.uid }}"
+    group: "{{ item.name }}"
+    comment: "{{ item.comment | default('') }}"
+    shell: /bin/bash
+  loop: "{{ cluster_users | default([]) }}"
+  loop_control: { label: "{{ item.name }}" }
+  tags: [users]
+
+- name: Authorized keys
+  ansible.posix.authorized_key:
+    user: "{{ item.name }}"
+    key: "{{ item.pubkey }}"
+  loop: "{{ cluster_users | default([]) }}"
+  loop_control: { label: "{{ item.name }}" }
+  when: item.pubkey is defined and item.pubkey | length > 0
+  tags: [users]
+
+- name: Ensure the 'users' Warewulf overlay exists
+  ansible.builtin.command: wwctl overlay create users
+  register: ov_create
+  changed_when: "'created' in ov_create.stdout | lower"
+  failed_when: ov_create.rc != 0 and 'exists' not in (ov_create.stdout + ov_create.stderr) | lower
+  tags: [users]
+
+- name: Render passwd/group into the 'users' overlay (from cluster_users + image base accounts)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    ETCDIR=/var/lib/warewulf/overlays/users/rootfs/etc
+    pre=$(md5sum "$ETCDIR/passwd" "$ETCDIR/group" 2>/dev/null || true)
+    ./scripts/render-users-overlay.py \
+      --base-passwd /srv/warewulf/chroots/{{ warewulf_image_name | default('rocky9') }}/rootfs/etc/passwd \
+      --base-group  /srv/warewulf/chroots/{{ warewulf_image_name | default('rocky9') }}/rootfs/etc/group \
+      --out-dir     /var/lib/warewulf/overlays/users/rootfs
+    post=$(md5sum "$ETCDIR/passwd" "$ETCDIR/group" 2>/dev/null || true)
+    [ "$pre" != "$post" ] && echo CHANGED_RENDER || true
+  args:
+    chdir: "{{ cluster_repo_dir | default('/root/cluster') }}"
+    stdin: "{{ cluster_users | default([]) | to_json }}"
+  register: render
+  changed_when: "'CHANGED_RENDER' in render.stdout"
+  tags: [users]
+
+- name: Ensure 'users' is in the default profile runtime overlays + rebuild
+  ansible.builtin.shell: |
+    set -euo pipefail
+    # WW 4.7 prints `default  RuntimeOverlay  a,b,c` — space-separated, comma-list, NO brackets.
+    # Take the value field only when the line has one, so we read the current list and append
+    # 'users' to it (never clobber other runtime overlays).
+    cur="$(wwctl profile list default --all 2>/dev/null \
+            | awk '/ RuntimeOverlay / && NF>2 {print $NF}' | tr -d ' ')"
+    case ",$cur," in
+      *,users,*) ;;                                       # already present — nothing to set
+      *) wwctl profile set --yes default --runtime-overlays "${cur:+$cur,}users"
+         echo CHANGED_ASSIGN ;;
+    esac
+    wwctl overlay build
+  register: ov_assign
+  changed_when: "'CHANGED_ASSIGN' in ov_assign.stdout"
+  tags: [users]
