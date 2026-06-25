@@ -1,0 +1,27 @@
+---
+# AI dev tools: Claude Code, OpenCode, Codex — installed globally on the head.
+# API keys are NOT managed here; set ANTHROPIC_API_KEY / OPENAI_API_KEY in
+# /root/.bashrc or /etc/environment after provisioning.
+- name: NodeSource LTS repo
+  ansible.builtin.shell: |
+    curl -fsSL https://rpm.nodesource.com/setup_lts.x | bash -
+  args:
+    creates: /etc/yum.repos.d/nodesource-lts.repo
+  tags: [head, dev-tools]
+
+- name: Install Node.js
+  ansible.builtin.dnf:
+    name: nodejs
+    state: present
+  tags: [head, dev-tools]
+
+- name: Install AI dev tools globally via npm
+  community.general.npm:
+    name: "{{ item }}"
+    global: true
+    state: present
+  loop:
+    - "@anthropic-ai/claude-code"
+    - "@openai/codex"
+    - opencode
+  tags: [head, dev-tools]
