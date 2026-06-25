@@ -39,7 +39,7 @@ meaningfully exceeds one stream run alone (striping works). If the job fails wit
 4. Power node-11 back on; wait; state returns `Online/Good` (self-heal). Result: ____
 
 ## 9. Update drill (one-image model)
-1. `wwctl container exec rocky9 -- dnf -y install htop` (auto-rebuilds image)
+1. `wwctl image exec rocky9 -- dnf -y install htop` (auto-rebuilds image)
 2. `scontrol reboot nextstate=resume kvm-node-8`
 3. After reboot: `srun -w kvm-node-8 command -v htop` → `/usr/bin/htop`. Result: ____
 

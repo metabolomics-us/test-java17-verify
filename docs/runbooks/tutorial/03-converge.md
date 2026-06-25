@@ -85,7 +85,7 @@ complete (registers nodes against the built image).
 
 # Warewulf is running and has the image
 systemctl is-active warewulfd
-wwctl container list
+wwctl image list
 
 # Slurm control plane
 systemctl is-active slurmctld slurmdbd

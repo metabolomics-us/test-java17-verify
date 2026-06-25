@@ -192,7 +192,7 @@ The one-image model means patching all compute nodes means editing one chroot:
 # Run from: head
 
 # Install or update a package in the compute image
-wwctl container exec rocky9 -- dnf -y install <package>
+wwctl image exec rocky9 -- dnf -y install <package>
 # Warewulf auto-rebuilds the image after exec
 
 # Rolling reboot (nodes come back idle after each reboot)

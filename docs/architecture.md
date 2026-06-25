@@ -211,7 +211,7 @@ The payoff: **manage one OS image, not eleven machines.**
 ```mermaid
 flowchart LR
   edit["Edit the ONE Warewulf<br/>container chroot<br/>(dnf install / update)"]
-  build["wwctl container build"]
+  build["wwctl image build"]
   reboot["scontrol reboot<br/>nextstate=resume"]
   fleet["All 7 compute nodes<br/>come back identical"]
   edit --> build --> reboot --> fleet
@@ -227,7 +227,7 @@ flowchart LR
 
 | Operation | Mechanism | Per-node SSH? |
 |-----------|-----------|---------------|
-| Patch/add software to compute | edit image → `wwctl container build` → reboot | No |
+| Patch/add software to compute | edit image → `wwctl image build` → reboot | No |
 | Change head/storage config | `ansible-playbook site.yml` (in git) | No (Ansible) |
 | Add a compute node | register MAC in Warewulf → PXE boot | No |
 | Add storage capacity | Ansible + BeeGFS target add → rebalance | No |
