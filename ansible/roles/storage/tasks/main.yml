@@ -224,6 +224,18 @@
   loop: [beegfs-meta.conf, beegfs-storage.conf, beegfs-client.conf]
   register: stor_offline_timeout
 
+# Lower TCP retransmit timeout so stuck connections to a dead storage node give up in ~100s.
+# Without this, clients stall until the kernel TCP default (~924s, tcp_retries2=15) times out
+# even though mgmtd switches the buddy group at sysTargetOfflineTimeoutSecs. With retries2=8
+# the failover stall is bounded at ~200s (mgmtd detection) rather than ~600s.
+- name: TCP retransmit tuning for BeeGFS HA (storage)
+  ansible.posix.sysctl:
+    name: net.ipv4.tcp_retries2
+    value: "8"
+    sysctl_file: /etc/sysctl.d/90-beegfs-ha.conf
+    reload: true
+    state: present
+
 - name: meta + storage running
   ansible.builtin.systemd:
     name: "{{ item }}"
