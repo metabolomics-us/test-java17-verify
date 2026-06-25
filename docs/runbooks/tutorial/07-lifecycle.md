@@ -57,6 +57,10 @@ IPMI_USER=<user> IPMI_PASSWORD='<pass>' \
 The playbook registers the node in Warewulf, sets a one-time PXE boot via IPMI, powers
 the node on, and polls until `sinfo` shows it `idle`.
 
+> If the node is **already registered** (just needs a (re)boot into the image), the workstation
+> script is simpler: `IPMI_USER=diego IPMI_PASSWORD='<pass>' NODES="NN" WAIT=1 ./bootstrap/power-compute.sh`
+> — it also provisions all compute at once (default `NODES`), with `ACTION=on|off|status|cycle`.
+
 ---
 
 ## Remove a compute node

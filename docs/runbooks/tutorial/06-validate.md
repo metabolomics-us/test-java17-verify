@@ -35,6 +35,18 @@ Slurm does not create `--output` directories automatically. Create the scratch d
 mkdir -p /scratch/$USER
 ```
 
+## 2b. Compile the MPI test binary
+
+`mpi-hello.sbatch` runs a pre-compiled `/scratch/$USER/mpi_hello`; build it once from the head using
+the OpenMPI toolchain from the shared `/opt/ohpc/pub` (BeeGFS), then copy it into scratch:
+
+```bash
+# Run from: head
+module load gnu13 openmpi5
+make -C validation/src                 # mpicc -O2 -o mpi_hello mpi_hello.c
+cp validation/src/mpi_hello /scratch/$USER/mpi_hello
+```
+
 ## 3. Submit the validation jobs
 
 The validation jobs live in `validation/jobs/`. Submit all three:
