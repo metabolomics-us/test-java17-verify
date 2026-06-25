@@ -31,10 +31,22 @@
   loop_control: { label: "{{ item.name }}" }
   tags: [users]
 
+- name: Ensure .ssh directories exist (pre-create so authorized_key skips SELinux context on BeeGFS)
+  ansible.builtin.file:
+    path: "/home/{{ item.name }}/.ssh"
+    state: directory
+    owner: "{{ item.name }}"
+    group: "{{ item.name }}"
+    mode: "0700"
+  loop: "{{ cluster_users | default([]) }}"
+  loop_control: { label: "{{ item.name }}" }
+  tags: [users]
+
 - name: Authorized keys
   ansible.posix.authorized_key:
     user: "{{ item.name }}"
     key: "{{ item.pubkey }}"
+    manage_dir: false
   loop: "{{ cluster_users | default([]) }}"
   loop_control: { label: "{{ item.name }}" }
   when: item.pubkey is defined and item.pubkey | length > 0
