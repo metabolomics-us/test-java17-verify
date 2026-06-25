@@ -21,7 +21,7 @@ grep -qE "uid:[[:space:]]*$UID_([[:space:],}]|$)" "$USERS_FILE" && { echo "uid $
 
 # Collapse `cluster_users: []` to a block list on first add.
 sed -i -E 's/^cluster_users:[[:space:]]*\[\][[:space:]]*$/cluster_users:/' "$USERS_FILE"
-printf '  - { name: %s, uid: %s, comment: "%s", pubkey: "%s" }\n' "$NAME" "$UID_" "$COMMENT" "$PUBKEY" >> "$USERS_FILE"
+printf '  - { name: %s, uid: %s, comment: "%s", pubkeys: ["%s"] }\n' "$NAME" "$UID_" "$COMMENT" "$PUBKEY" >> "$USERS_FILE"
 echo "added $NAME (uid $UID_) to $USERS_FILE"
 
 [ "$EDIT_ONLY" = 1 ] && exit 0

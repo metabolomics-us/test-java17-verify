@@ -95,6 +95,9 @@ EOF
 
 # 6. BeeGFS client config + mounts (units tolerate the storage tier being down)
 inchroot "/opt/beegfs/sbin/beegfs-setup-client -m $HEAD_IP"
+# connMsgLongTimeout was added to the config template in newer BeeGFS userspace packages
+# but is not recognized by the 7.4.6 kernel module — remove it to prevent mount failure.
+inchroot "sed -i '/^connMsgLongTimeout/d' /etc/beegfs/beegfs-client.conf"
 inchroot "sed -i 's|^connAuthFile.*|connAuthFile = /etc/beegfs/connauthfile|' /etc/beegfs/beegfs-client.conf /etc/beegfs/beegfs-helperd.conf"
 # Storage-target offline-detection timeout — keep in sync with group_vars beegfs_target_offline_timeout_secs (200).
 inchroot "sed -i 's|^sysTargetOfflineTimeoutSecs.*|sysTargetOfflineTimeoutSecs = 200|' /etc/beegfs/beegfs-client.conf"
@@ -187,9 +190,6 @@ CVMFS_CACHE_BASE=/var/cache/cvmfs
 EOF
 
 inchroot "cvmfs_config setup"
-# cvmfs_config setup enables autofs — disable it. Compute nodes don't run autofs;
-# CVMFS is accessed on-demand by user shells via the profile.d MODULEPATH, not at boot.
-inchroot "systemctl disable autofs 2>/dev/null || true"
 
 write /etc/profile.d/cvmfs-modules.sh <<'EOF'
 # UC Davis HPCCF module stack via CVMFS (hpc.ucdavis.edu)
@@ -210,7 +210,7 @@ inchroot '
   sed -i "s/^buildEnabled.*/buildEnabled=false/" /etc/beegfs/beegfs-client-autobuild.conf || true'
 
 # 8. Services
-inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client node_exporter beegfs-shared-mounts-trigger; systemctl disable firewalld 2>/dev/null || true'
+inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client node_exporter beegfs-shared-mounts-trigger autofs; systemctl disable firewalld 2>/dev/null || true'
 
 # Disable SELinux in the image. Warewulf boots nodes from tmpfs (rootfs), which has no
 # xattr support. With SELinux=enforcing, dbus-broker can't label its socket and crashes,

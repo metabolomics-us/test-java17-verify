@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """render-users-overlay.py — build a Warewulf overlay's passwd/group for cluster users.
 
-Reads a JSON array of cluster users ({name,uid,comment,pubkey}) on stdin, plus the compute
+Reads a JSON array of cluster users ({name,uid,comment,pubkeys}) on stdin, plus the compute
 image's base passwd/group, and writes <out-dir>/etc/{passwd,group} = the base SYSTEM accounts
 (uid/gid < 1000 or >= 65000) plus one line per cluster user. Auth is key-based, so no shadow is
 written. Refuses (exit 2, writes nothing) if the base passwd has no uid-0 entry — a guard against

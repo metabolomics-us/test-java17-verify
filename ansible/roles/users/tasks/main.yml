@@ -44,14 +44,14 @@
 
 - name: Authorized keys (copy avoids ansible.posix SELinux xattr on BeeGFS /home)
   ansible.builtin.copy:
-    content: "{{ item.pubkey }}\n"
+    content: "{{ item.pubkeys | join('\n') }}\n"
     dest: "/home/{{ item.name }}/.ssh/authorized_keys"
     owner: "{{ item.name }}"
     group: "{{ item.name }}"
     mode: "0600"
   loop: "{{ cluster_users | default([]) }}"
   loop_control: { label: "{{ item.name }}" }
-  when: item.pubkey is defined and item.pubkey | length > 0
+  when: item.pubkeys is defined and item.pubkeys | length > 0
   tags: [users]
 
 - name: Passwordless sudo for privileged cluster users (sudo:true)
