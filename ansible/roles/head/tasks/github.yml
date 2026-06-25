@@ -31,7 +31,7 @@
   ansible.builtin.shell: |
     set -euo pipefail
     cur=$(git -C {{ cluster_repo_dir | default('/root/cluster') }} remote get-url origin 2>/dev/null || true)
-    want=git@github.com:metabolomics-us/cluster.git
+    want=git@github.com:metabolomics-us/fiehnlab-slurm-cluster.git
     if [ "$cur" != "$want" ]; then
       git -C {{ cluster_repo_dir | default('/root/cluster') }} remote set-url origin "$want"
       echo CHANGED
