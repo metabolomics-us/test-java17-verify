@@ -1,0 +1,5 @@
+---
+# Cluster users — managed by bin/add-user.sh / bin/del-user.sh and applied with
+# `ansible-playbook site.yml --tags users`. One entry per line so the wrappers can edit safely.
+# Each: { name, uid (unique + STABLE, >=1000 — BeeGFS ownership depends on it), comment, pubkey }
+cluster_users: []
