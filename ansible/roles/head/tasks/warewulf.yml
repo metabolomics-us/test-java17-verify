@@ -133,3 +133,14 @@
   ansible.posix.authorized_key:
     user: root
     key: "{{ cluster_pub_slurp.content | b64decode | trim }}"
+
+- name: Set campus DNS in Warewulf default profile (resolv overlay reads netdev DNS tag)
+  ansible.builtin.shell: |
+    cur=$(wwctl profile list default --all 2>/dev/null | awk '/DNS/ {print $NF}')
+    if [ "$cur" = "128.120.136.129" ]; then echo ALREADY; exit 0; fi
+    wwctl profile set --yes default --netdev default --nettagdel DNS 2>/dev/null || true
+    wwctl profile set --yes default --netdev default --nettagadd DNS=128.120.136.129
+    echo CHANGED
+  register: ww_dns
+  changed_when: "'CHANGED' in ww_dns.stdout"
+  tags: [head, warewulf]
