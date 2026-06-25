@@ -1,9 +1,9 @@
 ---
 # Cluster users — managed by bin/add-user.sh / bin/del-user.sh and applied with
 # `ansible-playbook site.yml --tags users`. One entry per line so the wrappers can edit safely.
-# Each: { name, uid (unique + STABLE, >=1000 — BeeGFS ownership depends on it), comment, pubkey }
+# Each: { name, uid (unique + STABLE, >=1000 — BeeGFS ownership depends on it), comment, pubkey, sudo (optional bool) }
 cluster_users:
-  - { name: diego, uid: 1000, comment: "Diego", pubkey: "ecdsa-sha2-nistp521 AAAAE2VjZHNhLXNoYTItbmlzdHA1MjEAAAAIbmlzdHA1MjEAAACFBABc2Qsb71d+0+US842I43y+0NZfTF0J0L5YOvbfwZpTAvKR+nCccUFp2D8atNi+c+pyafQT/LGkU1TdkA0/Z3CjSgAX2oU09ijw/tCkMyG+wBOueL+WDcxGkzaih6dYqm/QdZ2ySxkUeM9NgpR2DkMjAlep0yoH6T0hV56JaGTNzCl5vQ== diego@farnsworth" }
-  - { name: wohlgemuth, uid: 1001, comment: "Gert", pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFVYNjFmiwaHvAqkRh7xu7QoM5V312aae1MPUntB6FIn berlinguyinca@gmail.com" }
+  - { name: diego, uid: 1000, comment: "Diego", sudo: true, pubkey: "ecdsa-sha2-nistp521 AAAAE2VjZHNhLXNoYTItbmlzdHA1MjEAAAAIbmlzdHA1MjEAAACFBABc2Qsb71d+0+US842I43y+0NZfTF0J0L5YOvbfwZpTAvKR+nCccUFp2D8atNi+c+pyafQT/LGkU1TdkA0/Z3CjSgAX2oU09ijw/tCkMyG+wBOueL+WDcxGkzaih6dYqm/QdZ2ySxkUeM9NgpR2DkMjAlep0yoH6T0hV56JaGTNzCl5vQ== diego@farnsworth" }
+  - { name: wohlgemuth, uid: 1001, comment: "Gert", sudo: true, pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFVYNjFmiwaHvAqkRh7xu7QoM5V312aae1MPUntB6FIn berlinguyinca@gmail.com" }
   - { name: jvogel, uid: 1002, comment: "Joe", pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO1zzWbZr6D9glmvngfl04i62vVHYwVHKeZpgvSeyd5M ECS050" }
 

@@ -54,6 +54,16 @@
   when: item.pubkey is defined and item.pubkey | length > 0
   tags: [users]
 
+- name: Passwordless sudo for privileged cluster users (sudo:true)
+  ansible.builtin.copy:
+    content: "{{ cluster_users | default([]) | selectattr('sudo', 'defined') | selectattr('sudo') | map(attribute='name') | map('regex_replace', '^(.+)$', '\\1 ALL=(ALL) NOPASSWD: ALL') | join('\n') }}\n"
+    dest: /etc/sudoers.d/cluster-users
+    owner: root
+    group: root
+    mode: "0440"
+    validate: visudo -cf %s
+  tags: [users]
+
 - name: Ensure the 'users' Warewulf overlay exists
   ansible.builtin.command: wwctl overlay create users
   register: ov_create
