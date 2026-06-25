@@ -134,13 +134,39 @@
     user: root
     key: "{{ cluster_pub_slurp.content | b64decode | trim }}"
 
-- name: Set campus DNS in Warewulf default profile (resolv overlay reads netdev DNS tag)
+- name: Ensure site overlay rootfs/etc directory exists
+  ansible.builtin.file:
+    path: /var/lib/warewulf/overlays/site/rootfs/etc
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [head, warewulf]
+
+- name: Site overlay resolv.conf with campus DNS
+  # Warewulf's built-in 'resolv' overlay generates /etc/resolv.conf from netdev tags.
+  # The nettagadd DNS= mechanism doesn't persist reliably in WW 4.7. Instead, write a
+  # static resolv.conf into the 'site' overlay and add 'site' to the system overlays so
+  # it runs AFTER 'resolv' at boot, overwriting the empty generated file. autofs (CVMFS)
+  # needs DNS at boot — runtime overlay (wwclient) is too late.
+  ansible.builtin.copy:
+    content: "nameserver 128.120.136.129\n"
+    dest: /var/lib/warewulf/overlays/site/rootfs/etc/resolv.conf
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [head, warewulf]
+
+- name: Add site overlay to system overlays (ensures resolv.conf is applied at boot)
   ansible.builtin.shell: |
-    cur=$(wwctl profile list default --all 2>/dev/null | awk '/DNS/ {print $NF}')
-    if [ "$cur" = "128.120.136.129" ]; then echo ALREADY; exit 0; fi
-    wwctl profile set --yes default --netdev default --nettagdel DNS 2>/dev/null || true
-    wwctl profile set --yes default --netdev default --nettagadd DNS=128.120.136.129
-    echo CHANGED
-  register: ww_dns
-  changed_when: "'CHANGED' in ww_dns.stdout"
+    set -euo pipefail
+    cur=$(wwctl profile list default --all 2>/dev/null \
+          | awk '/ SystemOverlay / && NF>2 {print $NF}' | tr -d ' ')
+    case ",$cur," in
+      *,site,*) echo ALREADY ;;
+      *) wwctl profile set --yes default --system-overlays "${cur},site"
+         echo CHANGED ;;
+    esac
+  register: ww_sysov
+  changed_when: "'CHANGED' in ww_sysov.stdout"
   tags: [head, warewulf]
