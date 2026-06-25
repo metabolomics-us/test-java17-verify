@@ -122,7 +122,14 @@
 # The inventory targets the head at its own IP, so the head SSHes to ITSELF (via /root/.ssh/cluster,
 # per Warewulf's `Host *` config) to run Ansible. It must therefore trust its own cluster key —
 # otherwise a head play fails 'unreachable' right after the key is overridden.
+# Use slurp (reads from the managed host) not lookup('file') (reads from the control node —
+# fails when Ansible runs from the workstation and cluster.pub only exists on the head).
+- name: Read cluster.pub from the head
+  ansible.builtin.slurp:
+    src: /root/.ssh/cluster.pub
+  register: cluster_pub_slurp
+
 - name: Authorize the head's own cluster key (head SSHes to itself for Ansible)
   ansible.posix.authorized_key:
     user: root
-    key: "{{ lookup('file', '/root/.ssh/cluster.pub') }}"
+    key: "{{ cluster_pub_slurp.content | b64decode | trim }}"
