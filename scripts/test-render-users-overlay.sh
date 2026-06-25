@@ -23,7 +23,7 @@ check(){ if eval "$2"; then echo "  ok: $1"; else echo "  FAIL: $1"; fail=1; fi;
 
 # Happy path: keep system accounts (<1000 or >=65000), drop stale uid-1000 base user,
 # append cluster users.
-echo '[{"name":"alice","uid":2002,"comment":"Alice","pubkey":"ssh-ed25519 AAA alice"}]' \
+echo '[{"name":"alice","uid":2002,"comment":"Alice","pubkeys":["ssh-ed25519 AAA alice"]}]' \
   | python3 "$R" --base-passwd "$tmp/base.passwd" --base-group "$tmp/base.group" --out-dir "$tmp/out"
 P="$tmp/out/etc/passwd"; G="$tmp/out/etc/group"
 check "root preserved"        "grep -q '^root:x:0:0:' '$P'"
