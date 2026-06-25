@@ -95,6 +95,9 @@ EOF
 
 # 6. BeeGFS client config + mounts (units tolerate the storage tier being down)
 inchroot "/opt/beegfs/sbin/beegfs-setup-client -m $HEAD_IP"
+# connMsgLongTimeout was added to the config template in newer BeeGFS userspace packages
+# but is not recognized by the 7.4.6 kernel module — remove it to prevent mount failure.
+inchroot "sed -i '/^connMsgLongTimeout/d' /etc/beegfs/beegfs-client.conf"
 inchroot "sed -i 's|^connAuthFile.*|connAuthFile = /etc/beegfs/connauthfile|' /etc/beegfs/beegfs-client.conf /etc/beegfs/beegfs-helperd.conf"
 # Storage-target offline-detection timeout — keep in sync with group_vars beegfs_target_offline_timeout_secs (200).
 inchroot "sed -i 's|^sysTargetOfflineTimeoutSecs.*|sysTargetOfflineTimeoutSecs = 200|' /etc/beegfs/beegfs-client.conf"
