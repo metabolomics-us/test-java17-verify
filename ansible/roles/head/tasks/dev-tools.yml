@@ -23,5 +23,5 @@
   loop:
     - "@anthropic-ai/claude-code"
     - "@openai/codex"
-    - opencode
+    - opencode-ai
   tags: [head, dev-tools]
