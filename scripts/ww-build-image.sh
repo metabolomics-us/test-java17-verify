@@ -66,7 +66,7 @@ mount_chroot
 run dnf --installroot="$CHROOT" --setopt=reposdir=/etc/yum.repos.d --releasever=9 -y install \
   kernel ohpc-base-compute slurm-slurmd-ohpc hwloc-libs munge lmod-ohpc chrony \
   apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make ignition \
-  vim-enhanced
+  vim-enhanced cvmfs
 
 # 3. Cluster auth + identity
 run mkdir -p "${CHROOT}/etc/munge" "${CHROOT}/etc/beegfs"
@@ -165,6 +165,37 @@ User=root
 WantedBy=multi-user.target
 EOF
 
+# 6c. CVMFS client config — mounts hpc.ucdavis.edu via autofs on compute nodes.
+#     The CVMFS repo on the head (from roles/head/tasks/cvmfs.yml) makes `cvmfs`
+#     available to dnf --installroot above. Key + config mirror roles/head/tasks/cvmfs.yml.
+#     NOTE: Spack modules are x86_64_v3 (AVX2) — use conda/* modules on G7 nodes.
+run mkdir -p "${CHROOT}/etc/cvmfs/keys/hpc.ucdavis.edu"
+run cp "$(dirname "$0")/../ansible/roles/head/files/cvmfs-hpc.ucdavis.edu.pub" \
+  "${CHROOT}/etc/cvmfs/keys/hpc.ucdavis.edu/hpc.ucdavis.edu.pub"
+inchroot "chmod 644 /etc/cvmfs/keys/hpc.ucdavis.edu/hpc.ucdavis.edu.pub"
+
+write /etc/cvmfs/config.d/hpc.ucdavis.edu.conf <<'EOF'
+CVMFS_SERVER_URL="http://fs1.hive.hpc.ucdavis.edu/cvmfs/@fqrn@;http://fs2.hive.hpc.ucdavis.edu/cvmfs/@fqrn@;http://fs6.hive.hpc.ucdavis.edu/cvmfs/@fqrn@;http://software.hpc.ucdavis.edu/cvmfs/@fqrn@"
+CVMFS_KEYS_DIR=/etc/cvmfs/keys/hpc.ucdavis.edu
+CVMFS_CLAIM_OWNERSHIP=no
+EOF
+
+write /etc/cvmfs/default.local <<'EOF'
+CVMFS_HTTP_PROXY=DIRECT
+CVMFS_QUOTA_LIMIT=10000
+CVMFS_CACHE_BASE=/var/cache/cvmfs
+EOF
+
+inchroot "cvmfs_config setup"
+
+write /etc/profile.d/cvmfs-modules.sh <<'EOF'
+# UC Davis HPCCF module stack via CVMFS (hpc.ucdavis.edu)
+# Spack modules: built for x86_64_v3 (AVX2) — head only; use conda/* on G7 compute nodes
+if [ -d /cvmfs/hpc.ucdavis.edu ]; then
+  export MODULEPATH=/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/core:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/general:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/lang:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/system:/cvmfs/hpc.ucdavis.edu/sw/modulefiles:/cvmfs/hpc.ucdavis.edu/sw/conda/modulefiles${MODULEPATH:+:$MODULEPATH}
+fi
+EOF
+
 # 7. Build beegfs kernel module against the IMAGE kernel (not the head's),
 #    then disable on-boot autobuild so nodes never need gcc at runtime.
 inchroot '
@@ -176,7 +207,7 @@ inchroot '
   sed -i "s/^buildEnabled.*/buildEnabled=false/" /etc/beegfs/beegfs-client-autobuild.conf || true'
 
 # 8. Services
-inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client node_exporter beegfs-shared-mounts-trigger; systemctl disable firewalld 2>/dev/null || true'
+inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client node_exporter beegfs-shared-mounts-trigger autofs; systemctl disable firewalld 2>/dev/null || true'
 
 # 9. Tear down chroot mounts before packing the image.
 unmount_chroot
