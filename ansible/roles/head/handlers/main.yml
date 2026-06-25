@@ -16,3 +16,5 @@
   ansible.builtin.systemd: { name: beegfs-mgmtd, state: restarted }
 - name: restart fail2ban
   ansible.builtin.systemd: { name: fail2ban, state: restarted }
+- name: restart autofs
+  ansible.builtin.systemd: { name: autofs, state: restarted }

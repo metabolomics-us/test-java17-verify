@@ -1,0 +1,87 @@
+---
+# CVMFS client — mounts hpc.ucdavis.edu to make the UC Davis HPCCF Spack + conda
+# module stack available on the head (and via profile.d for interactive users).
+# NOTE: Spack modules were built for linux-ubuntu22.04-x86_64_v3 (AVX2). The head
+# (kvm-node-12) supports AVX2; G7 compute nodes (Sandy Bridge) do NOT — those users
+# should stick to conda/* modules which are architecture-agnostic.
+- name: Install CVMFS release RPM (adds cern.ch repo)
+  ansible.builtin.dnf:
+    name: https://ecsft.cern.ch/dist/cvmfs/cvmfs-release/cvmfs-release-latest.noarch.rpm
+    state: present
+    disable_gpg_check: true
+  tags: [head, cvmfs]
+
+- name: Install CVMFS client package
+  ansible.builtin.dnf:
+    name: cvmfs
+    state: present
+  tags: [head, cvmfs]
+
+- name: CVMFS key directory for hpc.ucdavis.edu
+  ansible.builtin.file:
+    path: /etc/cvmfs/keys/hpc.ucdavis.edu
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [head, cvmfs]
+
+- name: CVMFS public key for hpc.ucdavis.edu
+  ansible.builtin.copy:
+    src: cvmfs-hpc.ucdavis.edu.pub
+    dest: /etc/cvmfs/keys/hpc.ucdavis.edu/hpc.ucdavis.edu.pub
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [head, cvmfs]
+
+- name: CVMFS repo config for hpc.ucdavis.edu
+  ansible.builtin.copy:
+    content: |
+      CVMFS_SERVER_URL="http://fs1.hive.hpc.ucdavis.edu/cvmfs/@fqrn@;http://fs2.hive.hpc.ucdavis.edu/cvmfs/@fqrn@;http://fs6.hive.hpc.ucdavis.edu/cvmfs/@fqrn@;http://software.hpc.ucdavis.edu/cvmfs/@fqrn@"
+      CVMFS_KEYS_DIR=/etc/cvmfs/keys/hpc.ucdavis.edu
+      CVMFS_CLAIM_OWNERSHIP=no
+    dest: /etc/cvmfs/config.d/hpc.ucdavis.edu.conf
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [head, cvmfs]
+
+- name: CVMFS local defaults (direct — no proxy needed, head has campus IP)
+  ansible.builtin.copy:
+    content: |
+      CVMFS_HTTP_PROXY=DIRECT
+      CVMFS_QUOTA_LIMIT=20000
+      CVMFS_CACHE_BASE=/var/cache/cvmfs
+    dest: /etc/cvmfs/default.local
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart autofs
+  tags: [head, cvmfs]
+
+- name: CVMFS setup (writes autofs map)
+  ansible.builtin.command: cvmfs_config setup
+  changed_when: false
+  tags: [head, cvmfs]
+
+- name: autofs enabled and started
+  ansible.builtin.systemd:
+    name: autofs
+    state: started
+    enabled: true
+  tags: [head, cvmfs]
+
+- name: Module paths for hpc.ucdavis.edu CVMFS stack (profile.d — all login shells)
+  ansible.builtin.copy:
+    content: |
+      # UC Davis HPCCF module stack via CVMFS (hpc.ucdavis.edu)
+      # Spack modules: built for x86_64_v3 (AVX2) — head only; use conda/* on G7 compute nodes
+      if [ -d /cvmfs/hpc.ucdavis.edu ]; then
+        export MODULEPATH=/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/core:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/general:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/lang:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/system:/cvmfs/hpc.ucdavis.edu/sw/modulefiles:/cvmfs/hpc.ucdavis.edu/sw/conda/modulefiles${MODULEPATH:+:$MODULEPATH}
+      fi
+    dest: /etc/profile.d/cvmfs-modules.sh
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [head, cvmfs]
