@@ -42,11 +42,13 @@
   loop_control: { label: "{{ item.name }}" }
   tags: [users]
 
-- name: Authorized keys
-  ansible.posix.authorized_key:
-    user: "{{ item.name }}"
-    key: "{{ item.pubkey }}"
-    manage_dir: false
+- name: Authorized keys (copy avoids ansible.posix SELinux xattr on BeeGFS /home)
+  ansible.builtin.copy:
+    content: "{{ item.pubkey }}\n"
+    dest: "/home/{{ item.name }}/.ssh/authorized_keys"
+    owner: "{{ item.name }}"
+    group: "{{ item.name }}"
+    mode: "0600"
   loop: "{{ cluster_users | default([]) }}"
   loop_control: { label: "{{ item.name }}" }
   when: item.pubkey is defined and item.pubkey | length > 0
