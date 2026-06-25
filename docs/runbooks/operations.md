@@ -1,7 +1,7 @@
 # Operations runbook — the §5.6 maintenance model
 
 ## Patch OS / add software to ALL compute nodes
-    wwctl container exec rocky9 -- dnf -y update        # or install <pkg>
+    wwctl image exec rocky9 -- dnf -y update            # or install <pkg>  (WW 4.7 = `image`, not `container`)
     scontrol reboot nextstate=resume ASAP kvm-node-[1,3-6,8],kvm-node-9
 No per-node SSH, ever.
 
@@ -14,11 +14,18 @@ No per-node SSH, ever.
    re-run `ansible-playbook site.yml --limit head`, `scontrol reconfigure`.
 
 ## Add a user
-1. Append to `cluster_users` in `ansible/group_vars/all/main.yml`, commit.
-2. `ansible-playbook site.yml` (creates on head+storage)
-3. `wwctl container syncuser --write rocky9 && wwctl container build rocky9`
-   (compute nodes pick it up on next reboot; until then `scontrol reboot nextstate=resume` as convenient)
-4. `sacctmgr -i add user <name> Account=fiehnlab`
+1. Append to `cluster_users` in `ansible/group_vars/all/main.yml` — `{name, uid, comment, pubkey}`.
+   Use a unique, **stable** uid (≥1000); BeeGFS file ownership depends on it being identical fleet-wide. Commit.
+2. `ansible-playbook site.yml --tags common` — creates the group + user (fixed uid/gid) + authorized key on
+   head + storage. `/home` is a BeeGFS bind, so the user's home is created once and shared cluster-wide.
+3. Bake the user into the compute image: `ansible-playbook site.yml --tags image`
+   (runs `wwctl image syncuser --write` + image rebuild). Manual equivalent:
+   `wwctl image syncuser --write rocky9 && wwctl image build rocky9`. (WW 4.7 = `image`, not `container`.)
+4. Roll the new image to running compute nodes so they resolve the user (new nodes get it on first boot):
+   from the workstation `IPMI_USER=diego IPMI_PASSWORD='<pass>' ACTION=cycle WAIT=1 ./bootstrap/power-compute.sh`.
+5. **(Optional)** Slurm accounting — NOT required to submit jobs (`AccountingStorageEnforce` is unset, so any
+   Unix user can run). Only for per-user accounting/enforcement:
+   `sacctmgr -i add account fiehnlab` (once, if absent) then `sacctmgr -i add user <name> Account=fiehnlab`.
 
 ## Add storage capacity (no migration — spec §5.3)
 1. Rack node, kickstart `provision/kickstart/storage-node.ks`, add to `[storage]` inventory + `beegfs_ids`.
