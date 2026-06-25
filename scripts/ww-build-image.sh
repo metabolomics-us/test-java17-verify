@@ -178,7 +178,7 @@ run cp "$(dirname "$0")/../ansible/roles/head/files/cvmfs-hpc.ucdavis.edu.pub" \
 inchroot "chmod 644 /etc/cvmfs/keys/hpc.ucdavis.edu/hpc.ucdavis.edu.pub"
 
 write /etc/cvmfs/config.d/hpc.ucdavis.edu.conf <<'EOF'
-CVMFS_SERVER_URL="http://fs1.hive.hpc.ucdavis.edu/cvmfs/@fqrn@;http://fs2.hive.hpc.ucdavis.edu/cvmfs/@fqrn@;http://fs6.hive.hpc.ucdavis.edu/cvmfs/@fqrn@;http://software.hpc.ucdavis.edu/cvmfs/@fqrn@"
+CVMFS_SERVER_URL="http://software.hpc.ucdavis.edu/cvmfs/@fqrn@"
 CVMFS_KEYS_DIR=/etc/cvmfs/keys/hpc.ucdavis.edu
 CVMFS_CLAIM_OWNERSHIP=no
 EOF

@@ -38,7 +38,7 @@
 - name: CVMFS repo config for hpc.ucdavis.edu
   ansible.builtin.copy:
     content: |
-      CVMFS_SERVER_URL="http://fs1.hive.hpc.ucdavis.edu/cvmfs/@fqrn@;http://fs2.hive.hpc.ucdavis.edu/cvmfs/@fqrn@;http://fs6.hive.hpc.ucdavis.edu/cvmfs/@fqrn@;http://software.hpc.ucdavis.edu/cvmfs/@fqrn@"
+      CVMFS_SERVER_URL="http://software.hpc.ucdavis.edu/cvmfs/@fqrn@"
       CVMFS_KEYS_DIR=/etc/cvmfs/keys/hpc.ucdavis.edu
       CVMFS_CLAIM_OWNERSHIP=no
     dest: /etc/cvmfs/config.d/hpc.ucdavis.edu.conf
