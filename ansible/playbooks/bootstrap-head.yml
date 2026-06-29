@@ -23,3 +23,42 @@
       ansible.builtin.assert:
         that: macs.stat.exists
         fail_msg: "inventory/macs.csv missing from the checkout."
+
+    # Install the stable cluster SSH key from the vault before site.yml runs.
+    # Without this, Ansible's first connection attempt to storage nodes uses the
+    # freshly-generated id_ed25519 (from handoff.sh), which those nodes don't know.
+    # The warewulf role also installs this key, but mid-site.yml is too late.
+    - name: Install stable cluster SSH key from vault
+      ansible.builtin.copy:
+        content: "{{ vault_cluster_ssh_private_key_b64 | b64decode }}"
+        dest: /root/.ssh/cluster
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Generate cluster.pub from cluster private key
+      ansible.builtin.shell: ssh-keygen -y -f /root/.ssh/cluster > /root/.ssh/cluster.pub
+
+    - name: Read cluster.pub
+      ansible.builtin.slurp:
+        src: /root/.ssh/cluster.pub
+      register: cluster_pub_slurp
+
+    - name: Authorize cluster key on head (site.yml uses it to reach head over its own IP)
+      ansible.posix.authorized_key:
+        user: root
+        key: "{{ cluster_pub_slurp.content | b64decode | trim }}"
+
+    - name: Write SSH client config to use cluster key for all nodes
+      ansible.builtin.blockinfile:
+        path: /root/.ssh/config
+        create: yes
+        mode: "0600"
+        marker: "# {mark} ANSIBLE MANAGED — cluster key bootstrap"
+        block: |
+          Host *
+              IdentityFile /root/.ssh/cluster
+              IdentitiesOnly yes
+              StrictHostKeyChecking no
+              UserKnownHostsFile /dev/null

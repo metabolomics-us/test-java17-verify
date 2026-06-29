@@ -14,6 +14,12 @@
     fail_msg: "Run the head role first (munge.key / connauthfile must exist before building the image)."
   tags: [image]
 
+- name: Ensure tar is installed (ww-build-image.sh uses it to unpack node_exporter)
+  ansible.builtin.dnf:
+    name: tar
+    state: present
+  tags: [image]
+
 - name: Build the golden compute image
   ansible.builtin.command:
     cmd: ./scripts/ww-build-image.sh

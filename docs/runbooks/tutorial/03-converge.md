@@ -36,11 +36,20 @@ ansible-vault view group_vars/all/vault.yml
 
 ## 3. Full converge with site.yml
 
-Run the full site.yml to configure all stateful nodes (head + storage):
+> **From-scratch bare-metal build:** `site.yml` configures the storage nodes as part of its
+> single run. Storage nodes must be **reachable with Rocky 9 installed** before you run it.
+> If you have not yet installed the storage OS, **complete Step 04 section 0** first, then
+> return here. Running site.yml against nodes that have no OS will fail the `[storage]` play.
+
+Run the full site.yml to configure all stateful nodes (head + storage) in one pass:
 
 ```bash
 # Run from: head
-ansible-playbook site.yml
+# From-scratch build — storage OS freshly installed (wipes stale BeeGFS data disk):
+ansible-playbook site.yml -e storage_wipe=true
+
+# Re-converge / add-a-node — storage data must be preserved (omit storage_wipe):
+# ansible-playbook site.yml
 ```
 
 site.yml applies roles in this order, which is also the dependency order:
@@ -51,8 +60,9 @@ site.yml applies roles in this order, which is also the dependency order:
 | `head` | head | Warewulf, slurmctld, slurmdbd, MariaDB, munge, dnsmasq proxyDHCP, network (nmstate), BeeGFS mgmtd |
 | `image` | warewulf_image | Builds the Rocky 9 compute image (dnf chroot install) |
 | `register` | node_register | Registers all `proposed_provisioning=yes` MACs from `inventory/macs.csv` into Warewulf |
-| `storage` | storage | BeeGFS meta+storage daemons on kvm-node-10/11 (run separately in step 04) |
+| `storage` | storage | BeeGFS meta+storage daemons on kvm-node-10/11 (serial: 1 — node-10 first) |
 | `monitoring` | monitoring | Prometheus, Grafana, node/Slurm/BeeGFS exporters on the head |
+| `beegfs_client` | head | Mounts `/mnt/beegfs` on the head and seeds `/home`, `/scratch`, `/opt/ohpc/pub` (runs after storage) |
 
 ### Per-phase tags (optional)
 
@@ -122,6 +132,7 @@ that node and re-run `ansible-playbook site.yml --tags register`.
 - Compute image built and stored in Warewulf.
 - All 8 compute nodes registered by MAC (they will appear in `sinfo` once PXE-booted in step 05).
 - Monitoring stack running (Grafana on `192.168.5.31:3000`, accessible via SSH tunnel — see `docs/runbooks/monitoring.md`).
-- Storage nodes not yet converged — that is step 04 (provisioned before compute).
+- Storage nodes (kvm-node-10/11) running `beegfs-meta` + `beegfs-storage`, buddy-mirrored.
+- `/mnt/beegfs` mounted on the head; `/home`, `/scratch`, `/opt/ohpc/pub` accessible.
 
-Proceed to `04-provision-storage.md` to bring up the BeeGFS storage tier.
+Proceed to `04-provision-storage.md` to verify the BeeGFS tier, then `05-provision-compute.md`.

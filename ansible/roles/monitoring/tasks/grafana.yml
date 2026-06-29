@@ -61,6 +61,39 @@
   failed_when: false
   notify: restart grafana
 
+- name: Check if Grafana is currently active
+  ansible.builtin.command: systemctl is-active grafana-server
+  register: grafana_active
+  changed_when: false
+  failed_when: false
+
+- name: Remove orphaned Grafana SQLite WAL files (safe when not active)
+  # An unclean kill (e.g. systemd restart loop during a namespace failure) leaves
+  # grafana.db-wal/-shm orphaned. Grafana then blocks on WAL recovery at startup,
+  # causing the next start to time out. Only remove when Grafana is not active.
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /var/lib/grafana/grafana.db-wal
+    - /var/lib/grafana/grafana.db-shm
+  when: grafana_active.stdout != 'active'
+
+- name: Grafana systemd drop-in dir
+  ansible.builtin.file:
+    path: /etc/systemd/system/grafana-server.service.d
+    state: directory
+    mode: "0755"
+
+- name: Grafana systemd drop-in — extended start timeout
+  # Grafana uses Type=notify; the default 90s TimeoutStartSec is too short after a
+  # DB recovery (orphaned WAL from an unclean kill triggers SQLite checkpoint on startup).
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/grafana-server.service.d/timeout.conf
+    content: "[Service]\nTimeoutStartSec=300\n"
+    mode: "0644"
+  notify: reload systemd daemon
+
 - name: Grafana running
   ansible.builtin.systemd:
     name: grafana-server

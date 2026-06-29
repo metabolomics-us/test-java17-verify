@@ -61,7 +61,7 @@ for line in "${rows[@]}"; do
   # Idempotent: only add a node that isn't registered yet — re-runs (e.g. a head re-converge)
   # must not abort with "nodename already exists". The node set steps below still reapply config.
   # (If a node's PXE MAC changed, `wwctl node delete` it first, or use playbooks/add-compute.yml.)
-  if wwctl node list "$node" >/dev/null 2>&1; then
+  if wwctl node list "$node" 2>/dev/null | tail -n +3 | grep -q .; then
     echo "  $node already registered — skipping add" >&2
   else
     run wwctl node add "$node" \

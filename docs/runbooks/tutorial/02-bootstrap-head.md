@@ -33,7 +33,6 @@ prints the **manual virtual-media** step it cannot perform headlessly, and sets 
 IPMI_USER=<user> \
 IPMI_PASSWORD='<pass>' \
 ISO=/path/to/Rocky-9-x86_64-minimal.iso \
-SMCIPMITOOL=/opt/smcipmitool/SMCIPMITool \
 ./bootstrap/install-head.sh
 ```
 
@@ -56,14 +55,6 @@ Step 1 (manual — this ATEN BMC can't script virtual media): attach the ISO as 
 Complete the virtual media attach **before** the node tries to boot from it. The script
 has already set the one-time boot device to CD-ROM and cycled power — you have about
 30–60 seconds before the BIOS POST completes and tries to boot.
-
-### Virtual media via SMCIPMITool
-
-```bash
-# Run from: workstation
-/opt/smcipmitool/SMCIPMITool 192.168.40.31 "<user>" '<pass>' \
-  wsiso mount "/path/to/Rocky-9-x86_64-dvd.iso"
-```
 
 ### Virtual media via web iKVM
 
@@ -111,8 +102,9 @@ The kickstart (`provision/kickstart/head-kvm-node-12.ks`) runs unattended. Its `
 MAC guard verifies that the 10G NIC MAC `0c:c4:7a:6b:70:db` is present before allowing
 any disk wipe — if you accidentally boot the wrong machine, the install halts safely.
 
-The install takes 10–20 minutes. When anaconda finishes it powers off. The script then
-instructs you to SSH in:
+The install takes 10–20 minutes. When anaconda finishes it **reboots** (the kickstart ends
+with `reboot`, not `poweroff` — remove the virtual CD immediately after the install finishes
+so the node boots from disk on the automatic restart). The script then instructs you to SSH in:
 
 ```bash
 # Run from: workstation

@@ -67,6 +67,9 @@
   register: mirrormd
   changed_when: "'succeeded' in (mirrormd.stdout | lower)"
   failed_when: mirrormd.rc != 0 and 'already enabled' not in ((mirrormd.stdout + mirrormd.stderr) | lower)
+  until: mirrormd.rc == 0 or 'already enabled' in ((mirrormd.stdout + mirrormd.stderr) | lower)
+  retries: 6
+  delay: 10
 
 # --mirrormd's own NOTE: "restart all metadata services now" to finish activating mirroring.
 # Runs on both storage hosts only when mirroring was just enabled (no clients yet, so safe).

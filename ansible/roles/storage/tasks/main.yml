@@ -243,6 +243,25 @@
     state: started
   loop: [beegfs-meta, beegfs-storage]
 
+# Daemons that survive a head rebuild without a storage OS reinstall hold a stale mgmtd
+# connection: state:started above is a no-op on already-running services, so they never
+# reconnect to the new mgmtd. Detect the case (running but no targets registered) and
+# restart once so mirror.yml sees both targets.
+- name: Check if this node's storage target is registered with mgmtd
+  ansible.builtin.command: beegfs-ctl --listtargets --nodetype=storage
+  register: ctl_pre_check
+  changed_when: false
+  failed_when: false
+
+- name: Restart beegfs-meta + beegfs-storage if not registered (stale mgmtd connection)
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: restarted
+  loop: [beegfs-meta, beegfs-storage]
+  when: >
+    ctl_pre_check.rc == 0 and
+    (beegfs_ids[inventory_hostname] | string ~ '01') not in ctl_pre_check.stdout
+
 # state:started above won't restart already-running daemons, so apply a changed timeout explicitly.
 - name: Restart beegfs-meta + beegfs-storage to apply the offline timeout (on change)
   ansible.builtin.systemd:

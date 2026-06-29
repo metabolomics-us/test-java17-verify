@@ -18,7 +18,8 @@
 #   IPMI_USER=<u> IPMI_PASSWORD='<p>' ISO=/path/Rocky-9.iso ./bootstrap/install-head.sh
 # Env: HEAD_BMC=192.168.40.31  KS=<repo>/provision/kickstart/head-kvm-node-12.ks
 #      KS_SERVE_IP=<auto: workstation 192.168.5.x>  KS_SERVE_PORT=8000  EMBED=0|1
-#      DRY_RUN=1  SMCIPMITOOL=/opt/smcipmitool/SMCIPMITool
+#      DRY_RUN=1
+# Virtual media: attach the ISO via the web iKVM at https://<HEAD_BMC>/
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
@@ -69,8 +70,8 @@ fi
 
 echo "" >&2
 echo "Step 1 (manual — this ATEN BMC can't script virtual media): attach the ISO as a virtual CD:" >&2
-echo "    ${SMCIPMITOOL:-SMCIPMITool} $HEAD_BMC \"$IPMI_USER\" '<pass>' wsiso mount \"$BOOT_ISO\"" >&2
-echo "  ...or via web iKVM at https://$HEAD_BMC/ (Virtual Media > attach \"$BOOT_ISO\")." >&2
+echo "  Open https://$HEAD_BMC/ → Remote Control → iKVM/HTML5 → Virtual Media → CD-ROM Image" >&2
+echo "  and attach: $BOOT_ISO" >&2
 echo "  The kickstart %pre MAC-guard refuses the wrong chassis before any disk wipe." >&2
 
 ipmi chassis bootdev cdrom    # one-time boot to the virtual CD (not persistent)

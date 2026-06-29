@@ -1,0 +1,24 @@
+---
+# Render per-node kickstarts for storage nodes into /srv/provision/ks/ on the head.
+# Files are named by the node's 10G MAC (hyphenated) so iPXE's ${mac:hexhyp} resolves them.
+# Run after setting pxe_install=true in inventory/hosts.ini for the nodes to install.
+#   ansible-playbook playbooks/render-kickstarts.yml
+- name: Render storage node kickstarts onto the head
+  hosts: storage
+  gather_facts: false
+  tasks:
+    - name: Ensure /srv/provision/ks exists on the head
+      ansible.builtin.file:
+        path: /srv/provision/ks
+        state: directory
+        mode: "0755"
+      delegate_to: "{{ groups['head'][0] }}"
+      run_once: true
+
+    - name: "Render kickstart for {{ inventory_hostname }} ({{ storage_10g_mac }})"
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../../provision/kickstart/storage-node.ks.j2"
+        dest: "/srv/provision/ks/{{ storage_10g_mac | replace(':', '-') }}.ks"
+        mode: "0644"
+      delegate_to: "{{ groups['head'][0] }}"
+      when: pxe_install | default(false) | bool

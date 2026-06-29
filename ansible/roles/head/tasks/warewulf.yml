@@ -135,8 +135,13 @@
     key: "{{ cluster_pub_slurp.content | b64decode | trim }}"
 
 - name: Ensure site overlay rootfs/etc directory exists
+  # WW4 on this system stores site (user-created) overlays under /srv/warewulf/overlays/,
+  # not /var/lib/warewulf/overlays/. Only /srv/warewulf/overlays/ appears in `wwctl overlay list`
+  # with SITE=true; /var/lib/warewulf/overlays/ holds WW4's own internal state (profile DB etc.)
+  # and is NOT scanned for overlays. Using the wrong path silently creates the dir but wwctl
+  # overlay build then reports "overlay does not exist" for every node.
   ansible.builtin.file:
-    path: /var/lib/warewulf/overlays/site/rootfs/etc
+    path: /srv/warewulf/overlays/site/rootfs/etc
     state: directory
     owner: root
     group: root
@@ -151,7 +156,7 @@
   # needs DNS at boot — runtime overlay (wwclient) is too late.
   ansible.builtin.copy:
     content: "nameserver 128.120.136.129\n"
-    dest: /var/lib/warewulf/overlays/site/rootfs/etc/resolv.conf
+    dest: /srv/warewulf/overlays/site/rootfs/etc/resolv.conf
     owner: root
     group: root
     mode: "0644"
