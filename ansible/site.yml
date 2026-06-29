@@ -55,7 +55,7 @@
 # then forces the flag true to mount /mnt/beegfs and seed /home, /scratch, /opt/ohpc/pub.
 - name: Enable BeeGFS client on head (after storage tier is up)
   hosts: head
-  tags: [head, beegfs_client]
+  tags: [beegfs_client]
   vars:
     beegfs_storage_ready: true
   tasks:
@@ -63,4 +63,4 @@
       ansible.builtin.import_role:
         name: head
         tasks_from: beegfs.yml
-      tags: [head, beegfs_client]
+      tags: [beegfs_client]
