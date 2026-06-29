@@ -7,6 +7,14 @@
   hosts: storage
   gather_facts: false
   tasks:
+    - name: Ensure /srv/provision/ks exists on the head
+      ansible.builtin.file:
+        path: /srv/provision/ks
+        state: directory
+        mode: "0755"
+      delegate_to: "{{ groups['head'][0] }}"
+      run_once: true
+
     - name: "Render kickstart for {{ inventory_hostname }} ({{ storage_10g_mac }})"
       ansible.builtin.template:
         src: "{{ playbook_dir }}/../../provision/kickstart/storage-node.ks.j2"
