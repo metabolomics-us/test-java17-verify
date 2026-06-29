@@ -2,6 +2,10 @@
 - name: Set hostname
   ansible.builtin.hostname:
     name: "{{ inventory_hostname }}"
+  # systemd-hostnamed fails to set up its mount namespace when /home is a BeeGFS
+  # bind mount (status=226/NAMESPACE). The hostname only needs changing on first
+  # install; skip the call entirely when it's already correct.
+  when: ansible_hostname != inventory_hostname
 
 - name: Cluster /etc/hosts
   ansible.builtin.template:
