@@ -5,3 +5,5 @@
   ansible.builtin.systemd: { name: grafana-server, state: restarted }
 - name: restart slurm_exporter
   ansible.builtin.systemd: { name: prometheus-slurm-exporter, state: restarted }
+- name: reload systemd daemon
+  ansible.builtin.systemd: { daemon_reload: true }
