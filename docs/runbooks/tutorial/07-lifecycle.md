@@ -82,6 +82,43 @@ from Warewulf, and powers it off via IPMI. After the playbook completes:
 
 ---
 
+## Power control (day-2)
+
+For day-2 on/off/reset/status operations on compute nodes, use `scripts/ipmi-power.sh`
+from the **workstation** (which has br40 access to the `192.168.40.0/24` BMC subnet).
+
+```bash
+# Run from: workstation
+
+# Check power state of all compute nodes
+IPMI_USER=diego ./scripts/ipmi-power.sh status
+
+# Check a subset of nodes
+IPMI_USER=diego ./scripts/ipmi-power.sh status 1 3 9
+
+# Warm-reset one node (e.g. after a kernel hang)
+IPMI_USER=diego ./scripts/ipmi-power.sh reset 7
+
+# Power off nodes before hardware work
+IPMI_USER=diego ./scripts/ipmi-power.sh off 6 7
+
+# Power on all compute nodes
+IPMI_USER=diego ./scripts/ipmi-power.sh on
+```
+
+Commands: `on | off | reset | cycle | status`. Nodes can be bare numbers (`1`) or
+`kvm-node-N` — the default (no node list) targets all compute nodes (`1 3 4 5 6 7 8 9`).
+If `IPMI_PASSWORD` is not set the script prompts for it; it is never stored or logged.
+
+> **`ipmi-power.sh` vs `power-compute.sh`:** `bootstrap/power-compute.sh` is
+> provisioning-specific — it sets a one-time PXE boot via IPMI, powers the node on, then
+> optionally polls `sinfo` until the node appears `idle`. Use it when you need a node to
+> re-image from the Warewulf golden image (e.g. initial build, reprovision). Use
+> `scripts/ipmi-power.sh` for everything else: checking power state, rebooting a stuck node,
+> powering nodes off for hardware work, etc.
+
+---
+
 ## Add a storage node
 
 Use this to expand the storage tier with a third (or fourth) node. Storage nodes must
