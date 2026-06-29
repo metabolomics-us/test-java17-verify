@@ -52,7 +52,7 @@ untouched at install time).
 
    ```bash
    # Run from: head
-   ansible-playbook site.yml --tags head
+   ansible-playbook site.yml --tags common,head
    systemctl is-active install-assets-http dnsmasq
    curl -sI http://192.168.5.31:8000/ks/0c-c4-7a-78-a4-b7.ks    # expect HTTP/1.0 200
    ```
