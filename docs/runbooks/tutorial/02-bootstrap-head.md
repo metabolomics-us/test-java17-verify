@@ -33,7 +33,6 @@ prints the **manual virtual-media** step it cannot perform headlessly, and sets 
 IPMI_USER=<user> \
 IPMI_PASSWORD='<pass>' \
 ISO=/path/to/Rocky-9-x86_64-minimal.iso \
-SMCIPMITOOL=/opt/smcipmitool/SMCIPMITool \
 ./bootstrap/install-head.sh
 ```
 
@@ -56,14 +55,6 @@ Step 1 (manual — this ATEN BMC can't script virtual media): attach the ISO as 
 Complete the virtual media attach **before** the node tries to boot from it. The script
 has already set the one-time boot device to CD-ROM and cycled power — you have about
 30–60 seconds before the BIOS POST completes and tries to boot.
-
-### Virtual media via SMCIPMITool
-
-```bash
-# Run from: workstation
-/opt/smcipmitool/SMCIPMITool 192.168.40.31 "<user>" '<pass>' \
-  wsiso mount "/path/to/Rocky-9-x86_64-dvd.iso"
-```
 
 ### Virtual media via web iKVM
 
