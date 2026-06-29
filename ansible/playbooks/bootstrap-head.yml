@@ -39,6 +39,7 @@
 
     - name: Generate cluster.pub from cluster private key
       ansible.builtin.shell: ssh-keygen -y -f /root/.ssh/cluster > /root/.ssh/cluster.pub
+      changed_when: false
 
     - name: Read cluster.pub
       ansible.builtin.slurp:
@@ -57,7 +58,7 @@
         mode: "0600"
         marker: "# {mark} ANSIBLE MANAGED — cluster key bootstrap"
         block: |
-          Host *
+          Host 192.168.5.* 192.168.40.*
               IdentityFile /root/.ssh/cluster
               IdentitiesOnly yes
               StrictHostKeyChecking no
