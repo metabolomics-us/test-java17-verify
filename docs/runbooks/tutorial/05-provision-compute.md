@@ -85,10 +85,10 @@ Expected output: all eight compute nodes showing `idle` in the `compute` partiti
 Example:
 
 ```
-PARTITION AVAIL  TIMELIMIT  NODES  STATE NODELIST
-compute*     up   infinite      8   idle kvm-node-[1,3-9]
-mpi          up   infinite      7   idle kvm-node-[1,3-8]
-bigmem       up   infinite      1   idle kvm-node-9
+PARTITION AVAIL  TIMELIMIT   NODES  STATE NODELIST
+compute*     up 30-00:00:00      8   idle kvm-node-[1,3-9]
+mpi          up 30-00:00:00      7   idle kvm-node-[1,3-8]
+bigmem       up 30-00:00:00      1   idle kvm-node-9
 ```
 
 If a node shows `down` or `drain` rather than `idle`, check:

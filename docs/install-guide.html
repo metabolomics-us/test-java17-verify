@@ -423,7 +423,7 @@ environment. Most are already filled from the preflight capture (see <code>docs/
 </tr>
 <tr>
 <td><code>cluster_users</code></td>
-<td>list of <code>{name, uid, comment, pubkey}</code> dicts</td>
+<td>list of <code>{name, uid, comment, pubkeys: [&lt;key&gt;]}</code> dicts — in <code>group_vars/all/users.yml</code></td>
 <td>add your users</td>
 </tr>
 <tr>
@@ -499,12 +499,12 @@ row — it is already recorded in <code>macs.csv</code> as of PR #33.</p>
 <tr>
 <td>kvm-node-7</td>
 <td>ens2f0</td>
-<td>(see macs.csv — <code>.26</code> row, <code>proposed_provisioning=yes</code>)</td>
+<td>78:e3:b5:f5:fb:00</td>
 </tr>
 <tr>
 <td>kvm-node-8</td>
 <td>ens2f0</td>
-<td>(see macs.csv)</td>
+<td>28:92:4a:d1:e2:c0</td>
 </tr>
 <tr>
 <td>kvm-node-9</td>
@@ -1123,10 +1123,10 @@ sinfo
 </code></pre>
 <p>Expected output: all eight compute nodes showing <code>idle</code> in the <code>compute</code> partition.
 Example:</p>
-<pre><code>PARTITION AVAIL  TIMELIMIT  NODES  STATE NODELIST
-compute*     up   infinite      8   idle kvm-node-[1,3-9]
-mpi          up   infinite      7   idle kvm-node-[1,3-8]
-bigmem       up   infinite      1   idle kvm-node-9
+<pre><code>PARTITION AVAIL  TIMELIMIT   NODES  STATE NODELIST
+compute*     up 30-00:00:00      8   idle kvm-node-[1,3-9]
+mpi          up 30-00:00:00      7   idle kvm-node-[1,3-8]
+bigmem       up 30-00:00:00      1   idle kvm-node-9
 </code></pre>
 <p>If a node shows <code>down</code> or <code>drain</code> rather than <code>idle</code>, check:</p>
 <pre><code class="language-bash"># Run from: head
@@ -1157,10 +1157,10 @@ sinfo
 </code></pre>
 <p>Expected: 8 compute nodes idle across the three partitions. The head itself is not a
 compute node — sinfo will show exactly 8 nodes, not 11.</p>
-<pre><code>PARTITION AVAIL  TIMELIMIT  NODES  STATE NODELIST
-compute*     up   infinite      8   idle kvm-node-[1,3-9]
-mpi          up   infinite      7   idle kvm-node-[1,3-8]
-bigmem       up   infinite      1   idle kvm-node-9
+<pre><code>PARTITION AVAIL  TIMELIMIT   NODES  STATE NODELIST
+compute*     up 30-00:00:00      8   idle kvm-node-[1,3-9]
+mpi          up 30-00:00:00      7   idle kvm-node-[1,3-8]
+bigmem       up 30-00:00:00      1   idle kvm-node-9
 </code></pre>
 <p>If any nodes are missing or show <code>down</code>, resolve them before continuing (see
 <code>docs/runbooks/operations.md</code> and <code>08-repair.md</code>).</p>
@@ -1330,6 +1330,38 @@ from Warewulf, and powers it off via IPMI. After the playbook completes:</p>
 <li>Optionally remove the MAC row from <code>inventory/macs.csv</code> and commit.</li>
 </ol>
 <hr />
+<h2>Power control (day-2)</h2>
+<p>For day-2 on/off/reset/status operations on compute nodes, use <code>scripts/ipmi-power.sh</code>
+from the <strong>workstation</strong> (which has br40 access to the <code>192.168.40.0/24</code> BMC subnet).</p>
+<pre><code class="language-bash"># Run from: workstation
+
+# Check power state of all compute nodes
+IPMI_USER=diego ./scripts/ipmi-power.sh status
+
+# Check a subset of nodes
+IPMI_USER=diego ./scripts/ipmi-power.sh status 1 3 9
+
+# Warm-reset one node (e.g. after a kernel hang)
+IPMI_USER=diego ./scripts/ipmi-power.sh reset 7
+
+# Power off nodes before hardware work
+IPMI_USER=diego ./scripts/ipmi-power.sh off 6 7
+
+# Power on all compute nodes
+IPMI_USER=diego ./scripts/ipmi-power.sh on
+</code></pre>
+<p>Commands: <code>on | off | reset | cycle | status</code>. Nodes can be bare numbers (<code>1</code>) or
+<code>kvm-node-N</code> — the default (no node list) targets all compute nodes (<code>1 3 4 5 6 7 8 9</code>).
+If <code>IPMI_PASSWORD</code> is not set the script prompts for it; it is never stored or logged.</p>
+<blockquote>
+<p><strong><code>ipmi-power.sh</code> vs <code>power-compute.sh</code>:</strong> <code>bootstrap/power-compute.sh</code> is
+provisioning-specific — it sets a one-time PXE boot via IPMI, powers the node on, then
+optionally polls <code>sinfo</code> until the node appears <code>idle</code>. Use it when you need a node to
+re-image from the Warewulf golden image (e.g. initial build, reprovision). Use
+<code>scripts/ipmi-power.sh</code> for everything else: checking power state, rebooting a stuck node,
+powering nodes off for hardware work, etc.</p>
+</blockquote>
+<hr />
 <h2>Add a storage node</h2>
 <p>Use this to expand the storage tier with a third (or fourth) node. Storage nodes must
 be installed first (Rocky 9 via kickstart in <code>provision/kickstart/storage-node.ks</code>)
@@ -1387,24 +1419,16 @@ beegfs-ctl --migrate --nodetype=storage --targetid=&lt;target-id&gt; \
 <p>After the migration completes and the playbook succeeds, remove the node from
 <code>ansible/inventory/hosts.ini</code> and commit.</p>
 <hr />
-<h2>Add a cluster user</h2>
-<pre><code class="language-bash"># Run from: head
-
-# 1. Add to group_vars
-#    Edit ansible/group_vars/all/main.yml — append to cluster_users list:
-#    - { name: jsmith, uid: 2002, comment: &quot;Jane Smith&quot;,
-#        pubkey: &quot;ssh-ed25519 AAAA... jsmith@ucdavis.edu&quot; }
-
-# 2. Apply Ansible (creates account on head + storage, syncs into compute image)
-cd /root/cluster/ansible
-ansible-playbook site.yml
-
-# 3. Reboot compute nodes to pick up the new image
-scontrol reboot nextstate=resume kvm-node-[1,3-9]
-
-# 4. Add Slurm accounting record
-sacctmgr -i add user jsmith Account=fiehnlab
+<h2>Add / remove a user</h2>
+<p>One command on the head (live to compute in ~60 s, no reboot):</p>
+<pre><code class="language-bash">bin/add-user.sh NAME UID PUBKEY [COMMENT]      # uid: unique, stable, &gt;=1000
+git add ansible/group_vars/all/users.yml &amp;&amp; git commit
 </code></pre>
+<p>Remove with:</p>
+<pre><code class="language-bash">bin/del-user.sh NAME                           # remove from live cluster + repo
+bin/del-user.sh NAME --purge                   # also drop head account + BeeGFS home
+</code></pre>
+<p>See <code>docs/runbooks/operations.md</code> for details.</p>
 <hr />
 <h2>Patch the compute image</h2>
 <p>The one-image model means patching all compute nodes means editing one chroot:</p>
@@ -1523,7 +1547,7 @@ cron to catch configuration decay:</p>
 <tr>
 <td>Node won't PXE-boot (boots local disk or hangs)</td>
 <td>BIOS boot order</td>
-<td>Enter RBSU (G7: F9 at POST) and move the 10G NIC to boot position 1; or force one-time PXE: <code>ipmitool -I lanplus -H 192.168.40.&lt;19+N&gt; -U &lt;user&gt; -E chassis bootdev pxe</code> then power cycle</td>
+<td>Enter RBSU (G7: F9 at POST) and move the 10G NIC to boot position 1; or force one-time PXE boot: <code>ipmitool -I lanplus -H 192.168.40.&lt;19+N&gt; -U &lt;user&gt; -E chassis bootdev pxe</code> then reset the node: <code>IPMI_USER=diego ./scripts/ipmi-power.sh reset N</code> (raw fallback: <code>ipmitool -I lanplus -H 192.168.40.&lt;19+N&gt; -U &lt;user&gt; -E chassis power cycle</code>)</td>
 </tr>
 <tr>
 <td>Node shows <code>down</code> or <code>drain</code> in <code>sinfo</code></td>

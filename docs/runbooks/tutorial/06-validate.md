@@ -17,10 +17,10 @@ Expected: 8 compute nodes idle across the three partitions. The head itself is n
 compute node — sinfo will show exactly 8 nodes, not 11.
 
 ```
-PARTITION AVAIL  TIMELIMIT  NODES  STATE NODELIST
-compute*     up   infinite      8   idle kvm-node-[1,3-9]
-mpi          up   infinite      7   idle kvm-node-[1,3-8]
-bigmem       up   infinite      1   idle kvm-node-9
+PARTITION AVAIL  TIMELIMIT   NODES  STATE NODELIST
+compute*     up 30-00:00:00      8   idle kvm-node-[1,3-9]
+mpi          up 30-00:00:00      7   idle kvm-node-[1,3-8]
+bigmem       up 30-00:00:00      1   idle kvm-node-9
 ```
 
 If any nodes are missing or show `down`, resolve them before continuing (see
