@@ -42,7 +42,7 @@ flowchart TB
       s10["<b>kvm-node-10</b><br/>R308 · 1TB NVMe · dual 10G<br/>beegfs-meta + beegfs-storage"]
       s11["<b>kvm-node-11</b><br/>R308 · 1TB NVMe · dual 10G<br/>beegfs-meta + beegfs-storage"]
     end
-    compute["<b>7× COMPUTE</b><br/>kvm-node-1,3,4,5,6,8 (HP G7)  +  kvm-node-9 (fat: 252GB RAM, 3.6TB SSD)<br/>slurmd · munge · Apptainer · BeeGFS client<br/>node-7 rejoins here when revived"]
+    compute["<b>8× COMPUTE</b><br/>kvm-node-1,3,4,5,6,7,8 (HP G7)  +  kvm-node-9 (fat: 252GB RAM, 3.6TB SSD)<br/>slurmd · munge · Apptainer · BeeGFS client · CVMFS (autofs)"]
   end
 
   internet --- campus
@@ -67,7 +67,7 @@ stack is **one golden image**; the head and storage stacks are **Ansible-managed
 flowchart TB
   subgraph H["HEAD — kvm-node-12 (stateful, Ansible)"]
     direction TB
-    h1["Warewulf 4 · Slurm control · BeeGFS mgmtd · ECR/Apptainer login"]
+    h1["Warewulf 4 · Slurm control · BeeGFS mgmtd · ECR/Apptainer login · Prometheus + Grafana"]
     h2["slurmctld · slurmdbd → MariaDB · munge (key authority) · chrony server"]
     h3["dnsmasq proxyDHCP · TFTP (iPXE) · warewulfd HTTP image store"]
     h4["Rocky Linux 9 (kickstart install on HW RAID)"]
@@ -75,14 +75,14 @@ flowchart TB
     h1 --> h2 --> h3 --> h4 --> h5
   end
 
-  subgraph C["COMPUTE — 7 nodes (stateless, golden image)"]
+  subgraph C["COMPUTE — 8 nodes (stateless, golden image)"]
     direction TB
-    c1["User jobs · MPI ranks · Apptainer (docker://ECR)"]
-    c2["OpenMPI 5 + PMIx + UCX · Lmod<br/>(loaded from shared /opt/ohpc/pub)"]
+    c1["User jobs · MPI ranks · Apptainer (docker://ECR) · CVMFS modules (autofs)"]
+    c2["OpenMPI 5 + PMIx + UCX · Lmod<br/>(loaded from shared /opt/ohpc/pub via BeeGFS + CVMFS hpc.ucdavis.edu)"]
     c3["slurmd (configless → head) · munge · cgroups enforcement"]
     c4["BeeGFS client (kmod baked in) · chrony client"]
     c5["Rocky 9 golden image — tmpfs root (OpenHPC chroot)"]
-    c6["Local NVMe → 16GiB swap + /scratch/local · 10G PXE NIC"]
+    c6["Local NVMe → 16GiB swap + /localscratch · 10G PXE NIC"]
     c1 --> c2 --> c3 --> c4 --> c5 --> c6
   end
 
@@ -125,7 +125,7 @@ sequenceDiagram
     D-->>N: boot info only — next-server + iPXE filename (no IP)
     N->>T: fetch iPXE bootloader (undionly.kpxe)
     N->>W: iPXE chainloads → fetch golden image (tmpfs root) + node overlay
-    Note over N: ignition lays down swap + /scratch/local on local NVMe
+    Note over N: ignition lays down swap + /localscratch on local NVMe
     N->>N: boot Rocky 9 in RAM · start munge, chrony, beegfs-client
     N->>CT: slurmd --conf-server HEAD → pull slurm.conf et al.
     N->>B: mount /home /scratch /opt/ohpc/pub
@@ -157,12 +157,12 @@ flowchart TB
     st10 <-->|"storage buddy group<br/>(files stripe + replicate)"| st11
   end
 
-  clients["BeeGFS clients<br/>(all 7 compute + head)<br/>kmod baked into the image"]
+  clients["BeeGFS clients<br/>(all 8 compute + head)<br/>kmod baked into the image"]
 
   mgmtd -. "registers targets" .-> mirror
   clients -->|"single mount → /mnt/beegfs<br/>bind: /home /scratch /opt/ohpc/pub"| mirror
 
-  note["Throughput: files stripe across both targets (parallel BW)<br/>Capacity: ~1TB usable mirrored day one · grows additively, no migration<br/>Per-job fast scratch stays node-local at /scratch/local"]
+  note["Throughput: files stripe across both targets (parallel BW)<br/>Capacity: ~1TB usable mirrored day one · grows additively, no migration<br/>Per-job fast scratch stays node-local at /localscratch"]
   mirror -.- note
 ```
 
@@ -188,8 +188,8 @@ flowchart TB
 
   subgraph parts["Partitions (overlap intentional)"]
     direction TB
-    pc["<b>compute</b> (default)<br/>all 7 nodes · array/pipeline jobs"]
-    pm["<b>mpi</b><br/>6 identical G7 · --exclusive · tightly-coupled"]
+    pc["<b>compute</b> (default)<br/>all 8 nodes · MaxTime=30d · array/pipeline jobs"]
+    pm["<b>mpi</b><br/>7 identical G7 · --exclusive · MaxTime=30d · tightly-coupled"]
     pb["<b>bigmem</b><br/>kvm-node-9 only · 252GB RAM jobs"]
   end
 
@@ -213,7 +213,7 @@ flowchart LR
   edit["Edit the ONE Warewulf<br/>container chroot<br/>(dnf install / update)"]
   build["wwctl image build"]
   reboot["scontrol reboot<br/>nextstate=resume"]
-  fleet["All 7 compute nodes<br/>come back identical"]
+  fleet["All 8 compute nodes<br/>come back identical"]
   edit --> build --> reboot --> fleet
 
   ans["Ansible playbook<br/>(site.yml in git)"]
@@ -256,7 +256,7 @@ flowchart TB
   guard -->|"yes → first OS install"| stateful
   guard -->|"no → ABORT before clearpart<br/>(wrong box not wiped)"| abort["Install halted"]
   img -->|"one chroot → all"| computeimg["COMPUTE golden image"]
-  reg -->|"PXE identity (MAC allowlist)"| computenodes["7 COMPUTE nodes<br/>(stateless, image-booted)"]
+  reg -->|"PXE identity (MAC allowlist)"| computenodes["8 COMPUTE nodes<br/>(stateless, image-booted)"]
   computeimg --> computenodes
 
   style guard fill:#FCF3CF,stroke:#B7950B
