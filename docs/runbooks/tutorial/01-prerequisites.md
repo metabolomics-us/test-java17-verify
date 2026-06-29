@@ -63,7 +63,7 @@ environment. Most are already filled from the preflight capture (see `docs/runbo
 | `cluster_dns` | `["192.168.5.1"]` | filled |
 | `head_ip` | `192.168.5.31` | filled |
 | `head_public_ip` | `128.120.143.172` | filled |
-| `cluster_users` | list of `{name, uid, comment, pubkey}` dicts | add your users |
+| `cluster_users` | list of `{name, uid, comment, pubkeys: [<key>]}` dicts — in `group_vars/all/users.yml` | add your users |
 | `ecr_account_id` | your AWS account ID (12 digits) | fill if using ECR |
 | `ecr_region` | e.g. `us-west-2` | fill if using ECR |
 
