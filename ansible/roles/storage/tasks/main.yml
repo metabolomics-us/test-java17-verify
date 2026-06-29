@@ -261,6 +261,9 @@
   when: >
     ctl_pre_check.rc == 0 and
     (beegfs_ids[inventory_hostname] | string ~ '01') not in ctl_pre_check.stdout
+  # beegfs_ids maps hostname → base node ID (e.g. kvm-node-10 → 1, kvm-node-11 → 2).
+  # Appending '01' gives the storage target ID: 101, 201. If that ID isn't in
+  # --listtargets output, the daemon is running but hasn't registered with mgmtd.
 
 # state:started above won't restart already-running daemons, so apply a changed timeout explicitly.
 - name: Restart beegfs-meta + beegfs-storage to apply the offline timeout (on change)
