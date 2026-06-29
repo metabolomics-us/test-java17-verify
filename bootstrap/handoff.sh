@@ -30,7 +30,7 @@ hssh "dnf install -y ansible-core git rsync"
 case "$SRC_MODE" in
   rsync)
     echo "Delivering repo via rsync: $REPO_LOCAL/ -> $HEAD:$DEST/ (private-repo safe)" >&2
-    run rsync -aH --delete -e ssh --exclude='.dev.pid' "$REPO_LOCAL/" "$HEAD:$DEST/"
+    run rsync -aH --chown=root:root --delete -e ssh --exclude='.dev.pid' "$REPO_LOCAL/" "$HEAD:$DEST/"
     ;;
   git)
     : "${REPO:?SRC_MODE=git needs REPO=<git url>}"

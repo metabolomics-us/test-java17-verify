@@ -43,7 +43,7 @@ untouched at install time).
    ```bash
    # Run from: head
    cd /root/cluster/ansible
-   ansible-playbook render-kickstarts.yml
+   ansible-playbook playbooks/render-kickstarts.yml
    ls /srv/provision/ks/0c-c4-7a-78-a4-b7.ks /srv/provision/ks/0c-c4-7a-7c-35-5d.ks   # node-10 / node-11
    ```
 
@@ -112,6 +112,13 @@ ssh root@192.168.5.30 hostname
 ```
 
 ## 2. Run the storage tag
+
+> **From-scratch single-run:** if you completed section 0 above and then ran `site.yml` in Step 03
+> with `-e storage_wipe=true`, the storage role has already run as part of that single pass.
+> **Skip this section** and proceed to section 3 to verify targets are registered.
+
+For **add-a-node or standalone re-converge** (storage nodes already have an OS, site.yml has not
+run yet for storage):
 
 ```bash
 # Run from: head
@@ -194,17 +201,19 @@ Then enable mirroring on the filesystem root:
 beegfs-ctl --setpattern --pattern=buddymirror --chunksize=512k --numtargets=1 /mnt/beegfs
 ```
 
-## 4.5 Enable the BeeGFS clients (flip `beegfs_storage_ready`)
+## 4.5 BeeGFS client on the head
 
-The BeeGFS **client** mount on the head (and compute) is gated by `beegfs_storage_ready`, which
-defaults to **false** so a from-scratch head converges with mgmtd only. Now that the storage tier
-is up, flip it true and re-converge the head so it mounts `/mnt/beegfs` and seeds the shared trees:
+> **Single-run (from-scratch or full site.yml):** `site.yml` ends with a dedicated `beegfs_client`
+> play that runs on the head with `beegfs_storage_ready=true` **after** the storage play completes.
+> `/mnt/beegfs` is already mounted and the shared trees are seeded. **Skip this section.**
+
+For a **standalone storage-only re-converge** (`--tags common,storage` without the full site.yml),
+the `beegfs_client` play did not run. Mount BeeGFS on the head manually:
 
 ```bash
 # Run from: head
 cd /root/cluster/ansible
-# durable: set beegfs_storage_ready: true in group_vars/all/main.yml, or pass it for this run:
-ansible-playbook site.yml --tags head,storage -e beegfs_storage_ready=true
+ansible-playbook site.yml --tags beegfs_client
 ```
 
 Compute nodes pick up the mount on their next boot (the image already carries the client config).

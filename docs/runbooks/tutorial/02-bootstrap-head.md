@@ -111,8 +111,9 @@ The kickstart (`provision/kickstart/head-kvm-node-12.ks`) runs unattended. Its `
 MAC guard verifies that the 10G NIC MAC `0c:c4:7a:6b:70:db` is present before allowing
 any disk wipe — if you accidentally boot the wrong machine, the install halts safely.
 
-The install takes 10–20 minutes. When anaconda finishes it powers off. The script then
-instructs you to SSH in:
+The install takes 10–20 minutes. When anaconda finishes it **reboots** (the kickstart ends
+with `reboot`, not `poweroff` — remove the virtual CD immediately after the install finishes
+so the node boots from disk on the automatic restart). The script then instructs you to SSH in:
 
 ```bash
 # Run from: workstation
