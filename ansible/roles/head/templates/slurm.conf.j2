@@ -33,6 +33,6 @@ NodeName=kvm-node-[1,3-8] Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory
 NodeName=kvm-node-9 Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=245000 TmpDisk=1800000 Feature=bigmem
 
 # ---- Partitions (spec §5.4) ----
-PartitionName=compute Nodes=kvm-node-[1,3-8],kvm-node-9 Default=YES MaxTime=7-00:00:00 State=UP
-PartitionName=mpi Nodes=kvm-node-[1,3-8] OverSubscribe=EXCLUSIVE MaxTime=2-00:00:00 State=UP
-PartitionName=bigmem Nodes=kvm-node-9 MaxTime=7-00:00:00 State=UP
+PartitionName=compute Nodes=kvm-node-[1,3-8],kvm-node-9 Default=YES MaxTime=30-00:00:00 State=UP
+PartitionName=mpi Nodes=kvm-node-[1,3-8] OverSubscribe=EXCLUSIVE MaxTime=30-00:00:00 State=UP
+PartitionName=bigmem Nodes=kvm-node-9 MaxTime=30-00:00:00 State=UP
