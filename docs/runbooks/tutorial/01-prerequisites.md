@@ -110,8 +110,8 @@ The full set of provisioning MACs:
 | kvm-node-4 | ens2f0 | 78:e3:b5:f5:bc:20 |
 | kvm-node-5 | ens2f0 | 80:c1:6e:aa:12:e8 |
 | kvm-node-6 | ens2f0 | 78:e3:b5:f5:ec:e0 |
-| kvm-node-7 | ens2f0 | (see macs.csv — `.26` row, `proposed_provisioning=yes`) |
-| kvm-node-8 | ens2f0 | (see macs.csv) |
+| kvm-node-7 | ens2f0 | 78:e3:b5:f5:fb:00 |
+| kvm-node-8 | ens2f0 | 28:92:4a:d1:e2:c0 |
 | kvm-node-9 | enp7s0f0 | 00:25:90:4f:51:0c |
 
 ## 6. Confirm workstation br40 access
