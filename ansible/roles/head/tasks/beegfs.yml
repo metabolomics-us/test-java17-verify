@@ -133,10 +133,21 @@
     src: "/mnt/beegfs/{{ item.sub }}"
     path: "{{ item.path }}"
     fstype: none
-    opts: bind,nofail,x-systemd.requires=beegfs-client.service
+    opts: bind,shared,nofail,x-systemd.requires=beegfs-client.service
     state: mounted
   loop:
     - { sub: home, path: /home }
     - { sub: scratch, path: /scratch }
     - { sub: opt-ohpc-pub, path: /opt/ohpc/pub }
+  when: beegfs_storage_ready | bool
+
+- name: Make bind mounts shared propagation
+  # Bind mounts inherit private/slave propagation by default. systemd services with
+  # namespace isolation (Grafana, systemd-hostnamed, etc.) fail with status=226/NAMESPACE
+  # when they try to clone the mount tree into a private namespace and encounter a
+  # non-shared bind mount at /home, /scratch, or /opt/ohpc/pub. `mount --make-shared`
+  # sets MS_SHARED so the clone succeeds.
+  ansible.builtin.command: mount --make-shared "{{ item }}"
+  loop: [/home, /scratch, /opt/ohpc/pub]
+  changed_when: false
   when: beegfs_storage_ready | bool
