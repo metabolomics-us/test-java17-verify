@@ -73,15 +73,25 @@
     enabled: true
   tags: [head, cvmfs]
 
+- name: Remove stale pre-lmod CVMFS module-path file (superseded by zz-cvmfs-modules.sh)
+  ansible.builtin.file:
+    path: /etc/profile.d/cvmfs-modules.sh
+    state: absent
+  tags: [head, cvmfs]
+
 - name: Module paths for hpc.ucdavis.edu CVMFS stack (profile.d — all login shells)
   ansible.builtin.copy:
     content: |
       # UC Davis HPCCF module stack via CVMFS (hpc.ucdavis.edu)
       # Spack modules: built for x86_64_v3 (AVX2) — head only; use conda/* on G7 compute nodes
+      #
+      # Filename is prefixed "zz-" so it sorts after lmod.sh: /etc/profile.d/*.sh runs
+      # alphabetically, and lmod.sh unconditionally does `export MODULEPATH=...`,
+      # which would otherwise clobber any MODULEPATH set before it ran.
       if [ -d /cvmfs/hpc.ucdavis.edu ]; then
         export MODULEPATH=/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/core:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/general:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/lang:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/system:/cvmfs/hpc.ucdavis.edu/sw/modulefiles:/cvmfs/hpc.ucdavis.edu/sw/conda/modulefiles${MODULEPATH:+:$MODULEPATH}
       fi
-    dest: /etc/profile.d/cvmfs-modules.sh
+    dest: /etc/profile.d/zz-cvmfs-modules.sh
     owner: root
     group: root
     mode: "0644"

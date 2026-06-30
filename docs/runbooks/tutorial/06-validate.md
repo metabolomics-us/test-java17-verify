@@ -144,16 +144,16 @@ srun -N1 --chdir=/tmp cvmfs_config probe hpc.ucdavis.edu
 # Expected: Probing /cvmfs/hpc.ucdavis.edu... OK
 
 # Verify conda modules are visible in a job (srun uses a non-login shell,
-# so source profile.d explicitly in this one-off check)
-srun -N1 --chdir=/tmp bash -c \
-  'source /etc/profile.d/lmod.sh; source /etc/profile.d/cvmfs-modules.sh; module avail 2>&1' \
-  | grep -c conda
+# so force a login shell -l to source /etc/profile.d/*.sh in this one-off check —
+# this must run all of profile.d in its real alphabetical order, not name files
+# explicitly, or it can mask MODULEPATH-clobbering bugs between scripts)
+srun -N1 --chdir=/tmp bash -lc 'module avail 2>&1' | grep -c conda
 # Expected: > 0 (several hundred conda/* modules available)
 ```
 
 > **Note:** Interactive users submitting jobs from an SSH login session inherit `MODULEPATH`
-> from their shell — they do not need to source `profile.d` manually. The explicit source
-> above is only needed for the bare `srun` test here.
+> from their shell — they do not need to force a login shell manually. The `-l` flag above
+> is only needed for the bare `srun` test here.
 
 ## 7. Verify BeeGFS HA
 

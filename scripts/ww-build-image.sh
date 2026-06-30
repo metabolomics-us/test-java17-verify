@@ -219,7 +219,14 @@ ExecStart=/bin/sh -c 'timeout 30 ls /cvmfs/hpc.ucdavis.edu >/dev/null 2>&1 || tr
 WantedBy=multi-user.target
 EOF
 
-write /etc/profile.d/cvmfs-modules.sh <<'EOF'
+# Drop the old pre-lmod filename if a prior image build left it behind.
+if [ "${DRY_RUN:-0}" = "1" ]; then echo "RM ${CHROOT}/etc/profile.d/cvmfs-modules.sh"
+else rm -f "${CHROOT}/etc/profile.d/cvmfs-modules.sh"; fi
+
+# Filename is prefixed "zz-" so it sorts after lmod.sh: /etc/profile.d/*.sh runs
+# alphabetically, and lmod.sh unconditionally does `export MODULEPATH=...`,
+# which would otherwise clobber any MODULEPATH set before it ran.
+write /etc/profile.d/zz-cvmfs-modules.sh <<'EOF'
 # UC Davis HPCCF module stack via CVMFS (hpc.ucdavis.edu)
 # Spack modules: built for x86_64_v3 (AVX2) — head only; use conda/* on G7 compute nodes
 if [ -d /cvmfs/hpc.ucdavis.edu ]; then
