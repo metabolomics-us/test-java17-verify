@@ -33,10 +33,12 @@ export IPMI_PASSWORD
 run(){ if [ "${DRY_RUN:-0}" = "1" ]; then echo "+ $*"; else "$@"; fi; }
 ipmi(){ run ipmitool -I lanplus -H "$HEAD_BMC" -U "$IPMI_USER" -E "$@"; }
 
-[ -f "$KS" ]  || { echo "FATAL: kickstart not found: $KS" >&2; exit 1; }
-[ -f "$ISO" ] || { echo "FATAL: ISO not found: $ISO" >&2; exit 1; }
+if [ "${DRY_RUN:-0}" != "1" ]; then
+  [ -f "$KS" ]  || { echo "FATAL: kickstart not found: $KS" >&2; exit 1; }
+  [ -f "$ISO" ] || { echo "FATAL: ISO not found: $ISO" >&2; exit 1; }
+fi
 
-echo "== Phase 0a: head install via IPMI 2.0 (Supermicro ATEN — no Redfish) ==" >&2
+echo "== Phase 0a: head install via IPMI 2.0 (Supermicro ATEN BMC) ==" >&2
 BOOT_ISO="$ISO"
 
 if [ "$EMBED" = "1" ]; then
@@ -49,8 +51,10 @@ else
   # The head reaches the workstation over the .5 fabric during install; serve the ks there.
   KS_SERVE_IP="${KS_SERVE_IP:-$(ip -o -4 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 \
                  | grep -E '^192\.168\.5\.' | head -1)}"
-  [ -n "${KS_SERVE_IP:-}" ] || { echo "FATAL: no 192.168.5.x IP on this host; set KS_SERVE_IP to a \
-workstation IP the head can reach during install" >&2; exit 1; }
+  if [ -z "${KS_SERVE_IP:-}" ]; then
+    [ "${DRY_RUN:-0}" = "1" ] && KS_SERVE_IP="192.168.5.DRY_RUN" || \
+      { echo "FATAL: no 192.168.5.x IP on this host; set KS_SERVE_IP to a workstation IP the head can reach during install" >&2; exit 1; }
+  fi
   KS_DIR="$(dirname "$KS")"; KS_NAME="$(basename "$KS")"
   KS_URL="http://$KS_SERVE_IP:$KS_SERVE_PORT/$KS_NAME"
   if [ "${DRY_RUN:-0}" != "1" ]; then

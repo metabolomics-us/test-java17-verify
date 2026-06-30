@@ -23,11 +23,6 @@ dnf install -y ipmitool
 
 # Git
 dnf install -y git    # or apt-get / brew
-
-# SMCIPMITool (Supermicro virtual media helper — needed for head install)
-# Download from https://www.supermicro.com/en/solutions/management-software/ipmi-utilities
-# Extract to /opt/smcipmitool/ so the binary is at /opt/smcipmitool/SMCIPMITool
-# (or anywhere on PATH; install-head.sh reads the SMCIPMITOOL env var)
 ```
 
 Verify tools are present:
@@ -37,12 +32,10 @@ Verify tools are present:
 ansible --version
 ipmitool --version
 git --version
-/opt/smcipmitool/SMCIPMITool 2>&1 | head -1    # should print version banner
 ```
 
-The web iKVM HTML5 console is an alternative to SMCIPMITool for attaching the ISO —
-point a browser at `https://192.168.40.31/` and use Virtual Media → CD-ROM Image.
-Either method works; SMCIPMITool is scriptable, iKVM is interactive.
+Virtual media (attaching the ISO to the BMC) is done via the **web iKVM HTML5 console** —
+open `https://192.168.40.31/` in a browser and use **Virtual Media → CD-ROM Image**.
 
 ## 2. Clone the repo
 

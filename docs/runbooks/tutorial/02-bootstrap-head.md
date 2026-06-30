@@ -17,9 +17,8 @@ role to it. You need br40 access, the Rocky 9 ISO, and IPMI credentials for the 
 | Kickstart | `provision/kickstart/head-kvm-node-12.ks` |
 
 The head BMC is a Supermicro IPMI 2.0 unit. Power control and SOL are driven by
-`ipmitool -I lanplus`. Virtual media (ISO attach) requires either **SMCIPMITool**
-(`wsiso mount`) or the **web iKVM HTML5 console** at `https://192.168.40.31/` —
-`ipmitool` alone cannot mount ISOs on this BMC.
+`ipmitool -I lanplus`. Virtual media (ISO attach) requires the **web iKVM HTML5 console**
+at `https://192.168.40.31/` — `ipmitool` alone cannot mount ISOs on this BMC.
 
 ## Phase 0a: Install Rocky 9 on the head
 
@@ -48,8 +47,9 @@ Serving kickstart at http://192.168.5.130:8000/head-kvm-node-12.ks (http server 
 AT THE GRUB MENU: ... append:  inst.ks=http://192.168.5.130:8000/head-kvm-node-12.ks ip=dhcp
 
 Step 1 (manual — this ATEN BMC can't script virtual media): attach the ISO as a virtual CD:
-    SMCIPMITool 192.168.40.31 "<user>" '<pass>' wsiso mount "/path/to/Rocky-9.iso"
-  ...or via web iKVM at https://192.168.40.31/ (Virtual Media > attach the ISO).
+  Open https://192.168.40.31/ → Remote Control → iKVM/HTML5 → Virtual Media → CD-ROM Image
+  and attach: /path/to/Rocky-9-x86_64-minimal.iso
+  The kickstart %pre MAC-guard refuses the wrong chassis before any disk wipe.
 ```
 
 Complete the virtual media attach **before** the node tries to boot from it. The script
@@ -62,6 +62,11 @@ Open a browser on your workstation at `https://192.168.40.31/`. Accept the self-
 certificate, log in with your IPMI credentials, navigate to **Remote Control → iKVM/HTML5**
 to open the console, then use **Virtual Media → CD-ROM Image** to attach the ISO file.
 The iKVM console also lets you watch the install graphically.
+
+> **Remove the virtual CD before the reboot.** The kickstart ends with `reboot`. When you
+> see anaconda's "Installation complete" screen (or the SOL console goes quiet and reboots),
+> immediately go to **Virtual Media → CD-ROM Image → un-mount** before the node comes back
+> up — otherwise it boots back into the installer instead of the freshly installed disk.
 
 ### Feed anaconda the kickstart
 
@@ -108,10 +113,12 @@ so the node boots from disk on the automatic restart). The script then instructs
 
 ```bash
 # Run from: workstation
-ssh root@128.120.143.172    # campus uplink — available immediately after first boot
+ssh -i ~/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172   # campus uplink
 # or on the fabric:
-ssh root@192.168.5.31
+ssh -i ~/.ssh/fiehnlab_cluster_ed25519 root@192.168.5.31
 ```
+
+> If you haven't added the cluster key to your SSH config yet, see **SSH prep** below.
 
 ## Phase 0b: Hand off the control role to the head
 

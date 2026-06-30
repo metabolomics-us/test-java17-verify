@@ -16,7 +16,7 @@ done
 if grep -rqiE 'redfish' "$T" 2>/dev/null; then echo "  FAIL: tutorial references Redfish"; fail=1; else echo "  ok: no Redfish in tutorial"; fi
 # bootstrap doc names the head BMC + a vmedia mechanism
 grep -qE '192\.168\.40\.31' "$T/02-bootstrap-head.md" && echo "  ok: head BMC documented" || { echo "  FAIL: head BMC missing"; fail=1; }
-grep -qiE 'SMCIPMITool|iKVM' "$T/02-bootstrap-head.md" && echo "  ok: vmedia mechanism documented" || { echo "  FAIL: vmedia mechanism missing"; fail=1; }
+grep -qiE 'iKVM' "$T/02-bootstrap-head.md" && echo "  ok: vmedia mechanism documented" || { echo "  FAIL: vmedia mechanism missing"; fail=1; }
 # every referenced playbook actually exists
 for pb in $(grep -rhoE 'playbooks/[a-z-]+\.yml' "$T" | sort -u); do
   if [ -f "$ROOT/ansible/$pb" ]; then echo "  ok: $pb exists"; else echo "  FAIL: tutorial references missing $pb"; fail=1; fi
