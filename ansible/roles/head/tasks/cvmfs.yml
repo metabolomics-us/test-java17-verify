@@ -4,6 +4,13 @@
 # NOTE: Spack modules were built for linux-ubuntu22.04-x86_64_v3 (AVX2). The head
 # (kvm-node-12) supports AVX2; G7 compute nodes (Sandy Bridge) do NOT — those users
 # should stick to conda/* modules which are architecture-agnostic.
+# NOTE: Spack modules also link against Ubuntu 22.04's glibc (2.35). Every node in
+# this cluster runs Rocky Linux 9 (glibc 2.34) — one version older — so spack
+# binaries that touch glibc symbols newer than 2.34 fail with e.g.
+# "GLIBC_2.35 not found". This affects the head too, regardless of AVX2 support.
+# There is no safe fix (backporting glibc on Rocky risks the whole OS); use
+# conda/* modules instead — `module load conda/base/latest` gives a working
+# Python built against conda-forge's older, portable glibc baseline.
 - name: Install CVMFS release RPM (adds cern.ch repo)
   ansible.builtin.dnf:
     name: https://ecsft.cern.ch/dist/cvmfs/cvmfs-release/cvmfs-release-latest.noarch.rpm
@@ -84,6 +91,9 @@
     content: |
       # UC Davis HPCCF module stack via CVMFS (hpc.ucdavis.edu)
       # Spack modules: built for x86_64_v3 (AVX2) — head only; use conda/* on G7 compute nodes
+      # Spack modules also need glibc 2.35 (Ubuntu 22.04); this cluster runs Rocky 9
+      # (glibc 2.34), so e.g. spack's python fails with "GLIBC_2.35 not found" on
+      # every node, head included. Use `module load conda/base/latest` instead.
       #
       # Filename is prefixed "zz-" so it sorts after lmod.sh: /etc/profile.d/*.sh runs
       # alphabetically, and lmod.sh unconditionally does `export MODULEPATH=...`,

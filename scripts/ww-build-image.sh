@@ -176,6 +176,9 @@ EOF
 #     The CVMFS repo on the head (from roles/head/tasks/cvmfs.yml) makes `cvmfs`
 #     available to dnf --installroot above. Key + config mirror roles/head/tasks/cvmfs.yml.
 #     NOTE: Spack modules are x86_64_v3 (AVX2) — use conda/* modules on G7 nodes.
+#     NOTE: Spack modules also need glibc 2.35 (Ubuntu 22.04); the image runs Rocky 9
+#     (glibc 2.34), so e.g. spack's python fails with "GLIBC_2.35 not found" here too.
+#     Use `module load conda/base/latest` instead.
 run mkdir -p "${CHROOT}/etc/cvmfs/keys/hpc.ucdavis.edu"
 run cp "$(dirname "$0")/../ansible/roles/head/files/cvmfs-hpc.ucdavis.edu.pub" \
   "${CHROOT}/etc/cvmfs/keys/hpc.ucdavis.edu/hpc.ucdavis.edu.pub"
@@ -229,6 +232,9 @@ else rm -f "${CHROOT}/etc/profile.d/cvmfs-modules.sh"; fi
 write /etc/profile.d/zz-cvmfs-modules.sh <<'EOF'
 # UC Davis HPCCF module stack via CVMFS (hpc.ucdavis.edu)
 # Spack modules: built for x86_64_v3 (AVX2) — head only; use conda/* on G7 compute nodes
+# Spack modules also need glibc 2.35 (Ubuntu 22.04); this cluster runs Rocky 9
+# (glibc 2.34), so e.g. spack's python fails with "GLIBC_2.35 not found" on
+# every node, head included. Use `module load conda/base/latest` instead.
 if [ -d /cvmfs/hpc.ucdavis.edu ]; then
   export MODULEPATH=/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/core:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/general:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/lang:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/system:/cvmfs/hpc.ucdavis.edu/sw/modulefiles:/cvmfs/hpc.ucdavis.edu/sw/conda/modulefiles${MODULEPATH:+:$MODULEPATH}
 fi
