@@ -368,22 +368,15 @@ dnf install -y ipmitool
 
 # Git
 dnf install -y git    # or apt-get / brew
-
-# SMCIPMITool (Supermicro virtual media helper — needed for head install)
-# Download from https://www.supermicro.com/en/solutions/management-software/ipmi-utilities
-# Extract to /opt/smcipmitool/ so the binary is at /opt/smcipmitool/SMCIPMITool
-# (or anywhere on PATH; install-head.sh reads the SMCIPMITOOL env var)
 </code></pre>
 <p>Verify tools are present:</p>
 <pre><code class="language-bash"># Run from: workstation
 ansible --version
 ipmitool --version
 git --version
-/opt/smcipmitool/SMCIPMITool 2&gt;&amp;1 | head -1    # should print version banner
 </code></pre>
-<p>The web iKVM HTML5 console is an alternative to SMCIPMITool for attaching the ISO —
-point a browser at <code>https://192.168.40.31/</code> and use Virtual Media → CD-ROM Image.
-Either method works; SMCIPMITool is scriptable, iKVM is interactive.</p>
+<p>Virtual media (attaching the ISO to the BMC) is done via the <strong>web iKVM HTML5 console</strong> —
+open <code>https://192.168.40.31/</code> in a browser and use <strong>Virtual Media → CD-ROM Image</strong>.</p>
 <h2>2. Clone the repo</h2>
 <pre><code class="language-bash"># Run from: workstation
 git clone &lt;this-repo-url&gt; ~/cluster
@@ -566,9 +559,8 @@ role to it. You need br40 access, the Rocky 9 ISO, and IPMI credentials for the 
 </tbody>
 </table>
 <p>The head BMC is a Supermicro IPMI 2.0 unit. Power control and SOL are driven by
-<code>ipmitool -I lanplus</code>. Virtual media (ISO attach) requires either <strong>SMCIPMITool</strong>
-(<code>wsiso mount</code>) or the <strong>web iKVM HTML5 console</strong> at <code>https://192.168.40.31/</code> —
-<code>ipmitool</code> alone cannot mount ISOs on this BMC.</p>
+<code>ipmitool -I lanplus</code>. Virtual media (ISO attach) requires the <strong>web iKVM HTML5 console</strong>
+at <code>https://192.168.40.31/</code> — <code>ipmitool</code> alone cannot mount ISOs on this BMC.</p>
 <h2>Phase 0a: Install Rocky 9 on the head</h2>
 <p><code>install-head.sh</code> does three things: it <strong>serves the kickstart</strong> so anaconda can fetch it (a
 stock ISO carries none — without this anaconda drops to the interactive graphical installer),
@@ -578,7 +570,6 @@ prints the <strong>manual virtual-media</strong> step it cannot perform headless
 IPMI_USER=&lt;user&gt; \
 IPMI_PASSWORD='&lt;pass&gt;' \
 ISO=/path/to/Rocky-9-x86_64-minimal.iso \
-SMCIPMITOOL=/opt/smcipmitool/SMCIPMITool \
 ./bootstrap/install-head.sh
 </code></pre>
 <p>The <strong>minimal ISO is sufficient</strong> — the head kickstart does a network install (packages come from
@@ -591,22 +582,24 @@ looks like:</p>
 AT THE GRUB MENU: ... append:  inst.ks=http://192.168.5.130:8000/head-kvm-node-12.ks ip=dhcp
 
 Step 1 (manual — this ATEN BMC can't script virtual media): attach the ISO as a virtual CD:
-    SMCIPMITool 192.168.40.31 &quot;&lt;user&gt;&quot; '&lt;pass&gt;' wsiso mount &quot;/path/to/Rocky-9.iso&quot;
-  ...or via web iKVM at https://192.168.40.31/ (Virtual Media &gt; attach the ISO).
+  Open https://192.168.40.31/ → Remote Control → iKVM/HTML5 → Virtual Media → CD-ROM Image
+  and attach: /path/to/Rocky-9-x86_64-minimal.iso
+  The kickstart %pre MAC-guard refuses the wrong chassis before any disk wipe.
 </code></pre>
 <p>Complete the virtual media attach <strong>before</strong> the node tries to boot from it. The script
 has already set the one-time boot device to CD-ROM and cycled power — you have about
 30–60 seconds before the BIOS POST completes and tries to boot.</p>
-<h3>Virtual media via SMCIPMITool</h3>
-<pre><code class="language-bash"># Run from: workstation
-/opt/smcipmitool/SMCIPMITool 192.168.40.31 &quot;&lt;user&gt;&quot; '&lt;pass&gt;' \
-  wsiso mount &quot;/path/to/Rocky-9-x86_64-dvd.iso&quot;
-</code></pre>
 <h3>Virtual media via web iKVM</h3>
 <p>Open a browser on your workstation at <code>https://192.168.40.31/</code>. Accept the self-signed
 certificate, log in with your IPMI credentials, navigate to <strong>Remote Control → iKVM/HTML5</strong>
 to open the console, then use <strong>Virtual Media → CD-ROM Image</strong> to attach the ISO file.
 The iKVM console also lets you watch the install graphically.</p>
+<blockquote>
+<p><strong>Remove the virtual CD before the reboot.</strong> The kickstart ends with <code>reboot</code>. When you
+see anaconda's "Installation complete" screen (or the SOL console goes quiet and reboots),
+immediately go to <strong>Virtual Media → CD-ROM Image → un-mount</strong> before the node comes back
+up — otherwise it boots back into the installer instead of the freshly installed disk.</p>
+</blockquote>
 <h3>Feed anaconda the kickstart</h3>
 <p>A stock Rocky ISO carries no kickstart, so anaconda boots straight into the <strong>graphical
 installer</strong>. To run unattended you must point it at the kickstart <code>install-head.sh</code> is serving.
@@ -638,13 +631,17 @@ ipmitool -I lanplus -H 192.168.40.31 -U &lt;user&gt; -E sol activate
 <p>The kickstart (<code>provision/kickstart/head-kvm-node-12.ks</code>) runs unattended. Its <code>%pre</code>
 MAC guard verifies that the 10G NIC MAC <code>0c:c4:7a:6b:70:db</code> is present before allowing
 any disk wipe — if you accidentally boot the wrong machine, the install halts safely.</p>
-<p>The install takes 10–20 minutes. When anaconda finishes it powers off. The script then
-instructs you to SSH in:</p>
+<p>The install takes 10–20 minutes. When anaconda finishes it <strong>reboots</strong> (the kickstart ends
+with <code>reboot</code>, not <code>poweroff</code> — remove the virtual CD immediately after the install finishes
+so the node boots from disk on the automatic restart). The script then instructs you to SSH in:</p>
 <pre><code class="language-bash"># Run from: workstation
-ssh root@128.120.143.172    # campus uplink — available immediately after first boot
+ssh -i ~/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172   # campus uplink
 # or on the fabric:
-ssh root@192.168.5.31
+ssh -i ~/.ssh/fiehnlab_cluster_ed25519 root@192.168.5.31
 </code></pre>
+<blockquote>
+<p>If you haven't added the cluster key to your SSH config yet, see <strong>SSH prep</strong> below.</p>
+</blockquote>
 <h2>Phase 0b: Hand off the control role to the head</h2>
 <p>Once the head is reachable over SSH, run <code>handoff.sh</code> from your workstation. It delivers the
 repo to the head, installs Ansible, gives the head a self-SSH key, stages the vault password,
@@ -732,9 +729,19 @@ If the vault check fails, confirm your password file:</p>
 ansible-vault view group_vars/all/vault.yml
 </code></pre>
 <h2>3. Full converge with site.yml</h2>
-<p>Run the full site.yml to configure all stateful nodes (head + storage):</p>
+<blockquote>
+<p><strong>From-scratch bare-metal build:</strong> <code>site.yml</code> configures the storage nodes as part of its
+single run. Storage nodes must be <strong>reachable with Rocky 9 installed</strong> before you run it.
+If you have not yet installed the storage OS, <strong>complete Step 04 section 0</strong> first, then
+return here. Running site.yml against nodes that have no OS will fail the <code>[storage]</code> play.</p>
+</blockquote>
+<p>Run the full site.yml to configure all stateful nodes (head + storage) in one pass:</p>
 <pre><code class="language-bash"># Run from: head
-ansible-playbook site.yml
+# From-scratch build — storage OS freshly installed (wipes stale BeeGFS data disk):
+ansible-playbook site.yml -e storage_wipe=true
+
+# Re-converge / add-a-node — storage data must be preserved (omit storage_wipe):
+# ansible-playbook site.yml
 </code></pre>
 <p>site.yml applies roles in this order, which is also the dependency order:</p>
 <table>
@@ -769,12 +776,17 @@ ansible-playbook site.yml
 <tr>
 <td><code>storage</code></td>
 <td>storage</td>
-<td>BeeGFS meta+storage daemons on kvm-node-10/11 (run separately in step 04)</td>
+<td>BeeGFS meta+storage daemons on kvm-node-10/11 (serial: 1 — node-10 first)</td>
 </tr>
 <tr>
 <td><code>monitoring</code></td>
 <td>monitoring</td>
 <td>Prometheus, Grafana, node/Slurm/BeeGFS exporters on the head</td>
+</tr>
+<tr>
+<td><code>beegfs_client</code></td>
+<td>head</td>
+<td>Mounts <code>/mnt/beegfs</code> on the head and seeds <code>/home</code>, <code>/scratch</code>, <code>/opt/ohpc/pub</code> (runs after storage)</td>
 </tr>
 </tbody>
 </table>
@@ -834,9 +846,10 @@ that node and re-run <code>ansible-playbook site.yml --tags register</code>.</p>
 <li>Compute image built and stored in Warewulf.</li>
 <li>All 8 compute nodes registered by MAC (they will appear in <code>sinfo</code> once PXE-booted in step 05).</li>
 <li>Monitoring stack running (Grafana on <code>192.168.5.31:3000</code>, accessible via SSH tunnel — see <code>docs/runbooks/monitoring.md</code>).</li>
-<li>Storage nodes not yet converged — that is step 04 (provisioned before compute).</li>
+<li>Storage nodes (kvm-node-10/11) running <code>beegfs-meta</code> + <code>beegfs-storage</code>, buddy-mirrored.</li>
+<li><code>/mnt/beegfs</code> mounted on the head; <code>/home</code>, <code>/scratch</code>, <code>/opt/ohpc/pub</code> accessible.</li>
 </ul>
-<p>Proceed to <code>04-provision-storage.md</code> to bring up the BeeGFS storage tier.</p></div></section>
+<p>Proceed to <code>04-provision-storage.md</code> to verify the BeeGFS tier, then <code>05-provision-compute.md</code>.</p></div></section>
 <section class="step" id="step-04"><header class="step-head"><div class="step-no">04</div><div class="step-meta"><h2>Provision Storage</h2><span class="where p-head">head + workstation</span></div></header><div class="prose"><blockquote>
 <p><strong>Storage is provisioned before compute</strong> so the BeeGFS tier is ready when compute nodes boot
 and mount it as clients (step 05).</p>
@@ -897,7 +910,7 @@ untouched at install time).</p>
 <p><code>bash
    # Run from: head
    cd /root/cluster/ansible
-   ansible-playbook render-kickstarts.yml
+   ansible-playbook playbooks/render-kickstarts.yml
    ls /srv/provision/ks/0c-c4-7a-78-a4-b7.ks /srv/provision/ks/0c-c4-7a-7c-35-5d.ks   # node-10 / node-11</code></p>
 <ol>
 <li><strong>Re-render dnsmasq with the install tags armed (head).</strong> This adds the <code>ksinstall</code> MAC tags so a
@@ -905,7 +918,7 @@ untouched at install time).</p>
 </ol>
 <p><code>bash
    # Run from: head
-   ansible-playbook site.yml --tags head
+   ansible-playbook site.yml --tags common,head
    systemctl is-active install-assets-http dnsmasq
    curl -sI http://192.168.5.31:8000/ks/0c-c4-7a-78-a4-b7.ks    # expect HTTP/1.0 200</code></p>
 <ol>
@@ -954,6 +967,13 @@ ssh root@192.168.5.29 hostname
 ssh root@192.168.5.30 hostname
 </code></pre>
 <h2>2. Run the storage tag</h2>
+<blockquote>
+<p><strong>From-scratch single-run:</strong> if you completed section 0 above and then ran <code>site.yml</code> in Step 03
+with <code>-e storage_wipe=true</code>, the storage role has already run as part of that single pass.
+<strong>Skip this section</strong> and proceed to section 3 to verify targets are registered.</p>
+</blockquote>
+<p>For <strong>add-a-node or standalone re-converge</strong> (storage nodes already have an OS, site.yml has not
+run yet for storage):</p>
 <pre><code class="language-bash"># Run from: head
 cd /root/cluster/ansible
 ansible-playbook site.yml --tags common,storage                       # add-a-node / re-converge (preserves data)
@@ -1017,14 +1037,17 @@ beegfs-ctl --addmirrorbuddygroup --automatic --nodetype=meta
 <pre><code class="language-bash"># Run from: head
 beegfs-ctl --setpattern --pattern=buddymirror --chunksize=512k --numtargets=1 /mnt/beegfs
 </code></pre>
-<h2>4.5 Enable the BeeGFS clients (flip <code>beegfs_storage_ready</code>)</h2>
-<p>The BeeGFS <strong>client</strong> mount on the head (and compute) is gated by <code>beegfs_storage_ready</code>, which
-defaults to <strong>false</strong> so a from-scratch head converges with mgmtd only. Now that the storage tier
-is up, flip it true and re-converge the head so it mounts <code>/mnt/beegfs</code> and seeds the shared trees:</p>
+<h2>4.5 BeeGFS client on the head</h2>
+<blockquote>
+<p><strong>Single-run (from-scratch or full site.yml):</strong> <code>site.yml</code> ends with a dedicated <code>beegfs_client</code>
+play that runs on the head with <code>beegfs_storage_ready=true</code> <strong>after</strong> the storage play completes.
+<code>/mnt/beegfs</code> is already mounted and the shared trees are seeded. <strong>Skip this section.</strong></p>
+</blockquote>
+<p>For a <strong>standalone storage-only re-converge</strong> (<code>--tags common,storage</code> without the full site.yml),
+the <code>beegfs_client</code> play did not run. Mount BeeGFS on the head manually:</p>
 <pre><code class="language-bash"># Run from: head
 cd /root/cluster/ansible
-# durable: set beegfs_storage_ready: true in group_vars/all/main.yml, or pass it for this run:
-ansible-playbook site.yml --tags head,storage -e beegfs_storage_ready=true
+ansible-playbook site.yml --tags beegfs_client
 </code></pre>
 <p>Compute nodes pick up the mount on their next boot (the image already carries the client config).</p>
 <h2>5. Verify the BeeGFS filesystem is mounted</h2>
