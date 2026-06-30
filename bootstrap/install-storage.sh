@@ -59,5 +59,8 @@ for m in $NODES; do
     done
   fi
 done
-echo "Storage node(s) installed + booted from disk. Next (on the head): disarm ksinstall," >&2
-echo "verify 'ansible storage -m ping', then 'site.yml --tags storage' (tutorial step 04)." >&2
+echo "Storage node(s) installed + booted from disk. Next (on the head):" >&2
+echo "  1. Disarm: sed -i -E 's/ pxe_install=true//' inventory/hosts.ini" >&2
+echo "  2. Verify: ansible storage -m ping" >&2
+echo "  3. Full converge: ansible-playbook site.yml -e storage_wipe=true" >&2
+echo "See tutorial step 04 section 0, step 6." >&2

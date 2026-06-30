@@ -13,7 +13,7 @@ I="$ROOT/bootstrap/install-head.sh"
 out="$(IPMI_USER=testuser IPMI_PASSWORD=testpass ISO=/tmp/rocky.iso DRY_RUN=1 bash "$I" 2>&1)" || true
 echo "$out" | grep -qE 'ipmitool -I lanplus -H 192\.168\.40\.31' && echo "  ok: drives head BMC over IPMI lanplus" || { echo "  FAIL: no IPMI to 40.31"; fail=1; }
 echo "$out" | grep -qiE 'redfish' && { echo "  FAIL: must not reference Redfish"; fail=1; } || echo "  ok: no Redfish reference"
-echo "$out" | grep -qiE 'SMCIPMITool|iKVM|virtual media' && echo "  ok: documents vmedia mechanism" || { echo "  FAIL: no vmedia mechanism"; fail=1; }
+echo "$out" | grep -qiE 'iKVM|virtual media' && echo "  ok: documents vmedia mechanism" || { echo "  FAIL: no vmedia mechanism"; fail=1; }
 echo "$out" | grep -qE 'chassis (power|bootdev)' && echo "  ok: power/bootdev control" || { echo "  FAIL: no power/bootdev"; fail=1; }
 
 H="$ROOT/bootstrap/handoff.sh"
