@@ -1,6 +1,7 @@
 ---
-# CVMFS client — mounts hpc.ucdavis.edu to make the UC Davis HPCCF Spack + conda
-# module stack available on the head (and via profile.d for interactive users).
+# CVMFS client — mounts hpc.ucdavis.edu (UC Davis HPCCF Spack + conda module stack,
+# available via profile.d for interactive users) and oasis.opensciencegrid.org (OSG
+# OASIS software distribution — head only, no module integration) on the head.
 # NOTE: Spack modules were built for linux-ubuntu22.04-x86_64_v3 (AVX2). The head
 # (kvm-node-12) supports AVX2; G7 compute nodes (Sandy Bridge) do NOT — those users
 # should stick to conda/* modules which are architecture-agnostic.
@@ -49,6 +50,38 @@
       CVMFS_KEYS_DIR=/etc/cvmfs/keys/hpc.ucdavis.edu
       CVMFS_CLAIM_OWNERSHIP=no
     dest: /etc/cvmfs/config.d/hpc.ucdavis.edu.conf
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [head, cvmfs]
+
+- name: CVMFS key directory for opensciencegrid.org
+  ansible.builtin.file:
+    path: /etc/cvmfs/keys/opensciencegrid.org
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [head, cvmfs]
+
+- name: CVMFS public key for opensciencegrid.org
+  ansible.builtin.copy:
+    src: cvmfs-opensciencegrid.org.pub
+    dest: /etc/cvmfs/keys/opensciencegrid.org/opensciencegrid.org.pub
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [head, cvmfs]
+
+# Server URLs are OSG's 3 public Stratum-1 mirrors (BNL, FNAL, OSG GOC) — see
+# https://github.com/opensciencegrid/cvmfs-config-osg/blob/master/config-osg.opensciencegrid.org.conf
+- name: CVMFS repo config for oasis.opensciencegrid.org
+  ansible.builtin.copy:
+    content: |
+      CVMFS_SERVER_URL="http://cvmfs-s1bnl.opensciencegrid.org:8000/cvmfs/@fqrn@;http://cvmfs-s1fnal.opensciencegrid.org:8000/cvmfs/@fqrn@;http://cvmfs-s1goc.opensciencegrid.org:8000/cvmfs/@fqrn@"
+      CVMFS_KEYS_DIR=/etc/cvmfs/keys/opensciencegrid.org
+      CVMFS_CLAIM_OWNERSHIP=no
+    dest: /etc/cvmfs/config.d/oasis.opensciencegrid.org.conf
     owner: root
     group: root
     mode: "0644"

@@ -165,6 +165,16 @@ srun -N1 --chdir=/tmp bash -lc 'module avail 2>&1' | grep -c conda
 > an older, portable glibc baseline). Hundreds of app-specific `conda/*` modules
 > (e.g. `conda/pytorch/2.5.1`) work the same way.
 
+CVMFS also mounts `oasis.opensciencegrid.org` (OSG's software distribution) on the head
+only — no compute-node mount, no Lmod module integration (it's just browsable software
+under `/cvmfs/oasis.opensciencegrid.org/<vo>/...`, not a modulefiles tree).
+
+```bash
+# Run from: head
+cvmfs_config probe oasis.opensciencegrid.org
+# Expected: Probing /cvmfs/oasis.opensciencegrid.org... OK
+```
+
 ## 7. Verify BeeGFS HA
 
 This is the no-single-point-of-failure proof. See `docs/runbooks/drills.md` drill #8 for
