@@ -152,9 +152,12 @@ EOF
 NE_VERSION="1.8.2"
 NE_TARBALL="node_exporter-${NE_VERSION}.linux-amd64.tar.gz"
 NE_URL="https://github.com/prometheus/node_exporter/releases/download/v${NE_VERSION}/${NE_TARBALL}"
-run curl -fsSL -o "/tmp/${NE_TARBALL}" "$NE_URL"
-run tar -xzf "/tmp/${NE_TARBALL}" -C /tmp
-run install -m 0755 "/tmp/node_exporter-${NE_VERSION}.linux-amd64/node_exporter" "${CHROOT}/usr/local/bin/node_exporter"
+# Skip download if the binary is already in the chroot (idempotent — head may lack github.com access).
+if [ "${DRY_RUN:-0}" = "1" ] || [ ! -f "${CHROOT}/usr/local/bin/node_exporter" ]; then
+  run curl -fsSL -o "/tmp/${NE_TARBALL}" "$NE_URL"
+  run tar -xzf "/tmp/${NE_TARBALL}" -C /tmp
+  run install -m 0755 "/tmp/node_exporter-${NE_VERSION}.linux-amd64/node_exporter" "${CHROOT}/usr/local/bin/node_exporter"
+fi
 run mkdir -p "${CHROOT}/var/lib/node_exporter/textfile_collector"
 write /etc/systemd/system/node_exporter.service <<EOF
 [Unit]
