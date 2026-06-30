@@ -127,7 +127,35 @@ ok: [kvm-node-12] => {
 }
 ```
 
-## 6. Verify BeeGFS HA
+## 6. Verify CVMFS modules
+
+CVMFS mounts the UC Davis HPCCF module stack (`hpc.ucdavis.edu`) on the head and all
+compute nodes. Verify the head mount, then confirm modules are visible inside a Slurm job.
+
+```bash
+# Run from: head
+
+# Head: probe the CVMFS repo directly
+cvmfs_config probe hpc.ucdavis.edu
+# Expected: Probing /cvmfs/hpc.ucdavis.edu... OK
+
+# Compute: probe via srun (tests that the premount service ran at boot)
+srun -N1 --chdir=/tmp cvmfs_config probe hpc.ucdavis.edu
+# Expected: Probing /cvmfs/hpc.ucdavis.edu... OK
+
+# Verify conda modules are visible in a job (srun uses a non-login shell,
+# so source profile.d explicitly in this one-off check)
+srun -N1 --chdir=/tmp bash -c \
+  'source /etc/profile.d/lmod.sh; source /etc/profile.d/cvmfs-modules.sh; module avail 2>&1' \
+  | grep -c conda
+# Expected: > 0 (several hundred conda/* modules available)
+```
+
+> **Note:** Interactive users submitting jobs from an SSH login session inherit `MODULEPATH`
+> from their shell — they do not need to source `profile.d` manually. The explicit source
+> above is only needed for the bare `srun` test here.
+
+## 7. Verify BeeGFS HA
 
 This is the no-single-point-of-failure proof. See `docs/runbooks/drills.md` drill #8 for
 the full procedure. Summary:
@@ -146,7 +174,7 @@ beegfs-ctl --listtargets --nodetype=storage --state
 # Node-10's targets show "needs-resync" → self-heal completes within minutes → "Online/Good"
 ```
 
-## 7. Check monitoring
+## 8. Check monitoring
 
 Grafana is bound to `192.168.5.31:3000`. Access it via SSH tunnel from your workstation:
 
@@ -165,6 +193,7 @@ A fully validated cluster has:
 - All three validation jobs completed (`sacct` shows COMPLETED).
 - `ansible-playbook playbooks/health-check.yml` exits 0.
 - BeeGFS targets `Online/Good` (`beegfs-ctl --listtargets --state`).
+- `cvmfs_config probe hpc.ucdavis.edu` exits 0 on head and via `srun`.
 - Grafana dashboards showing live metrics from all nodes.
 
 The cluster is ready for production use. Proceed to `07-lifecycle.md` for day-2

@@ -1256,7 +1256,32 @@ ok: [kvm-node-12] =&gt; {
     &quot;msg&quot;: &quot;All nodes healthy or auto-remediated.&quot;
 }
 </code></pre>
-<h2>6. Verify BeeGFS HA</h2>
+<h2>6. Verify CVMFS modules</h2>
+<p>CVMFS mounts the UC Davis HPCCF module stack (<code>hpc.ucdavis.edu</code>) on the head and all
+compute nodes. Verify the head mount, then confirm modules are visible inside a Slurm job.</p>
+<pre><code class="language-bash"># Run from: head
+
+# Head: probe the CVMFS repo directly
+cvmfs_config probe hpc.ucdavis.edu
+# Expected: Probing /cvmfs/hpc.ucdavis.edu... OK
+
+# Compute: probe via srun (tests that the premount service ran at boot)
+srun -N1 --chdir=/tmp cvmfs_config probe hpc.ucdavis.edu
+# Expected: Probing /cvmfs/hpc.ucdavis.edu... OK
+
+# Verify conda modules are visible in a job (srun uses a non-login shell,
+# so source profile.d explicitly in this one-off check)
+srun -N1 --chdir=/tmp bash -c \
+  'source /etc/profile.d/lmod.sh; source /etc/profile.d/cvmfs-modules.sh; module avail 2&gt;&amp;1' \
+  | grep -c conda
+# Expected: &gt; 0 (several hundred conda/* modules available)
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong> Interactive users submitting jobs from an SSH login session inherit <code>MODULEPATH</code>
+from their shell — they do not need to source <code>profile.d</code> manually. The explicit source
+above is only needed for the bare <code>srun</code> test here.</p>
+</blockquote>
+<h2>7. Verify BeeGFS HA</h2>
 <p>This is the no-single-point-of-failure proof. See <code>docs/runbooks/drills.md</code> drill #8 for
 the full procedure. Summary:</p>
 <pre><code class="language-bash"># Run from: head
@@ -1271,7 +1296,7 @@ srun -p compute bash -c 'dd if=/dev/zero of=/scratch/$USER/ha.dat bs=1M count=50
 beegfs-ctl --listtargets --nodetype=storage --state
 # Node-10's targets show &quot;needs-resync&quot; → self-heal completes within minutes → &quot;Online/Good&quot;
 </code></pre>
-<h2>7. Check monitoring</h2>
+<h2>8. Check monitoring</h2>
 <p>Grafana is bound to <code>192.168.5.31:3000</code>. Access it via SSH tunnel from your workstation:</p>
 <pre><code class="language-bash"># Run from: workstation
 ssh -L 3000:192.168.5.31:3000 root@128.120.143.172
@@ -1284,6 +1309,7 @@ dashboard descriptions and alert thresholds.</p>
 - All three validation jobs completed (<code>sacct</code> shows COMPLETED).
 - <code>ansible-playbook playbooks/health-check.yml</code> exits 0.
 - BeeGFS targets <code>Online/Good</code> (<code>beegfs-ctl --listtargets --state</code>).
+- <code>cvmfs_config probe hpc.ucdavis.edu</code> exits 0 on head and via <code>srun</code>.
 - Grafana dashboards showing live metrics from all nodes.</p>
 <p>The cluster is ready for production use. Proceed to <code>07-lifecycle.md</code> for day-2
 operations, or <code>08-repair.md</code> for repair procedures.</p></div></section>
