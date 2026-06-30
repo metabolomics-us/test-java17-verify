@@ -196,6 +196,29 @@ EOF
 
 inchroot "cvmfs_config setup"
 
+# /var/run/cvmfs is needed for the cvmfs2 loader socket. On a Warewulf tmpfs root
+# /var/run is ephemeral — the directory must be created at every boot via tmpfiles.d.
+# The CVMFS RPM ships no tmpfiles.d entry on RHEL, so we add one.
+write /usr/lib/tmpfiles.d/cvmfs.conf <<'EOF'
+d /var/run/cvmfs 0755 root root -
+EOF
+
+# Pre-mount CVMFS repositories at boot so Slurm-contained tasks inherit the mount.
+# PrologFlags=contain creates a private mount namespace per job; autofs cannot trigger
+# a new FUSE mount inside that namespace. Same pattern as beegfs-shared-mounts-trigger.
+write /etc/systemd/system/cvmfs-premount.service <<'EOF'
+[Unit]
+Description=Pre-mount CVMFS repos so contained Slurm jobs inherit them
+After=autofs.service
+Wants=autofs.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'timeout 30 ls /cvmfs/hpc.ucdavis.edu >/dev/null 2>&1 || true'
+[Install]
+WantedBy=multi-user.target
+EOF
+
 write /etc/profile.d/cvmfs-modules.sh <<'EOF'
 # UC Davis HPCCF module stack via CVMFS (hpc.ucdavis.edu)
 # Spack modules: built for x86_64_v3 (AVX2) — head only; use conda/* on G7 compute nodes
@@ -215,7 +238,7 @@ inchroot '
   sed -i "s/^buildEnabled.*/buildEnabled=false/" /etc/beegfs/beegfs-client-autobuild.conf || true'
 
 # 8. Services
-inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client node_exporter beegfs-shared-mounts-trigger autofs; systemctl disable firewalld 2>/dev/null || true'
+inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client node_exporter beegfs-shared-mounts-trigger autofs cvmfs-premount; systemctl disable firewalld 2>/dev/null || true'
 
 # Disable SELinux in the image. Warewulf boots nodes from tmpfs (rootfs), which has no
 # xattr support. With SELinux=enforcing, dbus-broker can't label its socket and crashes,
