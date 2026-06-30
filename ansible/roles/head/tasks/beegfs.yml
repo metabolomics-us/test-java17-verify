@@ -141,6 +141,13 @@
     - { sub: opt-ohpc-pub, path: /opt/ohpc/pub }
   when: beegfs_storage_ready | bool
 
+- name: Create /quobyte parent directory
+  ansible.builtin.file:
+    path: /quobyte
+    state: directory
+    mode: "0755"
+  when: beegfs_storage_ready | bool
+
 - name: Create /quobyte/metabolomicsgrp symlink → /mnt/beegfs
   ansible.builtin.file:
     path: /quobyte/metabolomicsgrp
