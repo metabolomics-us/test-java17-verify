@@ -155,6 +155,16 @@ srun -N1 --chdir=/tmp bash -lc 'module avail 2>&1' | grep -c conda
 > from their shell — they do not need to force a login shell manually. The `-l` flag above
 > is only needed for the bare `srun` test here.
 
+> **Caveat — spack `python` (and similar) fails with a GLIBC error:** the `spack/*`
+> modules under `linux-ubuntu22.04-x86_64_v3` were built on Ubuntu 22.04 (glibc 2.35).
+> This cluster runs Rocky Linux 9 (glibc 2.34) on every node, including the head, so
+> spack binaries that need glibc symbols newer than 2.34 fail with e.g.
+> `GLIBC_2.35 not found`. There's no safe fix — backporting glibc on Rocky risks the
+> whole OS. Use the `conda/*` side of the stack instead:
+> `module load conda/base/latest` gives a working Python (conda-forge builds target
+> an older, portable glibc baseline). Hundreds of app-specific `conda/*` modules
+> (e.g. `conda/pytorch/2.5.1`) work the same way.
+
 ## 7. Verify BeeGFS HA
 
 This is the no-single-point-of-failure proof. See `docs/runbooks/drills.md` drill #8 for
