@@ -53,6 +53,7 @@
       CVMFS_HTTP_PROXY=DIRECT
       CVMFS_QUOTA_LIMIT=20000
       CVMFS_CACHE_BASE=/var/cache/cvmfs
+      CVMFS_CONFIG_REPOSITORY=
     dest: /etc/cvmfs/default.local
     owner: root
     group: root

@@ -188,6 +188,7 @@ write /etc/cvmfs/default.local <<'EOF'
 CVMFS_HTTP_PROXY=DIRECT
 CVMFS_QUOTA_LIMIT=10000
 CVMFS_CACHE_BASE=/var/cache/cvmfs
+CVMFS_CONFIG_REPOSITORY=
 EOF
 
 inchroot "cvmfs_config setup"
