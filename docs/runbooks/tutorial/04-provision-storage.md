@@ -272,6 +272,9 @@ See `07-lifecycle.md` for the full new-storage-node procedure.
 - One buddy mirror group for meta and one for storage — no single point of failure.
 - `/mnt/beegfs` mounted on the head; `/home`, `/scratch`, `/opt/ohpc/pub` accessible.
 - Target states `Online/Good` in `beegfs-ctl --listtargets --state`.
+- If `eclipse` is present in `hosts.ini` (it is on the live cluster today): running
+  `beegfs-storage` only (no meta), contributing unmirrored bulk targets 301/302 — see
+  `07-lifecycle.md` for its worked example and why it has no buddy group.
 
 Proceed to `05-provision-compute.md` to PXE-boot the compute nodes — the storage tier is now up,
 so each node mounts BeeGFS on boot.

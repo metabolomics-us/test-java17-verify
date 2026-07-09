@@ -1123,6 +1123,9 @@ ansible-playbook playbooks/add-storage.yml -e node=kvm-node-NN -e confirm=yes
 <li>One buddy mirror group for meta and one for storage — no single point of failure.</li>
 <li><code>/mnt/beegfs</code> mounted on the head; <code>/home</code>, <code>/scratch</code>, <code>/opt/ohpc/pub</code> accessible.</li>
 <li>Target states <code>Online/Good</code> in <code>beegfs-ctl --listtargets --state</code>.</li>
+<li>If <code>eclipse</code> is present in <code>hosts.ini</code> (it is on the live cluster today): running
+  <code>beegfs-storage</code> only (no meta), contributing unmirrored bulk targets 301/302 — see
+  <code>07-lifecycle.md</code> for its worked example and why it has no buddy group.</li>
 </ul>
 <p>Proceed to <code>05-provision-compute.md</code> to PXE-boot the compute nodes — the storage tier is now up,
 so each node mounts BeeGFS on boot.</p></div></section>
