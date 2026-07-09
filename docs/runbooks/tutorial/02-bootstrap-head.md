@@ -3,7 +3,7 @@
 **Run from: workstation**
 
 This step OS-installs the head node (kvm-node-12) via IPMI and hands the Ansible control
-role to it. You need br40 access, the Rocky 9 ISO, and IPMI credentials for the head BMC.
+role to it. You need VLAN 40 access, the Rocky 9 ISO, and IPMI credentials for the head BMC.
 
 ## Head node facts
 

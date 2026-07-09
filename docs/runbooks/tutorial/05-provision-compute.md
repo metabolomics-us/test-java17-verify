@@ -41,7 +41,7 @@ come from the environment and are never stored:
 
 ```bash
 # Run from: workstation
-IPMI_USER=diego IPMI_PASSWORD='<pass>' WAIT=1 ./bootstrap/power-compute.sh
+IPMI_USER=<bmc-user> IPMI_PASSWORD='<pass>' WAIT=1 ./bootstrap/power-compute.sh
 ```
 
 - `NODES="1 3 4 5 6 7 8 9"` (default = all compute). For one node: `NODES="7"`.
@@ -59,7 +59,7 @@ To provision just one node (e.g. reviving node-7), use `NODES`:
 
 ```bash
 # Run from: workstation
-IPMI_USER=diego IPMI_PASSWORD='<pass>' NODES="7" WAIT=1 ./bootstrap/power-compute.sh
+IPMI_USER=<bmc-user> IPMI_PASSWORD='<pass>' NODES="7" WAIT=1 ./bootstrap/power-compute.sh
 ```
 
 node-7's PXE MAC (fabric NIC `ens2f0`, IP `192.168.5.26`, BMC `192.168.40.26`) is already in
@@ -68,7 +68,7 @@ asserts the MAC + re-runs Warewulf registration:
 
 ```bash
 # Run from: workstation
-IPMI_USER=diego IPMI_PASSWORD='<pass>' \
+IPMI_USER=<bmc-user> IPMI_PASSWORD='<pass>' \
   ansible-playbook ansible/playbooks/add-compute.yml -e node=kvm-node-7 -e confirm=yes
 ```
 

@@ -39,7 +39,7 @@ The head's campus uplink is `128.120.143.172` (ens1f0).
 **Phase 0 — workstation is the control node.**
 You run `bootstrap/install-head.sh` from your workstation to OS-install the head over IPMI,
 then `bootstrap/handoff.sh` to clone the repo and install Ansible on the freshly-installed head.
-Your workstation needs br40 network access to reach the BMC subnet (`192.168.40.0/24`).
+Your workstation needs VLAN 40 network access to reach the BMC subnet (`192.168.40.0/24`).
 
 **Phase 1 — head is the control node.**
 Once the repo is at `/root/cluster` on the head, all Ansible is run from there.
@@ -47,7 +47,7 @@ Compute nodes are stateless (Warewulf PXE image); storage nodes are stateful (An
 
 ## What you need before starting
 
-- Workstation with br40 access to `192.168.40.0/24` (IPMI/BMC subnet).
+- Workstation with VLAN 40 access to `192.168.40.0/24` (IPMI/BMC subnet).
 - Rocky Linux 9 DVD ISO accessible from the workstation.
 - IPMI credentials for `192.168.40.31` (head BMC) — prompted at runtime, never stored.
 - Ansible vault password for `ansible/group_vars/all/vault.yml` — stored in `~/.fiehnlab-vault-pass`.

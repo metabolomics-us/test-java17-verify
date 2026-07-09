@@ -118,7 +118,7 @@ cron to catch configuration decay:
 
 | Symptom | First check | Resolution |
 |---------|-------------|------------|
-| Node won't PXE-boot (boots local disk or hangs) | BIOS boot order | Enter RBSU (G7: F9 at POST) and move the 10G NIC to boot position 1; or force one-time PXE boot: `ipmitool -I lanplus -H 192.168.40.<19+N> -U <user> -E chassis bootdev pxe` then reset the node: `IPMI_USER=diego ./scripts/ipmi-power.sh reset N` (raw fallback: `ipmitool -I lanplus -H 192.168.40.<19+N> -U <user> -E chassis power cycle`) |
+| Node won't PXE-boot (boots local disk or hangs) | BIOS boot order | Enter RBSU (G7: F9 at POST) and move the 10G NIC to boot position 1; or force one-time PXE boot: `ipmitool -I lanplus -H 192.168.40.<19+N> -U <user> -E chassis bootdev pxe` then reset the node: `IPMI_USER=<bmc-user> ./scripts/ipmi-power.sh reset N` (raw fallback: `ipmitool -I lanplus -H 192.168.40.<19+N> -U <user> -E chassis power cycle`) |
 | Node shows `down` or `drain` in `sinfo` | `sinfo -N -l` for reason field | Run `ansible-playbook playbooks/health-check.yml` — it auto-resumes safe cases. For persistent drain investigate the reason: `scontrol show node kvm-node-N` |
 | Node not-responding but VM is up | slurmd or munge stopped | `ssh root@kvm-node-N systemctl restart munge slurmd` — or let health-check.yml do it automatically |
 | BeeGFS storage target offline / `needs-resync` | `beegfs-ctl --listtargets --nodetype=storage --state` | Power the affected storage node back on; BeeGFS self-heals the buddy pair within minutes. See `docs/runbooks/operations.md` for the full storage HA procedure |

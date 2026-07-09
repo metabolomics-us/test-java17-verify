@@ -152,7 +152,7 @@ Expected: each G7 node shows `FileSystems[…/swap].WipeFilesystem true` and `Fi
 
 ## Task 3: Reboot nodes 1,3,4,5,6,8 and validate `IDLE`
 
-**Live hardware.** G7 BMCs reachable only from the workstation (`br40`). iLO user `diego`; ask the operator for the password and pass it as `IPMI_PASSWORD` (never store it). BMC IP = cluster IP `192.168.5.(19+N)` → `192.168.40.(19+N)` (node-1→.40.20, node-3→.22, node-4→.23, node-5→.24, node-6→.25, node-8→.27). These nodes run the WW image from RAM and do no useful work; the old OS on `sda2` is untouched by a reboot.
+**Live hardware.** G7 BMCs reachable only from the workstation (`VLAN 40`). iLO user `diego`; ask the operator for the password and pass it as `IPMI_PASSWORD` (never store it). BMC IP = cluster IP `192.168.5.(19+N)` → `192.168.40.(19+N)` (node-1→.40.20, node-3→.22, node-4→.23, node-5→.24, node-6→.25, node-8→.27). These nodes run the WW image from RAM and do no useful work; the old OS on `sda2` is untouched by a reboot.
 
 - [ ] **Step 1: Power-cycle the six nodes from the workstation**
 

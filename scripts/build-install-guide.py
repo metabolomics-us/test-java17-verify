@@ -294,7 +294,7 @@ PAGE = """<!doctype html>
 <footer class="foot">
   Generated from <b>docs/runbooks/tutorial/00–08</b> by <b>scripts/build-install-guide.py</b> ·
   companion: the Plan&nbsp;B live-rebuild runbook wraps these steps with verification gates and pause
-  points. Power/PXE run from the <b>workstation</b> (br40 → BMC subnet); converge runs from the <b>head</b>.
+  points. Power/PXE run from the <b>workstation</b> (VLAN 40 → BMC subnet); converge runs from the <b>head</b>.
 </footer>
 <script>__JS__</script>
 </body>

@@ -7,7 +7,7 @@ Phase 0 trace back to a missing tool, an unfilled variable, or a MAC not in `mac
 
 ## 1. Workstation tooling
 
-Install the following on your workstation (the machine with br40 access):
+Install the following on your workstation (the machine with VLAN 40 access):
 
 ```bash
 # Run from: workstation
@@ -107,7 +107,7 @@ The full set of provisioning MACs:
 | kvm-node-8 | ens2f0 | 28:92:4a:d1:e2:c0 |
 | kvm-node-9 | enp7s0f0 | 00:25:90:4f:51:0c |
 
-## 6. Confirm workstation br40 access
+## 6. Confirm workstation VLAN 40 access
 
 The BMC subnet is `192.168.40.0/24`. Verify you can reach the head BMC:
 
@@ -118,7 +118,7 @@ ipmitool -I lanplus -H 192.168.40.31 -U <user> -P '<pass>' chassis status
 ```
 
 A `System Power State: on/off` response confirms IPMI access. If this fails, check
-that the workstation has an interface on the br40 bridge and the BMC is powered.
+that the workstation has an interface on the VLAN 40 bridge and the BMC is powered.
 
 ## 7. Have the Rocky 9 ISO ready
 

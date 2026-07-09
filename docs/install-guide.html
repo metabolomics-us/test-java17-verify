@@ -293,13 +293,13 @@ node added afterward via the add-a-node path — see the worked example in <code
 <p><strong>Phase 0 — workstation is the control node.</strong>
 You run <code>bootstrap/install-head.sh</code> from your workstation to OS-install the head over IPMI,
 then <code>bootstrap/handoff.sh</code> to clone the repo and install Ansible on the freshly-installed head.
-Your workstation needs br40 network access to reach the BMC subnet (<code>192.168.40.0/24</code>).</p>
+Your workstation needs VLAN 40 network access to reach the BMC subnet (<code>192.168.40.0/24</code>).</p>
 <p><strong>Phase 1 — head is the control node.</strong>
 Once the repo is at <code>/root/cluster</code> on the head, all Ansible is run from there.
 Compute nodes are stateless (Warewulf PXE image); storage nodes are stateful (Ansible).</p>
 <h2>What you need before starting</h2>
 <ul>
-<li>Workstation with br40 access to <code>192.168.40.0/24</code> (IPMI/BMC subnet).</li>
+<li>Workstation with VLAN 40 access to <code>192.168.40.0/24</code> (IPMI/BMC subnet).</li>
 <li>Rocky Linux 9 DVD ISO accessible from the workstation.</li>
 <li>IPMI credentials for <code>192.168.40.31</code> (head BMC) — prompted at runtime, never stored.</li>
 <li>Ansible vault password for <code>ansible/group_vars/all/vault.yml</code> — stored in <code>~/.fiehnlab-vault-pass</code>.</li>
@@ -370,7 +370,7 @@ in order through steps 02–08.</p>
 <section class="step" id="step-01"><header class="step-head"><div class="step-no">01</div><div class="step-meta"><h2>Prerequisites</h2><span class="where p-ws">workstation</span></div></header><div class="prose"><p>Before touching any hardware, confirm every item in this checklist. Most failures during
 Phase 0 trace back to a missing tool, an unfilled variable, or a MAC not in <code>macs.csv</code>.</p>
 <h2>1. Workstation tooling</h2>
-<p>Install the following on your workstation (the machine with br40 access):</p>
+<p>Install the following on your workstation (the machine with VLAN 40 access):</p>
 <pre><code class="language-bash"># Run from: workstation
 
 # Ansible core + lint
@@ -522,14 +522,14 @@ row — it is already recorded in <code>macs.csv</code> as of PR #33.</p>
 </tr>
 </tbody>
 </table>
-<h2>6. Confirm workstation br40 access</h2>
+<h2>6. Confirm workstation VLAN 40 access</h2>
 <p>The BMC subnet is <code>192.168.40.0/24</code>. Verify you can reach the head BMC:</p>
 <pre><code class="language-bash"># Run from: workstation
 ping -c3 192.168.40.31
 ipmitool -I lanplus -H 192.168.40.31 -U &lt;user&gt; -P '&lt;pass&gt;' chassis status
 </code></pre>
 <p>A <code>System Power State: on/off</code> response confirms IPMI access. If this fails, check
-that the workstation has an interface on the br40 bridge and the BMC is powered.</p>
+that the workstation has an interface on the VLAN 40 bridge and the BMC is powered.</p>
 <h2>7. Have the Rocky 9 ISO ready</h2>
 <p>The head install uses a DVD ISO as virtual media. Confirm the path:</p>
 <pre><code class="language-bash"># Run from: workstation
@@ -538,7 +538,7 @@ ls -lh /path/to/Rocky-9-x86_64-dvd.iso
 </code></pre>
 <p>Once all items above are confirmed, proceed to <code>02-bootstrap-head.md</code>.</p></div></section>
 <section class="step" id="step-02"><header class="step-head"><div class="step-no">02</div><div class="step-meta"><h2>Bootstrap the Head</h2><span class="where p-ws">workstation</span></div></header><div class="prose"><p>This step OS-installs the head node (kvm-node-12) via IPMI and hands the Ansible control
-role to it. You need br40 access, the Rocky 9 ISO, and IPMI credentials for the head BMC.</p>
+role to it. You need VLAN 40 access, the Rocky 9 ISO, and IPMI credentials for the head BMC.</p>
 <h2>Head node facts</h2>
 <table>
 <thead>
@@ -1161,7 +1161,7 @@ head can't route to), then watch nodes reach <code>idle</code> in Slurm from the
 node via IPMI, then (<code>WAIT=1</code>) polls <code>sinfo</code> on the head until every node reaches <code>idle</code>. Credentials
 come from the environment and are never stored:</p>
 <pre><code class="language-bash"># Run from: workstation
-IPMI_USER=diego IPMI_PASSWORD='&lt;pass&gt;' WAIT=1 ./bootstrap/power-compute.sh
+IPMI_USER=&lt;bmc-user&gt; IPMI_PASSWORD='&lt;pass&gt;' WAIT=1 ./bootstrap/power-compute.sh
 </code></pre>
 <ul>
 <li><code>NODES="1 3 4 5 6 7 8 9"</code> (default = all compute). For one node: <code>NODES="7"</code>.</li>
@@ -1175,13 +1175,13 @@ stateful disk. The local NVMe is initialized by the ignition overlay (swap + <co
 <h2>Single-node / node-7 revival</h2>
 <p>To provision just one node (e.g. reviving node-7), use <code>NODES</code>:</p>
 <pre><code class="language-bash"># Run from: workstation
-IPMI_USER=diego IPMI_PASSWORD='&lt;pass&gt;' NODES=&quot;7&quot; WAIT=1 ./bootstrap/power-compute.sh
+IPMI_USER=&lt;bmc-user&gt; IPMI_PASSWORD='&lt;pass&gt;' NODES=&quot;7&quot; WAIT=1 ./bootstrap/power-compute.sh
 </code></pre>
 <p>node-7's PXE MAC (fabric NIC <code>ens2f0</code>, IP <code>192.168.5.26</code>, BMC <code>192.168.40.26</code>) is already in
 <code>inventory/macs.csv</code> (PR #33). The legacy single-node Ansible path also works and additionally
 asserts the MAC + re-runs Warewulf registration:</p>
 <pre><code class="language-bash"># Run from: workstation
-IPMI_USER=diego IPMI_PASSWORD='&lt;pass&gt;' \
+IPMI_USER=&lt;bmc-user&gt; IPMI_PASSWORD='&lt;pass&gt;' \
   ansible-playbook ansible/playbooks/add-compute.yml -e node=kvm-node-7 -e confirm=yes
 </code></pre>
 <h2>Verify all compute nodes are idle</h2>
@@ -1422,7 +1422,7 @@ IPMI_USER=&lt;user&gt; IPMI_PASSWORD='&lt;pass&gt;' \
 the node on, and polls until <code>sinfo</code> shows it <code>idle</code>.</p>
 <blockquote>
 <p>If the node is <strong>already registered</strong> (just needs a (re)boot into the image), the workstation
-script is simpler: <code>IPMI_USER=diego IPMI_PASSWORD='&lt;pass&gt;' NODES="NN" WAIT=1 ./bootstrap/power-compute.sh</code>
+script is simpler: <code>IPMI_USER=&lt;bmc-user&gt; IPMI_PASSWORD='&lt;pass&gt;' NODES="NN" WAIT=1 ./bootstrap/power-compute.sh</code>
 — it also provisions all compute at once (default <code>NODES</code>), with <code>ACTION=on|off|status|cycle</code>.</p>
 </blockquote>
 <hr />
@@ -1442,23 +1442,23 @@ from Warewulf, and powers it off via IPMI. After the playbook completes:</p>
 <hr />
 <h2>Power control (day-2)</h2>
 <p>For day-2 on/off/reset/status operations on compute nodes, use <code>scripts/ipmi-power.sh</code>
-from the <strong>workstation</strong> (which has br40 access to the <code>192.168.40.0/24</code> BMC subnet).</p>
+from the <strong>workstation</strong> (which has VLAN 40 access to the <code>192.168.40.0/24</code> BMC subnet).</p>
 <pre><code class="language-bash"># Run from: workstation
 
 # Check power state of all compute nodes
-IPMI_USER=diego ./scripts/ipmi-power.sh status
+IPMI_USER=&lt;bmc-user&gt; ./scripts/ipmi-power.sh status
 
 # Check a subset of nodes
-IPMI_USER=diego ./scripts/ipmi-power.sh status 1 3 9
+IPMI_USER=&lt;bmc-user&gt; ./scripts/ipmi-power.sh status 1 3 9
 
 # Warm-reset one node (e.g. after a kernel hang)
-IPMI_USER=diego ./scripts/ipmi-power.sh reset 7
+IPMI_USER=&lt;bmc-user&gt; ./scripts/ipmi-power.sh reset 7
 
 # Power off nodes before hardware work
-IPMI_USER=diego ./scripts/ipmi-power.sh off 6 7
+IPMI_USER=&lt;bmc-user&gt; ./scripts/ipmi-power.sh off 6 7
 
 # Power on all compute nodes
-IPMI_USER=diego ./scripts/ipmi-power.sh on
+IPMI_USER=&lt;bmc-user&gt; ./scripts/ipmi-power.sh on
 </code></pre>
 <p>Commands: <code>on | off | reset | cycle | status</code>. Nodes can be bare numbers (<code>1</code>) or
 <code>kvm-node-N</code> — the default (no node list) targets all compute nodes (<code>1 3 4 5 6 7 8 9</code>).
@@ -1725,7 +1725,7 @@ cron to catch configuration decay:</p>
 <tr>
 <td>Node won't PXE-boot (boots local disk or hangs)</td>
 <td>BIOS boot order</td>
-<td>Enter RBSU (G7: F9 at POST) and move the 10G NIC to boot position 1; or force one-time PXE boot: <code>ipmitool -I lanplus -H 192.168.40.&lt;19+N&gt; -U &lt;user&gt; -E chassis bootdev pxe</code> then reset the node: <code>IPMI_USER=diego ./scripts/ipmi-power.sh reset N</code> (raw fallback: <code>ipmitool -I lanplus -H 192.168.40.&lt;19+N&gt; -U &lt;user&gt; -E chassis power cycle</code>)</td>
+<td>Enter RBSU (G7: F9 at POST) and move the 10G NIC to boot position 1; or force one-time PXE boot: <code>ipmitool -I lanplus -H 192.168.40.&lt;19+N&gt; -U &lt;user&gt; -E chassis bootdev pxe</code> then reset the node: <code>IPMI_USER=&lt;bmc-user&gt; ./scripts/ipmi-power.sh reset N</code> (raw fallback: <code>ipmitool -I lanplus -H 192.168.40.&lt;19+N&gt; -U &lt;user&gt; -E chassis power cycle</code>)</td>
 </tr>
 <tr>
 <td>Node shows <code>down</code> or <code>drain</code> in <code>sinfo</code></td>
@@ -1771,7 +1771,7 @@ cron to catch configuration decay:</p>
 <footer class="foot">
   Generated from <b>docs/runbooks/tutorial/00–08</b> by <b>scripts/build-install-guide.py</b> ·
   companion: the Plan&nbsp;B live-rebuild runbook wraps these steps with verification gates and pause
-  points. Power/PXE run from the <b>workstation</b> (br40 → BMC subnet); converge runs from the <b>head</b>.
+  points. Power/PXE run from the <b>workstation</b> (VLAN 40 → BMC subnet); converge runs from the <b>head</b>.
 </footer>
 <script>
 const rows=[...document.querySelectorAll('.idx-row')];
