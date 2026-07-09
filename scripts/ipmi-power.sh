@@ -1,29 +1,29 @@
 #!/usr/bin/env bash
 #
 # ipmi-power.sh — bulk IPMI power control for compute nodes.
-# Run from the WORKSTATION (has br40 access to 192.168.40.x BMC network).
+# Run from the WORKSTATION (has VLAN 40 access to 192.168.40.x BMC network).
 #
 # BMC addressing: node N -> 192.168.40.(19+N)   e.g. kvm-node-1 -> 192.168.40.20
 #
 # Usage:
-#   IPMI_USER=diego ./scripts/ipmi-power.sh <command> [node ...]
+#   IPMI_USER=<bmc-user> ./scripts/ipmi-power.sh <command> [node ...]
 #
 # Commands:  reset | on | off | cycle | status
 # Nodes:     kvm-node-1  or  1  (bare number also accepted)
 #            defaults to all compute nodes: 1 3 4 5 6 7 8 9
 #
 # Env:
-#   IPMI_USER=diego          (default: diego)
+#   IPMI_USER=<bmc-user>     (required)
 #   IPMI_PASSWORD=...        (prompted if not set; never stored)
 #   DRY_RUN=1                (print ipmitool commands without running them)
 #
 # Examples:
-#   IPMI_USER=diego ./scripts/ipmi-power.sh reset          # reset all nodes
-#   IPMI_USER=diego ./scripts/ipmi-power.sh status 1 3 9   # status for node-1,3,9
-#   IPMI_USER=diego ./scripts/ipmi-power.sh on             # power on all nodes
+#   IPMI_USER=<bmc-user> ./scripts/ipmi-power.sh reset          # reset all nodes
+#   IPMI_USER=<bmc-user> ./scripts/ipmi-power.sh status 1 3 9   # status for node-1,3,9
+#   IPMI_USER=<bmc-user> ./scripts/ipmi-power.sh on             # power on all nodes
 set -euo pipefail
 
-IPMI_USER="${IPMI_USER:-diego}"
+: "${IPMI_USER:?set IPMI_USER}"
 DRY_RUN="${DRY_RUN:-0}"
 DEFAULT_NODES=(1 3 4 5 6 7 8 9)
 

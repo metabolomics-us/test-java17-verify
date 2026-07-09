@@ -9,7 +9,7 @@
 **Goal:** Wipe the entire running 11-node cluster to bare metal and rebuild it from zero by
 following the Plan A tutorial live, proving the from-scratch path works end-to-end on real hardware.
 
-**Architecture:** Two-phase control model — Phase 0 the **workstation** (br40) OS-installs the head
+**Architecture:** Two-phase control model — Phase 0 the **workstation** (VLAN 40) OS-installs the head
 over IPMI; from Phase 1 on the **head** is the Ansible control node. Compute nodes are stateless
 (Warewulf PXE image); head + storage are stateful (kickstart + Ansible). Power/PXE actions run from
 the **workstation** (the head cannot route to the `192.168.40.0/24` BMC subnet); converge/registration
@@ -24,7 +24,7 @@ run from the **head**.
 - **Credentials are NEVER stored.** IPMI/iLO passwords and the Ansible vault password are entered
   interactively each session, exported into the environment for the command that needs them, and
   never written to a file in the repo. Marked `🔑 CREDENTIAL` at each point of use.
-- **IPMI/power/PXE runs from the WORKSTATION** (`192.168.40.106`, br40). The head has **no route**
+- **IPMI/power/PXE runs from the WORKSTATION** (`192.168.40.106`, VLAN 40). The head has **no route**
   to `192.168.40.0/24`. Converge/registration/`beegfs-ctl`/`sinfo` run from the **head**.
 - **BMC address map:** node cluster IP `192.168.5.N` → BMC `192.168.40.N` (same last octet).
   Head BMC `192.168.40.31` (Supermicro ATEN). G7 compute = HP iLO3. Storage = Supermicro ATEN.
@@ -286,7 +286,7 @@ BeeGFS (the storage tier from Phase 2 is already up).
 - [ ] **Step 3: 🔑 CREDENTIAL — power all compute on (WORKSTATION)** — one script; it owns the .40 BMC
       VLAN. Registration/slurm config are already done head-side (Phase 1), so this only does IPMI:
 ```bash
-# from the WORKSTATION (br40):
+# from the WORKSTATION (VLAN 40):
 read -rsp 'compute iLO password: ' IPMI_PASSWORD; export IPMI_PASSWORD IPMI_USER=diego
 WAIT=1 ./bootstrap/power-compute.sh           # all of 1,3-9: one-time PXE + power on, then wait for idle
 unset IPMI_PASSWORD

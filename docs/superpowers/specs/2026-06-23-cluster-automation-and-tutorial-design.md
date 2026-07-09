@@ -43,7 +43,7 @@ truly works, not a doc pass over a running cluster.
 ## The IPMI locality wrinkle (explicit)
 
 BMCs live on `192.168.40.0/24` (cluster IP `.5.(19+N)` → BMC `.40.(19+N)`), reachable from the
-**workstation's br40 (`192.168.40.106`)**, **not** from the head. Therefore every play that
+**workstation's VLAN 40 (`192.168.40.106`)**, **not** from the head. Therefore every play that
 **power-cycles or forces PXE** (`reprovision`, `add-compute` power-on, `remove-*`) runs **from
 the workstation**; head-side plays only do Warewulf registration and then *wait* for nodes to
 appear in `sinfo`. Each playbook's header comment and the tutorial state **which machine to run
@@ -159,7 +159,7 @@ command labeled with which machine to run it on.
 
 ```
 docs/runbooks/tutorial/
-  00-overview.md        # topology, two-phase model, what you need (creds, ISO, br40 access)
+  00-overview.md        # topology, two-phase model, what you need (creds, ISO, VLAN 40 access)
   01-prerequisites.md   # workstation tooling, vault, preflight inputs, inventory/macs.csv
   02-bootstrap-head.md  # Phase 0: IPMI vmedia → head kickstart → handoff (NO Redfish; SMCIPMITool/iKVM)
   03-converge.md        # Phase 1: site.yml (head/image/register/storage/monitoring)

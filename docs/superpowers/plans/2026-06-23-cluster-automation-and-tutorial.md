@@ -4,7 +4,7 @@
 
 **Goal:** Make the whole cluster lifecycle (from-scratch init, add/remove compute & storage, repair) drivable through a single Ansible-first interface, and write a from-scratch tutorial — all offline-testable, merged via PR. (Plan B = the live bare-metal rebuild, written separately after this merges.)
 
-**Architecture:** `site.yml` stays the idempotent, **tag-gated** desired-state converge. Imperative lifecycle/repair actions become task-oriented playbooks under `ansible/playbooks/`. Existing Bash scripts (`ww-build-image.sh`, `ww-register-nodes.sh`, `reprovision-node.sh`) become thin shims wrapped by new thin roles/playbooks, keeping their existing `scripts/test-*.sh` coverage. A workstation-side `bootstrap/` flow handles the pre-OS head install. IPMI-driven plays are explicitly marked "run from workstation" because BMCs (`192.168.40.0/24`) are reachable only from br40.
+**Architecture:** `site.yml` stays the idempotent, **tag-gated** desired-state converge. Imperative lifecycle/repair actions become task-oriented playbooks under `ansible/playbooks/`. Existing Bash scripts (`ww-build-image.sh`, `ww-register-nodes.sh`, `reprovision-node.sh`) become thin shims wrapped by new thin roles/playbooks, keeping their existing `scripts/test-*.sh` coverage. A workstation-side `bootstrap/` flow handles the pre-OS head install. IPMI-driven plays are explicitly marked "run from workstation" because BMCs (`192.168.40.0/24`) are reachable only from VLAN 40.
 
 **Tech Stack:** Ansible (`ansible-core`, collections in `ansible/requirements.yml`), `ansible-lint`, Warewulf 4.7 (`wwctl`), Slurm, BeeGFS, Rocky 9 kickstart, `ipmitool` (IPMI 2.0 — **no Redfish anywhere**, confirmed 2026-06-23), Bash + python3 test harnesses.
 
@@ -12,7 +12,7 @@
 
 - **No Redfish on any BMC.** Head `192.168.40.31` = Supermicro ATEN (`/redfish/v1/` → 404); G7 = iLO3; storage = same ATEN gen. Use `ipmitool -I lanplus ... -E` for power/bootdev; head virtual media via `SMCIPMITool wsiso` or the web iKVM. Never write Redfish calls.
 - **Never store credentials.** IPMI/iLO/vault/SSH passwords are prompted interactively (env vars like `IPMI_PASSWORD` read via `ipmitool -E`); never commit or default them.
-- **BMC addressing:** cluster IP `192.168.5.(19+N)` → BMC `192.168.40.(19+N)`. Drive IPMI from the workstation (br40 `192.168.40.106`), not the head.
+- **BMC addressing:** cluster IP `192.168.5.(19+N)` → BMC `192.168.40.(19+N)`. Drive IPMI from the workstation (VLAN 40 `192.168.40.106`), not the head.
 - **Node IP rule:** `kvm-node-N` → `192.168.5.(19+N)` (spec §5.2). node-7 → `.26`.
 - **Target topology:** head `kvm-node-12`; storage `kvm-node-10,11`; compute `kvm-node-1,3,4,5,6,7,8,9` (8 nodes, includes node-7).
 - **`site.yml` is always safe to re-run.** Nothing destructive (wipe/power-cycle/drain) goes in it — those are explicit `playbooks/`.
@@ -424,7 +424,7 @@ P="$ROOT/ansible/playbooks/bootstrap-head.yml"
 # cannot mount an ISO on it, so virtual media is attached via SMCIPMITool or the web iKVM;
 # this script drives power + one-time boot and PRINTS the manual vmedia step.
 #
-# Run from the WORKSTATION (br40). Never stores credentials.
+# Run from the WORKSTATION (VLAN 40). Never stores credentials.
 #   IPMI_USER=<user> IPMI_PASSWORD='...' ISO=/path/rocky9.iso ./bootstrap/install-head.sh
 # Env: HEAD_BMC=192.168.40.31  DRY_RUN=1  SMCIPMITOOL=/opt/smcipmitool/SMCIPMITool
 set -euo pipefail
@@ -599,7 +599,7 @@ hasrun reprovision.yml 'workstation'        "documents run-from-workstation"
 ```yaml
 ---
 # reprovision.yml — wipe + reimage ONE node back to idle.
-# RUN FROM THE WORKSTATION (needs IPMI on br40). Destructive.
+# RUN FROM THE WORKSTATION (needs IPMI on VLAN 40). Destructive.
 #   ansible-playbook playbooks/reprovision.yml -e node=kvm-node-7 -e confirm=yes \
 #     -e reboot=ipmi   # (ssh|ipmi|none; ipmi needs IPMI_USER/IPMI_PASSWORD in env)
 - name: Confirm
@@ -1237,7 +1237,7 @@ grep -qiE 'node-7' "$T/04-provision-compute.md" && echo "  ok: compute doc cover
 
 - [ ] **Step 3: Write the nine tutorial files.** Each is real prose + real commands with a **`Run from:`** label per command block. Content outline (write fully — no placeholders):
 
-  - `00-overview.md`: target topology table (head/storage/compute incl. node-7); the two-phase control model; what you need before starting (br40 access, Rocky 9 ISO, IPMI creds prompted, vault password). Link to `docs/architecture.md`.
+  - `00-overview.md`: target topology table (head/storage/compute incl. node-7); the two-phase control model; what you need before starting (VLAN 40 access, Rocky 9 ISO, IPMI creds prompted, vault password). Link to `docs/architecture.md`.
   - `01-prerequisites.md`: workstation tooling (`ansible-core`, `ansible-lint`, `ipmitool`, `SMCIPMITool`/iKVM, git); fill `ansible/group_vars/all/main.yml` preflight (`cluster_gateway`, `cluster_dns`, `cluster_users`, `ecr_*`); confirm `inventory/macs.csv` has every node incl. node-7 `.26`; create the vault + `~/.fiehnlab-vault-pass`. Reference `docs/runbooks/preflight.md`.
   - `02-bootstrap-head.md`: **Run from: workstation.** `IPMI_USER=… IPMI_PASSWORD=… ISO=… ./bootstrap/install-head.sh` (with the head BMC `192.168.40.31`, SMCIPMITool `wsiso`/iKVM vmedia step spelled out, **no Redfish**); watch SOL; then `REPO=… ./bootstrap/handoff.sh`. End state: control node on the head at `/root/cluster`.
   - `03-converge.md`: **Run from: head.** `cd /root/cluster/ansible`; `ansible-playbook playbooks/bootstrap-head.yml`; then `ansible-playbook site.yml` (or per-phase `--tags head`, `--tags image`, `--tags register`, `--tags monitoring`). Explain tag order.

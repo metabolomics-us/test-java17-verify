@@ -58,7 +58,7 @@ The playbook registers the node in Warewulf, sets a one-time PXE boot via IPMI, 
 the node on, and polls until `sinfo` shows it `idle`.
 
 > If the node is **already registered** (just needs a (re)boot into the image), the workstation
-> script is simpler: `IPMI_USER=diego IPMI_PASSWORD='<pass>' NODES="NN" WAIT=1 ./bootstrap/power-compute.sh`
+> script is simpler: `IPMI_USER=<bmc-user> IPMI_PASSWORD='<pass>' NODES="NN" WAIT=1 ./bootstrap/power-compute.sh`
 > — it also provisions all compute at once (default `NODES`), with `ACTION=on|off|status|cycle`.
 
 ---
@@ -85,25 +85,25 @@ from Warewulf, and powers it off via IPMI. After the playbook completes:
 ## Power control (day-2)
 
 For day-2 on/off/reset/status operations on compute nodes, use `scripts/ipmi-power.sh`
-from the **workstation** (which has br40 access to the `192.168.40.0/24` BMC subnet).
+from the **workstation** (which has VLAN 40 access to the `192.168.40.0/24` BMC subnet).
 
 ```bash
 # Run from: workstation
 
 # Check power state of all compute nodes
-IPMI_USER=diego ./scripts/ipmi-power.sh status
+IPMI_USER=<bmc-user> ./scripts/ipmi-power.sh status
 
 # Check a subset of nodes
-IPMI_USER=diego ./scripts/ipmi-power.sh status 1 3 9
+IPMI_USER=<bmc-user> ./scripts/ipmi-power.sh status 1 3 9
 
 # Warm-reset one node (e.g. after a kernel hang)
-IPMI_USER=diego ./scripts/ipmi-power.sh reset 7
+IPMI_USER=<bmc-user> ./scripts/ipmi-power.sh reset 7
 
 # Power off nodes before hardware work
-IPMI_USER=diego ./scripts/ipmi-power.sh off 6 7
+IPMI_USER=<bmc-user> ./scripts/ipmi-power.sh off 6 7
 
 # Power on all compute nodes
-IPMI_USER=diego ./scripts/ipmi-power.sh on
+IPMI_USER=<bmc-user> ./scripts/ipmi-power.sh on
 ```
 
 Commands: `on | off | reset | cycle | status`. Nodes can be bare numbers (`1`) or

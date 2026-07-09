@@ -1,6 +1,6 @@
 ---
 # reprovision.yml — wipe + reimage ONE node back to idle.
-# RUN FROM THE WORKSTATION (needs IPMI on br40). Destructive.
+# RUN FROM THE WORKSTATION (needs IPMI on VLAN 40). Destructive.
 #   ansible-playbook playbooks/reprovision.yml -e node=kvm-node-7 -e confirm=yes \
 #     -e reboot=ipmi   # (ssh|ipmi|none; ipmi needs IPMI_USER/IPMI_PASSWORD in env)
 - name: Confirm

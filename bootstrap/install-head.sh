@@ -13,7 +13,7 @@
 #   EMBED=1           — bake the kickstart into a copy of the ISO with `mkksiso` (needs lorax);
 #                       fully unattended, no GRUB edit. Mount the generated *-ks.iso instead.
 #
-# Run from the WORKSTATION (needs br40 for IPMI + an IP on the head's install network). Never
+# Run from the WORKSTATION (needs VLAN 40 for IPMI + an IP on the head's install network). Never
 # stores credentials.
 #   IPMI_USER=<u> IPMI_PASSWORD='<p>' ISO=/path/Rocky-9.iso ./bootstrap/install-head.sh
 # Env: HEAD_BMC=192.168.40.31  KS=<repo>/provision/kickstart/head-kvm-node-12.ks

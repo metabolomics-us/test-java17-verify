@@ -2,7 +2,7 @@
 # install-storage.sh — PXE-install the BeeGFS storage nodes from bare metal, loop-safe and
 # identical for every node (no dependence on per-node BIOS boot order).
 #
-# Run from the WORKSTATION (br40 for IPMI). Prereq: the head is converged AND the storage nodes
+# Run from the WORKSTATION (VLAN 40 for IPMI). Prereq: the head is converged AND the storage nodes
 # are ARMED for install — pxe_install=true in inventory, kickstarts rendered, dnsmasq ksinstall
 # tags live (on the head: `ansible-playbook render-kickstarts.yml` then `site.yml --tags head`).
 #
