@@ -65,6 +65,7 @@ def chip(node, ip, role):
 
 head_chip = chip("12", ".31", "head")
 storage_chips = chip("10", ".29", "stor") + chip("11", ".30", "stor")
+bulk_chips = chip("eclipse", ".160", "bulk wide")
 compute = [("1", ".20"), ("3", ".22"), ("4", ".23"), ("5", ".24"),
            ("6", ".25"), ("7", ".26"), ("8", ".27"), ("9", ".28")]
 compute_chips = "".join(chip(n, ip, "comp") for n, ip in compute)
@@ -135,6 +136,8 @@ body{margin:0;background:var(--frame);color:var(--text);font-family:var(--sans);
 .node.head{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .node.head .n-id{color:var(--accent)}
 .node.stor{background:#e9edf3}
+.node.bulk{background:#f3ede6;border-style:dashed}
+.node.wide{width:auto;min-width:64px;padding:0 .6rem}
 @keyframes rise{to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.node{animation:none;opacity:1;transform:none}}
 .rack-foot{margin-top:1.1rem;font-family:var(--mono);font-size:.68rem;color:var(--muted);
@@ -143,6 +146,7 @@ body{margin:0;background:var(--frame);color:var(--text);font-family:var(--sans);
 .swatch{width:11px;height:11px;border-radius:2px;border:1px solid var(--line-strong)}
 .swatch.head{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .swatch.stor{background:#e9edf3}.swatch.comp{background:#fff}
+.swatch.bulk{background:#f3ede6;border-style:dashed}
 
 /* ---- layout ---- */
 .wrap{max-width:1180px;margin:2.4rem auto 0;padding:0 clamp(1.1rem,4vw,2.4rem) 5rem;
@@ -264,7 +268,7 @@ PAGE = """<!doctype html>
 <div class="hero">
   <p class="eyebrow">Fiehnlab Slurm Cluster · <b>From-scratch build runbook</b> · nine steps</p>
   <h1>Build a cluster from <span class="o">bare metal</span>.</h1>
-  <p class="lede">Eleven machines, one command surface. This is the full from-scratch path —
+  <p class="lede">Twelve machines, one command surface. This is the full from-scratch path —
     from an empty BMC to a validated <span class="em">Slurm&nbsp;+&nbsp;BeeGFS</span> cluster running
     multi-node jobs. Follow it in order; each step says <span class="em">which machine</span> you run it from.</p>
   <div class="rack">
@@ -272,11 +276,13 @@ PAGE = """<!doctype html>
     <div class="tiers">
       <div class="tier"><span class="tier-label">Head · control</span><div class="tier-nodes">__HEAD__</div></div>
       <div class="tier"><span class="tier-label">Storage · BeeGFS buddy pair</span><div class="tier-nodes">__STOR__</div></div>
+      <div class="tier"><span class="tier-label">Bulk · unmirrored</span><div class="tier-nodes">__BULK__</div></div>
       <div class="tier"><span class="tier-label">Compute · 8 nodes</span><div class="tier-nodes">__COMP__</div></div>
     </div>
     <div class="rack-foot">
       <span class="k"><span class="swatch head"></span>head (Warewulf · Slurm ctld)</span>
-      <span class="k"><span class="swatch stor"></span>storage (meta + storage)</span>
+      <span class="k"><span class="swatch stor"></span>storage (meta + storage, buddy-mirrored)</span>
+      <span class="k"><span class="swatch bulk"></span>bulk (JBOD + mdadm RAID6, no cross-node redundancy)</span>
       <span class="k"><span class="swatch comp"></span>compute (stateless PXE image)</span>
     </div>
   </div>
@@ -297,7 +303,7 @@ PAGE = """<!doctype html>
 
 doc = (PAGE.replace("__CSS__", CSS).replace("__JS__", JS)
        .replace("__HEAD__", head_chip).replace("__STOR__", storage_chips)
-       .replace("__COMP__", compute_chips)
+       .replace("__BULK__", bulk_chips).replace("__COMP__", compute_chips)
        .replace("__INDEX__", INDEX).replace("__SECTIONS__", SECTIONS))
 
 with open(OUT, "w") as fh:

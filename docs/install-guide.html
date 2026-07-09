@@ -48,6 +48,8 @@ body{margin:0;background:var(--frame);color:var(--text);font-family:var(--sans);
 .node.head{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .node.head .n-id{color:var(--accent)}
 .node.stor{background:#e9edf3}
+.node.bulk{background:#f3ede6;border-style:dashed}
+.node.wide{width:auto;min-width:64px;padding:0 .6rem}
 @keyframes rise{to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.node{animation:none;opacity:1;transform:none}}
 .rack-foot{margin-top:1.1rem;font-family:var(--mono);font-size:.68rem;color:var(--muted);
@@ -56,6 +58,7 @@ body{margin:0;background:var(--frame);color:var(--text);font-family:var(--sans);
 .swatch{width:11px;height:11px;border-radius:2px;border:1px solid var(--line-strong)}
 .swatch.head{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .swatch.stor{background:#e9edf3}.swatch.comp{background:#fff}
+.swatch.bulk{background:#f3ede6;border-style:dashed}
 
 /* ---- layout ---- */
 .wrap{max-width:1180px;margin:2.4rem auto 0;padding:0 clamp(1.1rem,4vw,2.4rem) 5rem;
@@ -155,7 +158,7 @@ a:focus-visible,.idx-row:focus-visible{outline:2px solid var(--accent);outline-o
 <div class="hero">
   <p class="eyebrow">Fiehnlab Slurm Cluster · <b>From-scratch build runbook</b> · nine steps</p>
   <h1>Build a cluster from <span class="o">bare metal</span>.</h1>
-  <p class="lede">Eleven machines, one command surface. This is the full from-scratch path —
+  <p class="lede">Twelve machines, one command surface. This is the full from-scratch path —
     from an empty BMC to a validated <span class="em">Slurm&nbsp;+&nbsp;BeeGFS</span> cluster running
     multi-node jobs. Follow it in order; each step says <span class="em">which machine</span> you run it from.</p>
   <div class="rack">
@@ -163,11 +166,13 @@ a:focus-visible,.idx-row:focus-visible{outline:2px solid var(--accent);outline-o
     <div class="tiers">
       <div class="tier"><span class="tier-label">Head · control</span><div class="tier-nodes"><div class="node head"><span class="n-id">12</span><span class="n-ip">.31</span></div></div></div>
       <div class="tier"><span class="tier-label">Storage · BeeGFS buddy pair</span><div class="tier-nodes"><div class="node stor"><span class="n-id">10</span><span class="n-ip">.29</span></div><div class="node stor"><span class="n-id">11</span><span class="n-ip">.30</span></div></div></div>
+      <div class="tier"><span class="tier-label">Bulk · unmirrored</span><div class="tier-nodes"><div class="node bulk wide"><span class="n-id">eclipse</span><span class="n-ip">.160</span></div></div></div>
       <div class="tier"><span class="tier-label">Compute · 8 nodes</span><div class="tier-nodes"><div class="node comp"><span class="n-id">1</span><span class="n-ip">.20</span></div><div class="node comp"><span class="n-id">3</span><span class="n-ip">.22</span></div><div class="node comp"><span class="n-id">4</span><span class="n-ip">.23</span></div><div class="node comp"><span class="n-id">5</span><span class="n-ip">.24</span></div><div class="node comp"><span class="n-id">6</span><span class="n-ip">.25</span></div><div class="node comp"><span class="n-id">7</span><span class="n-ip">.26</span></div><div class="node comp"><span class="n-id">8</span><span class="n-ip">.27</span></div><div class="node comp"><span class="n-id">9</span><span class="n-ip">.28</span></div></div></div>
     </div>
     <div class="rack-foot">
       <span class="k"><span class="swatch head"></span>head (Warewulf · Slurm ctld)</span>
-      <span class="k"><span class="swatch stor"></span>storage (meta + storage)</span>
+      <span class="k"><span class="swatch stor"></span>storage (meta + storage, buddy-mirrored)</span>
+      <span class="k"><span class="swatch bulk"></span>bulk (JBOD + mdadm RAID6, no cross-node redundancy)</span>
       <span class="k"><span class="swatch comp"></span>compute (stateless PXE image)</span>
     </div>
   </div>
