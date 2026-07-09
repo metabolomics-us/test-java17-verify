@@ -24,10 +24,15 @@ validated, production-ready state. It complements the reference documentation in
 | kvm-node-7 | compute | 192.168.5.26 | HP G7 compute |
 | kvm-node-8 | compute | 192.168.5.27 | HP G7 compute |
 | kvm-node-9 | compute | 192.168.5.28 | Fat compute: 252 GB RAM, 3.6 TB SSD |
+| eclipse | bulk-storage | 192.168.5.160 | BeeGFS storage-only, JBOD + mdadm RAID6, unmirrored (day-2 addition) |
 
 The IP scheme is: node-N → `192.168.5.(19+N)`. The `192.168.5.1` router owns DHCP,
 gateway, and DNS for the fabric — we co-exist with it via proxyDHCP on the head.
 The head's campus uplink is `128.120.143.172` (ens1f0).
+
+> **`eclipse` is not part of this from-scratch build.** The eleven nodes above are the base
+> target topology this tutorial provisions end to end. `eclipse` is a bulk-capacity storage
+> node added afterward via the add-a-node path — see the worked example in `07-lifecycle.md`.
 
 ## Two-phase control model
 

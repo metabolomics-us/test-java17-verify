@@ -52,6 +52,15 @@ ansible-playbook site.yml -e storage_wipe=true
 # ansible-playbook site.yml
 ```
 
+> **DANGER — `storage_wipe=true` targets the whole `[storage]` group, which today includes
+> `eclipse`.** The `storage` play runs against `hosts: storage` with no per-node exclusion, and
+> `storage_wipe=true` unconditionally wipes every configured disk (member + spare) on **every**
+> host in that group — including eclipse's live 23-disk bulk RAID6 arrays, not just kvm-node-10/11's
+> NVMe. **Only pass `storage_wipe=true` for a genuine from-scratch build of kvm-node-10/11 with no
+> other nodes (especially eclipse) present in `hosts.ini` yet.** If eclipse (or any other populated
+> storage node) is already in `[storage]`, do not run this flag against the whole group — there is
+> currently no built-in guard preventing it from wiping eclipse's data.
+
 site.yml applies roles in this order, which is also the dependency order:
 
 | Tag | Role(s) | What it configures |
@@ -60,7 +69,7 @@ site.yml applies roles in this order, which is also the dependency order:
 | `head` | head | Warewulf, slurmctld, slurmdbd, MariaDB, munge, dnsmasq proxyDHCP, network (nmstate), BeeGFS mgmtd |
 | `image` | warewulf_image | Builds the Rocky 9 compute image (dnf chroot install) |
 | `register` | node_register | Registers all `proposed_provisioning=yes` MACs from `inventory/macs.csv` into Warewulf |
-| `storage` | storage | BeeGFS meta+storage daemons on kvm-node-10/11 (serial: 1 — node-10 first) |
+| `storage` | storage | BeeGFS meta+storage daemons on every host in `[storage]` (serial: 1 — kvm-node-10 first). Today that's kvm-node-10/11 **plus `eclipse`** (bulk, unmirrored) — see the `storage_wipe` warning above. |
 | `monitoring` | monitoring | Prometheus, Grafana, node/Slurm/BeeGFS exporters on the head |
 | `beegfs_client` | head | Mounts `/mnt/beegfs` on the head and seeds `/home`, `/scratch`, `/opt/ohpc/pub` (runs after storage) |
 

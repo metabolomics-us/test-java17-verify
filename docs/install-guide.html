@@ -273,11 +273,22 @@ installation guide. Regenerate it after editing any step with
 <td>192.168.5.28</td>
 <td>Fat compute: 252 GB RAM, 3.6 TB SSD</td>
 </tr>
+<tr>
+<td>eclipse</td>
+<td>bulk-storage</td>
+<td>192.168.5.160</td>
+<td>BeeGFS storage-only, JBOD + mdadm RAID6, unmirrored (day-2 addition)</td>
+</tr>
 </tbody>
 </table>
 <p>The IP scheme is: node-N → <code>192.168.5.(19+N)</code>. The <code>192.168.5.1</code> router owns DHCP,
 gateway, and DNS for the fabric — we co-exist with it via proxyDHCP on the head.
 The head's campus uplink is <code>128.120.143.172</code> (ens1f0).</p>
+<blockquote>
+<p><strong><code>eclipse</code> is not part of this from-scratch build.</strong> The eleven nodes above are the base
+target topology this tutorial provisions end to end. <code>eclipse</code> is a bulk-capacity storage
+node added afterward via the add-a-node path — see the worked example in <code>07-lifecycle.md</code>.</p>
+</blockquote>
 <h2>Two-phase control model</h2>
 <p><strong>Phase 0 — workstation is the control node.</strong>
 You run <code>bootstrap/install-head.sh</code> from your workstation to OS-install the head over IPMI,
@@ -748,6 +759,16 @@ ansible-playbook site.yml -e storage_wipe=true
 # Re-converge / add-a-node — storage data must be preserved (omit storage_wipe):
 # ansible-playbook site.yml
 </code></pre>
+<blockquote>
+<p><strong>DANGER — <code>storage_wipe=true</code> targets the whole <code>[storage]</code> group, which today includes
+<code>eclipse</code>.</strong> The <code>storage</code> play runs against <code>hosts: storage</code> with no per-node exclusion, and
+<code>storage_wipe=true</code> unconditionally wipes every configured disk (member + spare) on <strong>every</strong>
+host in that group — including eclipse's live 23-disk bulk RAID6 arrays, not just kvm-node-10/11's
+NVMe. <strong>Only pass <code>storage_wipe=true</code> for a genuine from-scratch build of kvm-node-10/11 with no
+other nodes (especially eclipse) present in <code>hosts.ini</code> yet.</strong> If eclipse (or any other populated
+storage node) is already in <code>[storage]</code>, do not run this flag against the whole group — there is
+currently no built-in guard preventing it from wiping eclipse's data.</p>
+</blockquote>
 <p>site.yml applies roles in this order, which is also the dependency order:</p>
 <table>
 <thead>
@@ -781,7 +802,7 @@ ansible-playbook site.yml -e storage_wipe=true
 <tr>
 <td><code>storage</code></td>
 <td>storage</td>
-<td>BeeGFS meta+storage daemons on kvm-node-10/11 (serial: 1 — node-10 first)</td>
+<td>BeeGFS meta+storage daemons on every host in <code>[storage]</code> (serial: 1 — kvm-node-10 first). Today that's kvm-node-10/11 <strong>plus <code>eclipse</code></strong> (bulk, unmirrored) — see the <code>storage_wipe</code> warning above.</td>
 </tr>
 <tr>
 <td><code>monitoring</code></td>
@@ -966,10 +987,13 @@ every time, so don't set the whole fleet disk-first.</p>
 <pre><code class="language-bash"># Run from: head
 ansible storage -m ping
 </code></pre>
-<p>Both nodes must return <code>SUCCESS</code>. If either fails, check SSH access:</p>
+<p>Every host in <code>[storage]</code> must return <code>SUCCESS</code> — that's kvm-node-10/11 for a from-scratch build,
+plus any nodes added since (e.g. <code>eclipse</code>, 192.168.5.160, on the live cluster today). If any fail,
+check SSH access:</p>
 <pre><code class="language-bash"># Run from: head
-ssh root@192.168.5.29 hostname
-ssh root@192.168.5.30 hostname
+ssh root@192.168.5.29 hostname   # kvm-node-10
+ssh root@192.168.5.30 hostname   # kvm-node-11
+ssh root@192.168.5.160 hostname  # eclipse (if present in hosts.ini)
 </code></pre>
 <h2>2. Run the storage tag</h2>
 <blockquote>
@@ -993,6 +1017,10 @@ leaves the BeeGFS data disk (<code>nvme0n1</code>) intact, so a stale <code>form
 makes <code>beegfs-setup-{meta,storage}</code> skip and the daemons fail (<code>No metadata storage directory
 specified</code>). The flag zeroes <code>nvme0n1</code> (DESTRUCTIVE — disposable data only). <strong>Omit it</strong> for an
 add-a-node or re-converge where the data must survive; the default path never touches the disk.</p>
+<p><strong>DANGER:</strong> <code>storage_wipe=true</code> applies to the <em>entire</em> <code>[storage]</code> group with no per-node
+exclusion — if <code>eclipse</code> (or any other already-populated storage node) is in <code>hosts.ini</code>, this
+flag wipes its disks too. Only use it for a genuine from-scratch kvm-node-10/11 build, before
+any other node has been added to <code>[storage]</code>.</p>
 </blockquote>
 <p><code>site.yml</code> applies the per-host storage setup with <code>serial: 1</code> — it configures kvm-node-10 first,
 then kvm-node-11. This is intentional: if the first node fails the second is untouched,
@@ -1011,11 +1039,14 @@ preserving the existing buddy pair. Buddy-mirror group creation then runs in a s
 
 # Meta nodes
 beegfs-ctl --listnodes --nodetype=meta
-# Expected: 2 nodes (IDs 1 and 2, one per storage host)
+# Expected: 2 nodes (IDs 1 and 2) for a from-scratch kvm-node-10/11 build. Stays 2 even with
+# eclipse present — bulk nodes run beegfs_run_meta: false and never register as meta.
 
 # Storage nodes
 beegfs-ctl --listnodes --nodetype=storage
-# Expected: 2 nodes (IDs 101 and 201)
+# Expected: 2 nodes (IDs 101 and 201) for a from-scratch kvm-node-10/11 build. On the live
+# cluster today, eclipse contributes two more (301, 302) — see beegfs_ids in
+# ansible/group_vars/storage.yml.
 
 # Storage target states — must show Online/Good
 beegfs-ctl --listtargets --nodetype=storage --state
@@ -1070,7 +1101,9 @@ srun -N1 ls /scratch
 </code></pre>
 <h2>Adding a new storage node in the future</h2>
 <p>If you are adding a third or fourth storage node (beyond kvm-node-10/11), use
-<code>playbooks/add-storage.yml</code> instead of site.yml:</p>
+<code>playbooks/add-storage.yml</code> instead of site.yml. <code>eclipse</code>, the cluster's bulk-capacity
+storage node, was added exactly this way — see the worked example in <code>07-lifecycle.md</code>
+for its unmirrored (<code>-e mirror_pair=no</code>) variant of this procedure.</p>
 <pre><code class="language-bash"># Run from: head
 # First: add the new node to ansible/inventory/hosts.ini under [storage]
 # Then:
