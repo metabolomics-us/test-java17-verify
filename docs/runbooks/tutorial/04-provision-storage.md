@@ -20,6 +20,7 @@ for HA. Both nodes are in `ansible/inventory/hosts.ini` under `[storage]`.
 |------|-----------|---------|---------|------|
 | kvm-node-10 | 192.168.5.29 | eno4 | 0c:c4:7a:78:a4:b7 | BeeGFS meta #1 + storage #101 |
 | kvm-node-11 | 192.168.5.30 | eno4 | 0c:c4:7a:7c:35:5d | BeeGFS meta #2 + storage #201 |
+| eclipse | 192.168.5.160 | enp3s0f1 | ac:1f:6b:40:4c:7b | BeeGFS storage-only #301/#302, JBOD + mdadm RAID6, unmirrored (day-2 addition — not part of this step's from-scratch build; see `07-lifecycle.md`) |
 
 The storage role configures: `beegfs-meta`, `beegfs-storage`, BeeGFS connauth secret,
 NTP client (chrony → head), nmstate network config, and the buddy mirror group.
