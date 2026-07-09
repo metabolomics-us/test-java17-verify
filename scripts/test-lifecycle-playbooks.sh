@@ -18,6 +18,10 @@ else echo "  FAIL: guard rejected confirm=yes"; fail=1; fi
 if ( cd "$ROOT" && ansible-playbook playbooks/_test-guard.yml -e node=bogus -e confirm=yes >/dev/null 2>&1 ); then
   echo "  FAIL: guard accepted malformed node"; fail=1
 else echo "  ok: guard rejects malformed node name"; fi
+# guard accepts a registered [storage] hostname that doesn't match the kvm-node-N pattern
+if ( cd "$ROOT" && ansible-playbook playbooks/_test-guard.yml -e node=eclipse -e confirm=yes >/dev/null 2>&1 ); then
+  echo "  ok: guard passes for registered non-kvm-node storage hostname (eclipse)"
+else echo "  FAIL: guard rejected registered storage hostname eclipse"; fail=1; fi
 
 syn reprovision.yml
 hasrun reprovision.yml '_confirm\.yml'      "imports confirm guard"

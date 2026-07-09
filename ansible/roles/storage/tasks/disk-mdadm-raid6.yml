@@ -1,0 +1,93 @@
+---
+# ---- JBOD + mdadm RAID6 layout (mdadm_raid6) ----
+# One BeeGFS storage target per array in beegfs_mdadm_arrays. Each array uses WWN-based
+# /dev/disk/by-id paths (not /dev/sdX) so device-letter reshuffling across reboots can't corrupt
+# the array membership.
+- name: mdadm package present
+  ansible.builtin.dnf:
+    name: mdadm
+    state: present
+
+# ---- Bare-metal member-disk wipe (flag-gated; OFF by default) ----
+# A disk that previously carried a filesystem/partition table (e.g. leftover from an earlier
+# kickstart attempt that landed on the wrong device, or vendor burn-in testing) can make
+# `mdadm --create` prompt/misbehave even with --run. Set `storage_wipe=true` to zero every
+# configured array member and spare first. DESTRUCTIVE: only pass the flag when you've confirmed
+# none of these disks hold data you need — default false keeps every normal converge non-destructive.
+- name: Ensure gdisk present (for sgdisk --zap-all)
+  ansible.builtin.dnf:
+    name: gdisk
+    state: present
+  when: storage_wipe | default(false) | bool
+
+- name: Wipe stale signatures + GPT from every mdadm member/spare disk (storage_wipe only — DESTRUCTIVE)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    wipefs -a "{{ item }}" || true
+    sgdisk --zap-all "{{ item }}" || true
+    partprobe "{{ item }}" || true
+  args:
+    executable: /bin/bash
+  loop: "{{ beegfs_mdadm_arrays | map(attribute='members') | sum(start=[]) + beegfs_mdadm_arrays | map(attribute='spares') | sum(start=[]) }}"
+  when: storage_wipe | default(false) | bool
+  changed_when: true
+
+- name: Check whether each array already exists
+  ansible.builtin.stat:
+    path: "{{ item.device }}"
+  loop: "{{ beegfs_mdadm_arrays }}"
+  register: md_stat
+
+- name: Create mdadm RAID6 arrays (idempotent — skipped if the device node already exists)
+  ansible.builtin.command:
+    cmd: >-
+      mdadm --create {{ item.item.device }} --run --metadata=1.2
+      --level={{ item.item.level }}
+      --raid-devices={{ item.item.members | length }} {{ item.item.members | join(' ') }}
+      --spare-devices={{ item.item.spares | length }} {{ item.item.spares | join(' ') }}
+  loop: "{{ md_stat.results }}"
+  when: not item.stat.exists
+  register: md_create
+
+- name: Wait for each array device node to appear
+  ansible.builtin.wait_for:
+    path: "{{ item.device }}"
+    timeout: 60
+  loop: "{{ beegfs_mdadm_arrays }}"
+
+- name: Persist array assembly info to /etc/mdadm.conf (idempotent — one ARRAY line per array)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    LINE="$(mdadm --detail --scan {{ item.device }})"
+    if grep -qF "$LINE" /etc/mdadm.conf 2>/dev/null; then
+      echo "unchanged"
+    else
+      echo "$LINE" >> /etc/mdadm.conf
+      echo "changed"
+    fi
+  args:
+    executable: /bin/bash
+  loop: "{{ beegfs_mdadm_arrays }}"
+  register: mdadm_conf
+  changed_when: mdadm_conf.stdout | trim == "changed"
+
+- name: Filesystems on each array (non-destructive if already formatted)
+  community.general.filesystem:
+    dev: "{{ item.device }}"
+    fstype: "{{ item.fs | default('xfs') }}"
+  loop: "{{ beegfs_mdadm_arrays }}"
+
+- name: Mounts for each array
+  ansible.posix.mount:
+    src: "{{ item.device }}"
+    path: "{{ item.mount }}"
+    fstype: "{{ item.fs | default('xfs') }}"
+    opts: noatime
+    state: mounted
+  loop: "{{ beegfs_mdadm_arrays }}"
+
+- name: mdmonitor enabled (email/log alert on future degraded-array events)
+  ansible.builtin.systemd:
+    name: mdmonitor
+    enabled: true
+    state: started

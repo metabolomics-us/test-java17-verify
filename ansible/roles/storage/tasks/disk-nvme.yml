@@ -1,0 +1,85 @@
+---
+# ---- NVMe single-disk layout (nvme_single) ----
+# Bare-metal data-disk wipe (flag-gated; OFF by default). A from-scratch rebuild (Plan B)
+# reinstalls the OS but the BeeGFS data disk (nvme0n1) survives, so a stale format.conf from the
+# previous cluster generation lingers. That makes beegfs-setup-{meta,storage} skip (their
+# `creates: format.conf` guard) while the freshly installed package conf stays unpopulated — the
+# daemons then fail ("No metadata storage directory specified" / "No storage target directories
+# defined") and never register. Set `storage_wipe=true` to zero the disk so the partition + setup
+# tasks below run truly fresh. DESTRUCTIVE: only pass the flag on a disposable-data rebuild.
+- name: Wipe stale BeeGFS data disk (storage_wipe only — DESTRUCTIVE)
+  when: storage_wipe | default(false) | bool
+  block:
+    - name: Ensure gdisk present (for sgdisk --zap-all)
+      ansible.builtin.dnf:
+        name: gdisk
+        state: present
+
+    - name: Stop BeeGFS daemons before wipe (ignore if absent/failed)
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+      loop: [beegfs-client, beegfs-helperd, beegfs-storage, beegfs-meta]
+      failed_when: false
+
+    - name: Unmount BeeGFS data filesystems (ignore if not mounted)
+      ansible.posix.mount:
+        path: "{{ item }}"
+        state: unmounted
+      loop: [/data/beegfs/meta, /data/beegfs/storage]
+
+    - name: Zap nvme0n1 — filesystem signatures + GPT (primary and backup)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for p in /dev/nvme0n1p1 /dev/nvme0n1p2; do
+          [ -b "$p" ] && wipefs -a "$p" || true
+        done
+        wipefs -a /dev/nvme0n1 || true
+        sgdisk --zap-all /dev/nvme0n1
+        partprobe /dev/nvme0n1 || true
+      changed_when: true
+
+# ---- NVMe layout (spec §5.3): p1 meta 100GiB ext4, p2 storage rest xfs ----
+# A single deterministic parted call builds the whole GPT layout atomically. The
+# community.general.parted module produced an msdos table + scrambled partitions across reruns
+# (label:gpt didn't take, p2 never registered), so we use the parted CLI directly. Guarded to
+# only run on a BLANK disk (the buildout wipes stale nvme0n1 first) — never clobbers a live FS.
+# `storage_wipe` forces it too: gathered facts predate the wipe above, so the partition count is
+# stale within this run — the flag means "the disk was just zeroed, repartition it."
+- name: Partition nvme0n1 — GPT p1=100GiB meta, p2=rest storage (blank-disk only)
+  ansible.builtin.command:
+    cmd: parted -s -a optimal /dev/nvme0n1 mklabel gpt mkpart meta ext4 1MiB 100GiB mkpart storage xfs 100GiB 100%
+  when: >-
+    (storage_wipe | default(false) | bool)
+    or (ansible_devices.nvme0n1.partitions | default({}) | length == 0)
+
+- name: Settle partition device nodes (parted's reread can lag the /dev/nvme0n1pN nodes)
+  ansible.builtin.command: partprobe /dev/nvme0n1
+  changed_when: false
+
+- name: Wait for nvme0n1 partition device nodes to appear
+  ansible.builtin.wait_for:
+    path: "{{ item }}"
+    timeout: 30
+  loop:
+    - /dev/nvme0n1p1
+    - /dev/nvme0n1p2
+
+- name: Filesystems (non-destructive if already formatted)
+  community.general.filesystem:
+    dev: "{{ item.dev }}"
+    fstype: "{{ item.fs }}"
+  loop:
+    - { dev: /dev/nvme0n1p1, fs: ext4 }   # ext4 recommended for beegfs metadata
+    - { dev: /dev/nvme0n1p2, fs: xfs }
+
+- name: Mounts
+  ansible.posix.mount:
+    src: "{{ item.dev }}"
+    path: "{{ item.path }}"
+    fstype: "{{ item.fs }}"
+    opts: noatime
+    state: mounted
+  loop:
+    - { dev: /dev/nvme0n1p1, path: /data/beegfs/meta, fs: ext4 }
+    - { dev: /dev/nvme0n1p2, path: /data/beegfs/storage, fs: xfs }

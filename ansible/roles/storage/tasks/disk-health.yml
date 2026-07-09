@@ -1,0 +1,42 @@
+---
+- name: smartmontools present
+  ansible.builtin.dnf:
+    name: smartmontools
+    state: present
+
+- name: Disk-health metrics script
+  ansible.builtin.template:
+    src: disk-health-metrics.sh.j2
+    dest: /usr/local/bin/disk-health-metrics.sh
+    mode: "0755"
+
+- name: Disk-health metrics oneshot service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/disk-health-metrics.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Write mdadm + SMART disk health to node_exporter textfile collector
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/bin/disk-health-metrics.sh
+
+- name: Disk-health metrics timer (every 60s)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/disk-health-metrics.timer
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Run disk-health-metrics every 60s
+      [Timer]
+      OnBootSec=60
+      OnUnitActiveSec=60
+      [Install]
+      WantedBy=timers.target
+
+- name: Disk-health metrics timer enabled
+  ansible.builtin.systemd:
+    name: disk-health-metrics.timer
+    daemon_reload: true
+    enabled: true
+    state: started

@@ -31,20 +31,83 @@ fi
 echo "Guard OK: $EXPECT present — proceeding with {{ inventory_hostname }} install."
 %end
 
-# Disks: sda = OS; nvme0n1 untouched — BeeGFS meta+storage (partitioned by the storage role).
-# NOTE: no `zerombr` — it would zero the partition table on EVERY visible disk (incl. the
-# BeeGFS nvme0n1). ignoredisk + clearpart --drives=sda confine all wipes to the OS disk.
-ignoredisk --only-use=sda
-clearpart --all --initlabel --drives=sda
-bootloader --boot-drive=sda
+{% if storage_boot_disk_size_gb is defined %}
+# Boot disk identified by SIZE, not device letter — this chassis's SCSI/SAS enumeration order
+# for JBOD-attached disks is not stable across boots (confirmed live on eclipse: the same boot
+# volume showed up as a different /dev/sdX letter on different boots, and a hardcoded letter
+# twice landed the install on the wrong physical disk instead). storage_boot_disk_size_gb is
+# the boot volume's known size in GB (a value unique among this node's attached disks — e.g.
+# eclipse's 476GB RAID-1 mirror vs. its 24x 9.1TB bulk disks); this %pre scan finds whichever
+# /dev/sdX currently has that size and writes the partitioning commands for it, so the install
+# targets the right physical disk regardless of what letter the kernel assigned it this boot.
+%pre --erroronfail --log=/tmp/ks-bootdisk.log
+TARGET_GB={{ storage_boot_disk_size_gb }}
+TOLERANCE_GB=5
+LOW=$(( TARGET_GB - TOLERANCE_GB ))
+HIGH=$(( TARGET_GB + TOLERANCE_GB ))
+BOOT_DISK=""
+# This controller/backplane is slow to finish enumerating every attached disk during POST
+# (observed live on eclipse — 24 bulk disks + this RAID-1 mirror take a while to all appear).
+# Retry the scan rather than failing on the first pass, in case /sys/block hasn't settled yet.
+ATTEMPT=0
+MAX_ATTEMPTS=18   # 18 * 5s = 90s
+while [ -z "$BOOT_DISK" ] && [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; do
+  for d in /sys/block/sd*; do
+    [ -e "$d/size" ] || continue
+    name="$(basename "$d")"
+    size_gb=$(( $(cat "$d/size") * 512 / 1000 / 1000 / 1000 ))
+    if [ "$size_gb" -ge "$LOW" ] && [ "$size_gb" -le "$HIGH" ]; then
+      BOOT_DISK="$name"
+      break
+    fi
+  done
+  [ -n "$BOOT_DISK" ] && break
+  ATTEMPT=$(( ATTEMPT + 1 ))
+  sleep 5
+done
+if [ -z "$BOOT_DISK" ]; then
+  echo "FATAL: no disk found matching ~${TARGET_GB}GB (+/-${TOLERANCE_GB}GB) for the boot volume after ${MAX_ATTEMPTS} attempts."
+  echo "Disks present:"; for d in /sys/block/sd*; do [ -e "$d/size" ] && echo "  $(basename "$d"): $(( $(cat "$d/size") * 512 / 1000 / 1000 / 1000 ))GB"; done
+  exit 1
+fi
+echo "Boot disk resolved to /dev/$BOOT_DISK (~${TARGET_GB}GB target) after $((ATTEMPT * 5))s."
+cat > /tmp/boot-disk-partitioning.cfg << PARTEOF
+ignoredisk --only-use=$BOOT_DISK
+clearpart --all --initlabel --drives=$BOOT_DISK
+bootloader --boot-drive=$BOOT_DISK
 {% if bios_boot | default(true) %}
-part biosboot --fstype=biosboot --size=1 --ondisk=sda
+part biosboot --fstype=biosboot --size=1 --ondisk=$BOOT_DISK
 {% else %}
-part /boot/efi --fstype=efi --size=512 --ondisk=sda
+part /boot/efi --fstype=efi --size=512 --ondisk=$BOOT_DISK
 {% endif %}
-part /boot --fstype=xfs --size=1024 --ondisk=sda
-part swap --size=8192 --ondisk=sda
-part / --fstype=xfs --grow --ondisk=sda
+part /boot --fstype=xfs --size=1024 --ondisk=$BOOT_DISK
+part swap --size=8192 --ondisk=$BOOT_DISK
+part / --fstype=xfs --grow --ondisk=$BOOT_DISK
+PARTEOF
+%end
+
+%include /tmp/boot-disk-partitioning.cfg
+{% else %}
+# Disks: {{ storage_boot_disk | default('sda') }} = OS; every other visible disk untouched —
+# BeeGFS meta+storage (partitioned by the storage role). Defaults to sda for nodes with a small,
+# stably-enumerated dedicated boot disk (node-10/11's NVMe layout); set `storage_boot_disk` in
+# host_vars for a node whose boot device isn't sda but IS stably enumerated. For a node whose
+# disk-letter enumeration is NOT stable across boots, use `storage_boot_disk_size_gb` instead
+# (see the size-based %pre branch above — that's what eclipse uses).
+# NOTE: no `zerombr` — it would zero the partition table on EVERY visible disk (incl. bulk
+# JBOD/data disks). ignoredisk + clearpart --drives=<boot disk> confine all wipes to the OS disk.
+ignoredisk --only-use={{ storage_boot_disk | default('sda') }}
+clearpart --all --initlabel --drives={{ storage_boot_disk | default('sda') }}
+bootloader --boot-drive={{ storage_boot_disk | default('sda') }}
+{% if bios_boot | default(true) %}
+part biosboot --fstype=biosboot --size=1 --ondisk={{ storage_boot_disk | default('sda') }}
+{% else %}
+part /boot/efi --fstype=efi --size=512 --ondisk={{ storage_boot_disk | default('sda') }}
+{% endif %}
+part /boot --fstype=xfs --size=1024 --ondisk={{ storage_boot_disk | default('sda') }}
+part swap --size=8192 --ondisk={{ storage_boot_disk | default('sda') }}
+part / --fstype=xfs --grow --ondisk={{ storage_boot_disk | default('sda') }}
+{% endif %}
 
 %packages
 @^minimal-environment

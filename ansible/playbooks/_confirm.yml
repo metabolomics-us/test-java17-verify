@@ -9,6 +9,8 @@
 
 - name: Validate node name
   ansible.builtin.assert:
-    that: (node | default('')) is match('^kvm-node-[0-9]+$')
-    fail_msg: "Set -e node=kvm-node-N (got: '{{ node | default('') }}')."
+    that: >-
+      (node | default('')) is match('^kvm-node-[0-9]+$')
+      or (node | default('')) in (groups['storage'] | default([]))
+    fail_msg: "Set -e node=kvm-node-N, or a registered [storage] hostname (got: '{{ node | default('') }}')."
     quiet: true

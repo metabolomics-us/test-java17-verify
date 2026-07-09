@@ -3,6 +3,9 @@
 # Kickstart step needs the WORKSTATION (BMC vmedia/PXE); BeeGFS steps run from the head.
 #   1) Add the node to inventory/hosts.ini [storage] with storage_10g_mac=... and commit.
 #   2) ansible-playbook playbooks/add-storage.yml -e node=kvm-node-NN -e confirm=yes
+#      -e mirror_pair=no    (default yes) — pass "no" for a node with NO matching buddy partner
+#      (e.g. a lone bulk-capacity node): skips automatic buddy-group pairing and instead creates/
+#      extends a separate "bulk" BeeGFS storage pool holding this node's unmirrored targets.
 - name: Confirm
   hosts: localhost
   connection: local
@@ -28,7 +31,7 @@
 
     - name: Wait for the storage node to answer SSH
       ansible.builtin.wait_for:
-        host: "192.168.5.{{ 19 + (node.split('-')[-1] | int) }}"
+        host: "{{ hostvars[node].ansible_host }}"
         port: 22
         timeout: 1200
 
@@ -36,11 +39,17 @@
   hosts: head
   gather_facts: false
   tasks:
-    - name: Run the storage role on this node
+    - name: Run the common baseline + storage role on this node
       ansible.builtin.command:
-        cmd: ansible-playbook site.yml --tags storage --limit {{ node }}
+        cmd: ansible-playbook site.yml --tags common,storage --limit {{ node }}
         chdir: "{{ cluster_repo_dir | default('/root/cluster') }}/ansible"
       changed_when: true
+      # `common` installs node_exporter and creates its textfile-collector directory — without
+      # it, a brand-new node (never touched by any other site.yml run) has no node_exporter at
+      # all, so the storage role's disk-health-metrics.timer fails every run (its target
+      # directory doesn't exist). kvm-node-10/11 already had `common` applied from their
+      # original bare-metal build, which is why this gap was invisible until eclipse (the first
+      # node ever onboarded through this playbook alone) hit it live.
 
     - name: Pair new storage targets into a buddy group (automatic)
       ansible.builtin.command: >-
@@ -48,3 +57,47 @@
       register: buddy
       changed_when: "'New buddy group' in buddy.stdout"
       failed_when: buddy.rc != 0 and 'already' not in buddy.stdout
+      when: (mirror_pair | default(true)) | bool
+
+    - name: List this node's storage target IDs (for the bulk pool — unmirrored nodes only)
+      ansible.builtin.command: beegfs-ctl --listtargets --nodetype=storage --state
+      register: bulk_targets_probe
+      changed_when: false
+      when: not ((mirror_pair | default(true)) | bool)
+
+    - name: Probe existing BeeGFS storage pools
+      ansible.builtin.command: beegfs-ctl --liststoragepools
+      register: pool_probe
+      changed_when: false
+      when: not ((mirror_pair | default(true)) | bool)
+
+    - name: Create the "bulk" storage pool with this node's targets (first unmirrored node only)
+      ansible.builtin.command: >-
+        beegfs-ctl --addstoragepool --desc=bulk
+        --targets={{ hostvars[node].beegfs_storage_targets | map(attribute='suffix')
+          | map('regex_replace', '^', hostvars[node].beegfs_ids[node] | string) | join(',') }}
+      when:
+        - not ((mirror_pair | default(true)) | bool)
+        - "'bulk' not in pool_probe.stdout"
+      register: bulk_pool_create
+
+    - name: Add this node's targets to the existing "bulk" pool (pool already exists)
+      ansible.builtin.command: >-
+        beegfs-ctl --modifystoragepool --id={{ pool_probe.stdout
+          | regex_search('(\d+)\s+bulk', '\1') | first }}
+        --addtargets={{ hostvars[node].beegfs_storage_targets | map(attribute='suffix')
+          | map('regex_replace', '^', hostvars[node].beegfs_ids[node] | string) | join(',') }}
+      when:
+        - not ((mirror_pair | default(true)) | bool)
+        - "'bulk' in pool_probe.stdout"
+
+    - name: Create the /mnt/beegfs/bulk directory, pointed at the bulk pool (idempotent)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mkdir -p /mnt/beegfs/bulk
+        POOLID="$(beegfs-ctl --liststoragepools | awk '/bulk/{print $1}')"
+        beegfs-ctl --getentryinfo /mnt/beegfs/bulk | grep -q "Pool: $POOLID" || \
+          beegfs-ctl --setpattern --pattern=raid0 --storagepoolid="$POOLID" /mnt/beegfs/bulk
+      args:
+        executable: /bin/bash
+      when: not ((mirror_pair | default(true)) | bool)

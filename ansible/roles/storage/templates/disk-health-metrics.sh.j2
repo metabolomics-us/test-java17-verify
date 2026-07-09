@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }} — emit mdadm + SMART disk health as Prometheus textfile metrics.
+set -uo pipefail
+OUT="{{ node_exporter_textfile_dir }}/disk-health.prom"
+TMP="${OUT}.$$"
+: > "$TMP"
+{
+  echo '# HELP mdadm_array_degraded 1 if the array is degraded, else 0'
+  echo '# TYPE mdadm_array_degraded gauge'
+  echo '# HELP smart_predictive_failure 1 if SMART predicts imminent disk failure, else 0'
+  echo '# TYPE smart_predictive_failure gauge'
+} >> "$TMP"
+
+for md in {{ beegfs_mdadm_arrays | map(attribute='device') | list | join(' ') }}; do
+  name="$(basename "$md")"
+  if timeout 10 mdadm --detail "$md" 2>/dev/null | grep -qE 'State :.*degraded'; then
+    echo "mdadm_array_degraded{array=\"$name\"} 1" >> "$TMP"
+  else
+    echo "mdadm_array_degraded{array=\"$name\"} 0" >> "$TMP"
+  fi
+done
+
+for n in $(seq 0 23); do
+  dev=/dev/sda
+  [ -b "$dev" ] || continue
+  if timeout 10 smartctl -d "megaraid,$n" -H "$dev" 2>/dev/null | grep -qi 'FAILING_NOW\|Predictive Failure'; then
+    echo "smart_predictive_failure{disk=\"$n\"} 1" >> "$TMP"
+  else
+    echo "smart_predictive_failure{disk=\"$n\"} 0" >> "$TMP"
+  fi
+done
+mv -f "$TMP" "$OUT"

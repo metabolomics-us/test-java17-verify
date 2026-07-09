@@ -1,0 +1,79 @@
+---
+beegfs_disk_layout: mdadm_raid6
+beegfs_run_meta: false
+
+# ACPI GPE storm (2026-07-09, live diagnosis): this chassis's BIOS ACPI tables define GPE _L24,
+# whose handler calls a method referencing \_SB.PRAD — an object missing from this board's own
+# DSDT (a BIOS bug, confirmed via "ACPI BIOS Error (bug): Could not resolve symbol [\_SB.PRAD]"
+# in dmesg). The GPE re-fires roughly once a second forever instead of clearing
+# (/sys/firmware/acpi/interrupts/gpe24 climbed past 10,000 in under an hour of uptime, and
+# accounted for the entire system's GPE interrupt count). See ansible/roles/common/tasks/main.yml
+# for the masking task this triggers (persistent grubby kernel arg + immediate runtime disable).
+acpi_mask_gpe: 24
+
+# CORRECTED 2026-07-09 (live hardware, operator-confirmed via the MegaRAID PD/VD management
+# screens): this chassis has 24 physical HDD slots for 9.094TB Seagate SAS disks (all JBOD, all
+# for BeeGFS), but slot 14 is empty — 23 populated bulk HDDs — PLUS a SEPARATE 2x 476.437GiB
+# SATA SSD RAID-1 mirror (controller VD 239) as the dedicated boot volume: 25 physical drives
+# total. The boot volume's /dev/sdX letter is NOT stable across boots on this chassis (confirmed:
+# multiple kickstart attempts using a hardcoded letter landed on the wrong disk — a bulk HDD, or
+# in one case a pre-existing Windows install on the mirror itself — instead of correctly
+# targeting the mirror). storage_boot_disk_size_gb
+# identifies the boot volume by its size instead (unique among this node's disks — see
+# provision/kickstart/storage-node.ks.j2's %pre boot-disk-detection branch). NOTE: the
+# controller utility's "476.437 GB" label is actually GiB (binary) — confirmed live via the
+# %pre scan's own diagnostic output (`/sys/block/*/size` sector math, decimal GB, reported
+# "sdx: 511GB" for this exact volume: 476.437 GiB * 1024^3 / 10^9 ~= 511.6 decimal GB). Set to
+# the value that matches the kickstart's own decimal-GB calculation, not the controller UI's
+# (mislabeled) GiB figure.
+storage_boot_disk_size_gb: 511
+
+# CONFIRMED 2026-07-09: chassis has 24 physical HDD slots but slot 14 is empty (operator-
+# confirmed via PD Mgmt) — 23 real bulk HDDs, not 24. Re-verified against a fresh
+# `/dev/disk/by-id` capture taken from eclipse correctly booted off the RAID-1 mirror: all 23
+# WWNs below match exactly, and the boot volume's WWN (0x600605b00bddacf0215690e604ccc0a7,
+# consistently observed across every capture regardless of which /dev/sdX letter it currently
+# has) is correctly excluded from both arrays. 2x RAID6 arrays: 11 members + 1 spare, and 10
+# members + 1 spare (asymmetric — 23 doesn't split evenly into two 12s).
+beegfs_mdadm_arrays:
+  - device: /dev/md0
+    level: 6
+    members:
+      - /dev/disk/by-id/wwn-0x5000c50086ba9103
+      - /dev/disk/by-id/wwn-0x5000c50094338f13
+      - /dev/disk/by-id/wwn-0x5000c5009433bc6b
+      - /dev/disk/by-id/wwn-0x5000c5009433bdef
+      - /dev/disk/by-id/wwn-0x5000c50094341d0b
+      - /dev/disk/by-id/wwn-0x5000c50094344933
+      - /dev/disk/by-id/wwn-0x5000c5009434785b
+      - /dev/disk/by-id/wwn-0x5000c5009434e723
+      - /dev/disk/by-id/wwn-0x5000c500943513d7
+      - /dev/disk/by-id/wwn-0x5000c50094354d4b
+      - /dev/disk/by-id/wwn-0x5000c50094355bf3
+    spares:
+      - /dev/disk/by-id/wwn-0x5000c50094357e67
+    mount: /data/beegfs/storage-1
+    fs: xfs
+  - device: /dev/md1
+    level: 6
+    members:
+      - /dev/disk/by-id/wwn-0x5000c500943d21df
+      - /dev/disk/by-id/wwn-0x5000c500943d532b
+      - /dev/disk/by-id/wwn-0x5000c500943d53c7
+      - /dev/disk/by-id/wwn-0x5000c500943d78ef
+      - /dev/disk/by-id/wwn-0x5000c50094624b3b
+      - /dev/disk/by-id/wwn-0x5000c500948f1c9f
+      - /dev/disk/by-id/wwn-0x5000c500948f2023
+      - /dev/disk/by-id/wwn-0x5000c5009512a17b
+      - /dev/disk/by-id/wwn-0x5000c5009517f353
+      - /dev/disk/by-id/wwn-0x5000c500a6d80d07
+    spares:
+      - /dev/disk/by-id/wwn-0x5000c500d9ba0d5f
+    mount: /data/beegfs/storage-2
+    fs: xfs
+
+beegfs_storage_targets:
+  - path: /data/beegfs/storage-1
+    suffix: "01"
+  - path: /data/beegfs/storage-2
+    suffix: "02"

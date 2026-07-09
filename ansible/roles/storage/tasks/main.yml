@@ -89,91 +89,18 @@
     - 8006/udp
     - "{{ node_exporter_port }}/tcp"
 
-# ---- Bare-metal data-disk wipe (flag-gated; OFF by default) ----
-# A from-scratch rebuild (Plan B) reinstalls the OS but the BeeGFS data disk (nvme0n1)
-# survives, so a stale format.conf from the previous cluster generation lingers. That makes
-# beegfs-setup-{meta,storage} skip (their `creates: format.conf` guard) while the freshly
-# installed package conf stays unpopulated — the daemons then fail ("No metadata storage
-# directory specified" / "No storage target directories defined") and never register. Set
-# `storage_wipe=true` to zero the disk so the partition + setup tasks below run truly fresh.
-# DESTRUCTIVE: only pass the flag on a disposable-data rebuild. Default false keeps every
-# normal converge non-destructive (a stateful storage node never loses data unintentionally).
-- name: Wipe stale BeeGFS data disk (storage_wipe only — DESTRUCTIVE)
-  when: storage_wipe | default(false) | bool
-  block:
-    - name: Ensure gdisk present (for sgdisk --zap-all)
-      ansible.builtin.dnf:
-        name: gdisk
-        state: present
+# ---- Disk layout (nvme_single = node-10/11 today; mdadm_raid6 = bulk HDD nodes, Task 2) ----
+- name: Configure NVMe single-disk layout
+  ansible.builtin.include_tasks: disk-nvme.yml
+  when: beegfs_disk_layout == "nvme_single"
 
-    - name: Stop BeeGFS daemons before wipe (ignore if absent/failed)
-      ansible.builtin.systemd:
-        name: "{{ item }}"
-        state: stopped
-      loop: [beegfs-client, beegfs-helperd, beegfs-storage, beegfs-meta]
-      failed_when: false
+- name: Configure JBOD + mdadm RAID6 layout
+  ansible.builtin.include_tasks: disk-mdadm-raid6.yml
+  when: beegfs_disk_layout == "mdadm_raid6"
 
-    - name: Unmount BeeGFS data filesystems (ignore if not mounted)
-      ansible.posix.mount:
-        path: "{{ item }}"
-        state: unmounted
-      loop: [/data/beegfs/meta, /data/beegfs/storage]
-
-    - name: Zap nvme0n1 — filesystem signatures + GPT (primary and backup)
-      ansible.builtin.shell: |
-        set -euo pipefail
-        for p in /dev/nvme0n1p1 /dev/nvme0n1p2; do
-          [ -b "$p" ] && wipefs -a "$p" || true
-        done
-        wipefs -a /dev/nvme0n1 || true
-        sgdisk --zap-all /dev/nvme0n1
-        partprobe /dev/nvme0n1 || true
-      changed_when: true
-
-# ---- NVMe layout (spec §5.3): p1 meta 100GiB ext4, p2 storage rest xfs ----
-# A single deterministic parted call builds the whole GPT layout atomically. The
-# community.general.parted module produced an msdos table + scrambled partitions across reruns
-# (label:gpt didn't take, p2 never registered), so we use the parted CLI directly. Guarded to
-# only run on a BLANK disk (the buildout wipes stale nvme0n1 first) — never clobbers a live FS.
-# `storage_wipe` forces it too: gathered facts predate the wipe above, so the partition count is
-# stale within this run — the flag means "the disk was just zeroed, repartition it."
-- name: Partition nvme0n1 — GPT p1=100GiB meta, p2=rest storage (blank-disk only)
-  ansible.builtin.command:
-    cmd: parted -s -a optimal /dev/nvme0n1 mklabel gpt mkpart meta ext4 1MiB 100GiB mkpart storage xfs 100GiB 100%
-  when: >-
-    (storage_wipe | default(false) | bool)
-    or (ansible_devices.nvme0n1.partitions | default({}) | length == 0)
-
-- name: Settle partition device nodes (parted's reread can lag the /dev/nvme0n1pN nodes)
-  ansible.builtin.command: partprobe /dev/nvme0n1
-  changed_when: false
-
-- name: Wait for nvme0n1 partition device nodes to appear
-  ansible.builtin.wait_for:
-    path: "{{ item }}"
-    timeout: 30
-  loop:
-    - /dev/nvme0n1p1
-    - /dev/nvme0n1p2
-
-- name: Filesystems (non-destructive if already formatted)
-  community.general.filesystem:
-    dev: "{{ item.dev }}"
-    fstype: "{{ item.fs }}"
-  loop:
-    - { dev: /dev/nvme0n1p1, fs: ext4 }   # ext4 recommended for beegfs metadata
-    - { dev: /dev/nvme0n1p2, fs: xfs }
-
-- name: Mounts
-  ansible.posix.mount:
-    src: "{{ item.dev }}"
-    path: "{{ item.path }}"
-    fstype: "{{ item.fs }}"
-    opts: noatime
-    state: mounted
-  loop:
-    - { dev: /dev/nvme0n1p1, path: /data/beegfs/meta, fs: ext4 }
-    - { dev: /dev/nvme0n1p2, path: /data/beegfs/storage, fs: xfs }
+- name: Disk-health monitoring (mdadm_raid6 nodes only)
+  ansible.builtin.include_tasks: disk-health.yml
+  when: beegfs_disk_layout == "mdadm_raid6"
 
 - name: Connection auth secret
   ansible.builtin.template:
@@ -189,14 +116,16 @@
     -s {{ beegfs_ids[inventory_hostname] }} -m {{ head_ip }}
   args:
     creates: /data/beegfs/meta/format.conf
+  when: beegfs_run_meta | bool
 
-- name: Initialize storage service (target id = <node-id>01)
+- name: Initialize storage service (one call per target in beegfs_storage_targets)
   ansible.builtin.command: >
-    /opt/beegfs/sbin/beegfs-setup-storage -p /data/beegfs/storage
+    /opt/beegfs/sbin/beegfs-setup-storage -p {{ item.path }}
     -s {{ beegfs_ids[inventory_hostname] }}
-    -i {{ beegfs_ids[inventory_hostname] }}01 -m {{ head_ip }}
+    -i {{ beegfs_ids[inventory_hostname] }}{{ item.suffix }} -m {{ head_ip }}
   args:
-    creates: /data/beegfs/storage/format.conf
+    creates: "{{ item.path }}/format.conf"
+  loop: "{{ beegfs_storage_targets }}"
 
 - name: Point services at the connauth file
   ansible.builtin.lineinfile:
@@ -241,7 +170,7 @@
     name: "{{ item }}"
     enabled: true
     state: started
-  loop: [beegfs-meta, beegfs-storage]
+  loop: "{{ (['beegfs-meta'] if beegfs_run_meta else []) + ['beegfs-storage'] }}"
 
 # Daemons that survive a head rebuild without a storage OS reinstall hold a stale mgmtd
 # connection: state:started above is a no-op on already-running services, so they never
@@ -257,20 +186,24 @@
   ansible.builtin.systemd:
     name: "{{ item }}"
     state: restarted
-  loop: [beegfs-meta, beegfs-storage]
+  loop: "{{ (['beegfs-meta'] if beegfs_run_meta else []) + ['beegfs-storage'] }}"
   when: >
     ctl_pre_check.rc == 0 and
-    (beegfs_ids[inventory_hostname] | string ~ '01') not in ctl_pre_check.stdout
-  # beegfs_ids maps hostname → base node ID (e.g. kvm-node-10 → 1, kvm-node-11 → 2).
-  # Appending '01' gives the storage target ID: 101, 201. If that ID isn't in
-  # --listtargets output, the daemon is running but hasn't registered with mgmtd.
+    (beegfs_storage_targets
+      | map(attribute='suffix')
+      | map('regex_replace', '^', beegfs_ids[inventory_hostname] | string)
+      | reject('in', ctl_pre_check.stdout) | list | length > 0)
+  # beegfs_ids maps hostname -> base node ID (e.g. kvm-node-10 -> 1, kvm-node-11 -> 2,
+  # eclipse -> 3). Each entry in beegfs_storage_targets contributes one target ID
+  # (<id><suffix>, e.g. 101, 301, 302). If ANY of this node's target IDs is missing from
+  # --listtargets output, the daemon is running but hasn't fully registered with mgmtd.
 
 # state:started above won't restart already-running daemons, so apply a changed timeout explicitly.
 - name: Restart beegfs-meta + beegfs-storage to apply the offline timeout (on change)
   ansible.builtin.systemd:
     name: "{{ item }}"
     state: restarted
-  loop: [beegfs-meta, beegfs-storage]
+  loop: "{{ (['beegfs-meta'] if beegfs_run_meta else []) + ['beegfs-storage'] }}"
   when: stor_offline_timeout is changed
 
 # Storage nodes are also clients (spec §5.1)

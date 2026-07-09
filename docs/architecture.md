@@ -41,6 +41,7 @@ flowchart TB
       direction LR
       s10["<b>kvm-node-10</b><br/>R308 · 1TB NVMe · dual 10G<br/>beegfs-meta + beegfs-storage"]
       s11["<b>kvm-node-11</b><br/>R308 · 1TB NVMe · dual 10G<br/>beegfs-meta + beegfs-storage"]
+      secl["<b>eclipse</b><br/>SC846 · 24×10TB SAS JBOD · mdadm RAID6 ×2<br/>beegfs-storage ONLY (no meta, no buddy mirror)<br/>Bulk pool — RAID6 protects single-disk failure; NO cross-node redundancy"]
     end
     compute["<b>8× COMPUTE</b><br/>kvm-node-1,3,4,5,6,7,8 (HP G7)  +  kvm-node-9 (fat: 252GB RAM, 3.6TB SSD)<br/>slurmd · munge · Apptainer · BeeGFS client · CVMFS (autofs)"]
   end

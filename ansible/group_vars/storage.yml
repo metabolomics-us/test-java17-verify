@@ -3,4 +3,18 @@
 beegfs_ids:
   kvm-node-10: 1
   kvm-node-11: 2
-# Keep IDs single-digit (1-9): storage target id is <id>01 (101, 201, ...); a 2-digit id would make a 4-digit target.
+  eclipse: 3
+# Keep IDs single-digit (1-9): storage target id is <id><suffix> (101, 201, 301, ...); a 2-digit
+# id would make a 4-digit target.
+
+# ---- Per-node disk layout + role switches (default = today's single-NVMe nodes) ----
+# beegfs_disk_layout: nvme_single (default, node-10/11) | mdadm_raid6 (bulk HDD nodes)
+beegfs_disk_layout: nvme_single
+# beegfs_run_meta: whether this node also runs beegfs-meta. Bulk HDD capacity nodes should NOT
+# host metadata (small, latency-sensitive I/O belongs on the existing fast NVMe pair).
+beegfs_run_meta: true
+# beegfs_storage_targets: one entry per BeeGFS storage target this node contributes. Default
+# reproduces the current single-target-per-node behavior exactly (target id = <beegfs id>01).
+beegfs_storage_targets:
+  - path: /data/beegfs/storage
+    suffix: "01"

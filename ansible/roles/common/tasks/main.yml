@@ -13,6 +13,38 @@
     dest: /etc/hosts
     mode: "0644"
 
+# Host-specific BIOS/ACPI bugs: some boards define a GPE whose handler method references an
+# ACPI object missing from that board's own DSDT, so the GPE storms (fires continuously, forever)
+# instead of firing once and clearing. Masking is the standard workaround; set acpi_mask_gpe in
+# the affected host's host_vars (see host_vars/eclipse.yml for the first real instance).
+- name: Mask a buggy, storming ACPI GPE (host-specific BIOS bug workaround)
+  when: acpi_mask_gpe is defined
+  block:
+    - name: Check whether acpi_mask_gpe is already a persistent kernel argument
+      ansible.builtin.command: grubby --info=DEFAULT
+      register: acpi_gpe_grubby_info
+      changed_when: false
+
+    - name: Persist the GPE mask across reboots (grubby/BLS kernel argument)
+      ansible.builtin.command: >-
+        grubby --update-kernel=ALL --args=acpi_mask_gpe={{ acpi_mask_gpe }}
+      when: "'acpi_mask_gpe=' + (acpi_mask_gpe | string) not in acpi_gpe_grubby_info.stdout"
+
+    - name: Mask the GPE at runtime (current boot — no reboot required)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        f="/sys/firmware/acpi/interrupts/gpe{{ acpi_mask_gpe }}"
+        if [ -e "$f" ] && [ "$(awk '{print $NF}' "$f")" = "unmasked" ]; then
+          echo mask > "$f"
+          echo changed
+        else
+          echo unchanged
+        fi
+      args:
+        executable: /bin/bash
+      register: acpi_gpe_runtime
+      changed_when: acpi_gpe_runtime.stdout == "changed"
+
 - name: Base packages
   ansible.builtin.dnf:
     name: [chrony, vim-enhanced, tmux, git, tar, lsof, python3-libselinux]
