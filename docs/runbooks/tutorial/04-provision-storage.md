@@ -132,8 +132,8 @@ ansible-playbook site.yml --tags common,storage                       # add-a-no
 ```
 
 > **Include `common`:** the `common` role (runs on `hosts: cluster` = head + storage) installs
-> `node_exporter` on the storage nodes — a `--tags storage`-only run skips it, leaving node-10/11
-> invisible to Prometheus/Grafana. `common` on the head is an idempotent no-op.
+> `node_exporter` on every storage host — a `--tags storage`-only run skips it, leaving node-10/11
+> (and eclipse, if present) invisible to Prometheus/Grafana. `common` on the head is an idempotent no-op.
 
 > **From-scratch rebuild:** pass `-e storage_wipe=true`. A bare-metal rebuild reinstalls the OS but
 > leaves the BeeGFS data disk (`nvme0n1`) intact, so a stale `format.conf` from the previous cluster

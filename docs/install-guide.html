@@ -1017,8 +1017,8 @@ ansible-playbook site.yml --tags common,storage                       # add-a-no
 </code></pre>
 <blockquote>
 <p><strong>Include <code>common</code>:</strong> the <code>common</code> role (runs on <code>hosts: cluster</code> = head + storage) installs
-<code>node_exporter</code> on the storage nodes — a <code>--tags storage</code>-only run skips it, leaving node-10/11
-invisible to Prometheus/Grafana. <code>common</code> on the head is an idempotent no-op.</p>
+<code>node_exporter</code> on every storage host — a <code>--tags storage</code>-only run skips it, leaving node-10/11
+(and eclipse, if present) invisible to Prometheus/Grafana. <code>common</code> on the head is an idempotent no-op.</p>
 <p><strong>From-scratch rebuild:</strong> pass <code>-e storage_wipe=true</code>. A bare-metal rebuild reinstalls the OS but
 leaves the BeeGFS data disk (<code>nvme0n1</code>) intact, so a stale <code>format.conf</code> from the previous cluster
 makes <code>beegfs-setup-{meta,storage}</code> skip and the daemons fail (<code>No metadata storage directory
