@@ -103,12 +103,15 @@ Both nodes now run Rocky 9 and are reachable from the head. Continue to section 
 ansible storage -m ping
 ```
 
-Both nodes must return `SUCCESS`. If either fails, check SSH access:
+Every host in `[storage]` must return `SUCCESS` — that's kvm-node-10/11 for a from-scratch build,
+plus any nodes added since (e.g. `eclipse`, 192.168.5.160, on the live cluster today). If any fail,
+check SSH access:
 
 ```bash
 # Run from: head
-ssh root@192.168.5.29 hostname
-ssh root@192.168.5.30 hostname
+ssh root@192.168.5.29 hostname   # kvm-node-10
+ssh root@192.168.5.30 hostname   # kvm-node-11
+ssh root@192.168.5.160 hostname  # eclipse (if present in hosts.ini)
 ```
 
 ## 2. Run the storage tag
@@ -136,6 +139,11 @@ ansible-playbook site.yml --tags common,storage                       # add-a-no
 > makes `beegfs-setup-{meta,storage}` skip and the daemons fail (`No metadata storage directory
 > specified`). The flag zeroes `nvme0n1` (DESTRUCTIVE — disposable data only). **Omit it** for an
 > add-a-node or re-converge where the data must survive; the default path never touches the disk.
+>
+> **DANGER:** `storage_wipe=true` applies to the *entire* `[storage]` group with no per-node
+> exclusion — if `eclipse` (or any other already-populated storage node) is in `hosts.ini`, this
+> flag wipes its disks too. Only use it for a genuine from-scratch kvm-node-10/11 build, before
+> any other node has been added to `[storage]`.
 
 `site.yml` applies the per-host storage setup with `serial: 1` — it configures kvm-node-10 first,
 then kvm-node-11. This is intentional: if the first node fails the second is untouched,
@@ -159,11 +167,14 @@ From the head (which runs `beegfs-mgmtd`):
 
 # Meta nodes
 beegfs-ctl --listnodes --nodetype=meta
-# Expected: 2 nodes (IDs 1 and 2, one per storage host)
+# Expected: 2 nodes (IDs 1 and 2) for a from-scratch kvm-node-10/11 build. Stays 2 even with
+# eclipse present — bulk nodes run beegfs_run_meta: false and never register as meta.
 
 # Storage nodes
 beegfs-ctl --listnodes --nodetype=storage
-# Expected: 2 nodes (IDs 101 and 201)
+# Expected: 2 nodes (IDs 101 and 201) for a from-scratch kvm-node-10/11 build. On the live
+# cluster today, eclipse contributes two more (301, 302) — see beegfs_ids in
+# ansible/group_vars/storage.yml.
 
 # Storage target states — must show Online/Good
 beegfs-ctl --listtargets --nodetype=storage --state
@@ -241,7 +252,9 @@ srun -N1 ls /scratch
 ## Adding a new storage node in the future
 
 If you are adding a third or fourth storage node (beyond kvm-node-10/11), use
-`playbooks/add-storage.yml` instead of site.yml:
+`playbooks/add-storage.yml` instead of site.yml. `eclipse`, the cluster's bulk-capacity
+storage node, was added exactly this way — see the worked example in `07-lifecycle.md`
+for its unmirrored (`-e mirror_pair=no`) variant of this procedure.
 
 ```bash
 # Run from: head
