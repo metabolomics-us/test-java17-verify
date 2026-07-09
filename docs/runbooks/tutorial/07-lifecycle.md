@@ -165,6 +165,75 @@ beegfs-ctl --listtargets --nodetype=storage --state
 beegfs-ctl --listmirrorgroups --nodetype=storage
 ```
 
+### Special case: an unmirrored bulk-capacity node (worked example — `eclipse`)
+
+Not every storage node has a buddy partner. `eclipse` was added as a lone bulk-capacity node
+(23 JBOD SAS HDDs behind a hardware RAID controller) with no matching node to mirror against —
+its redundancy comes entirely from local **mdadm RAID6**, not BeeGFS buddy mirroring. This is a
+real, currently-deployed node; its full `host_vars` is at `ansible/host_vars/eclipse.yml` and is
+worth reading end to end before repeating the pattern.
+
+The defaults in `ansible/group_vars/storage.yml` assume kvm-node-10/11's layout: a single NVMe
+target per node, buddy-mirrored, also running `beegfs-meta`. Override these per-host for a
+different topology:
+
+- **`beegfs_disk_layout: mdadm_raid6`** (default: `nvme_single`) — selects the JBOD + mdadm
+  role path (`ansible/roles/storage/tasks/disk-mdadm-raid6.yml`) instead of the single-NVMe path.
+- **`beegfs_run_meta: false`** (default: `true`) — bulk HDD capacity nodes should not host
+  metadata; keep small, latency-sensitive metadata I/O on the existing fast NVMe pair.
+- **`beegfs_mdadm_arrays`** — one BeeGFS storage target per array. Each array lists `members`
+  and `spares` as **WWN-based `/dev/disk/by-id/wwn-...` paths, never `/dev/sdX`** — device-letter
+  enumeration is not stable across reboots on JBOD controllers, and using it would risk building
+  the array from the wrong disks after a reboot. `level`, `mount`, and `fs` are per-array too, so
+  an asymmetric split (eclipse uses 11+1 and 10+1 across 23 real disks, since 23 doesn't divide
+  evenly into two 12s) is expressed directly.
+- **`beegfs_storage_targets`** — one `{path, suffix}` entry per array/mount, matching
+  `beegfs_mdadm_arrays` one-to-one.
+- **`storage_wipe=true`** (extra var, off by default) — pass this on the **first** converge only
+  if any array member previously carried a filesystem/partition table (leftover from a prior
+  install attempt or vendor burn-in). It zeroes every configured member and spare first via
+  `wipefs`/`sgdisk --zap-all`. **DESTRUCTIVE** — omit it on every converge after the array exists.
+- **`storage_boot_disk_size_gb`** — some JBOD controllers present the OS boot volume as just
+  another generic `/dev/sdX` through the same enumeration as the bulk disks, and that
+  enumeration is **not stable across boots**. If a hardcoded boot-disk letter (the
+  `storage_boot_disk` default path in `provision/kickstart/storage-node.ks.j2`) would risk
+  landing the install on the wrong device, set this instead: the kickstart's `%pre` script
+  identifies the boot disk **by size** (with a retry loop for slow controller POST
+  enumeration). Match the kickstart's own decimal-GB math, not a controller UI's GiB label —
+  eclipse's controller displayed "476.437 GB" for what the kickstart correctly computes as
+  ~511 decimal GB (476.437 GiB × 1024³ ÷ 10⁹).
+- **`acpi_mask_gpe: <int>`** — some boards' BIOS ACPI tables define a GPE whose handler
+  references an ACPI object missing from that board's own DSDT, so the GPE storms (fires
+  forever, roughly once a second, flooding dmesg and burning CPU) instead of firing once and
+  clearing. Set this to the GPE's sysfs index (`/sys/firmware/acpi/interrupts/gpeNN`) to mask it.
+  **The `acpi_mask_gpe=` kernel boot argument alone is not sufficient** — on eclipse's
+  kernel/board, ACPICA correctly masks the GPE during early boot, but something re-enables it
+  again well before userspace starts, and the storm resumes on every reboot. The `common` role's
+  task (`ansible/roles/common/tasks/main.yml`) sets the kernel argument as best-effort defense in
+  depth, but relies on a systemd oneshot unit (positioned as early in boot ordering as systemd
+  allows) to reapply the mask every boot — this is the mechanism that actually holds, confirmed
+  by two real reboot tests on eclipse.
+
+**Unmirrored nodes need one more flag on the playbook run** — pass `mirror_pair=no` (default
+`yes`) to skip automatic buddy-group pairing. Instead of pairing, the playbook creates (or
+extends) a separate BeeGFS **storage pool** named `bulk` holding the node's unmirrored targets,
+and mounts it at `/mnt/beegfs/bulk`:
+
+```bash
+# Run from: head
+ansible-playbook playbooks/add-storage.yml -e node=eclipse -e confirm=yes -e mirror_pair=no
+```
+
+Verify the bulk pool and that writes to it land only on the new node's own targets:
+
+```bash
+# Run from: head
+beegfs-ctl --liststoragepools                       # expect a "bulk" pool with the new target IDs
+beegfs-ctl --getentryinfo /mnt/beegfs/bulk           # confirm it's pinned to the bulk pool, not default
+echo test | tee /mnt/beegfs/bulk/write-test.txt
+beegfs-ctl --getentryinfo /mnt/beegfs/bulk/write-test.txt   # target IDs must be this node's own
+```
+
 ---
 
 ## Remove a storage node
@@ -172,6 +241,12 @@ beegfs-ctl --listmirrorgroups --nodetype=storage
 Removing a storage node breaks the buddy pair unless the data has been migrated. The
 playbook refuses to proceed if removal would leave a target without a buddy partner,
 unless you explicitly accept the data loss risk:
+
+> **Unmirrored bulk nodes (e.g. `eclipse`) have no buddy partner to begin with** — their
+> redundancy is local mdadm RAID6, not another node. There is nowhere to migrate their targets
+> *to* except the node's own other array, which protects against a disk failure but not a node
+> failure. Removing one of these nodes means fully evacuating its `bulk`-pool data to a
+> mirrored/buddy target elsewhere first, not `--migrateTo` within the same node.
 
 ```bash
 # Run from: head

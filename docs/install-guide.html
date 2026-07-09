@@ -1270,17 +1270,33 @@ srun -N1 --chdir=/tmp cvmfs_config probe hpc.ucdavis.edu
 # Expected: Probing /cvmfs/hpc.ucdavis.edu... OK
 
 # Verify conda modules are visible in a job (srun uses a non-login shell,
-# so source profile.d explicitly in this one-off check)
-srun -N1 --chdir=/tmp bash -c \
-  'source /etc/profile.d/lmod.sh; source /etc/profile.d/cvmfs-modules.sh; module avail 2&gt;&amp;1' \
-  | grep -c conda
+# so force a login shell -l to source /etc/profile.d/*.sh in this one-off check —
+# this must run all of profile.d in its real alphabetical order, not name files
+# explicitly, or it can mask MODULEPATH-clobbering bugs between scripts)
+srun -N1 --chdir=/tmp bash -lc 'module avail 2&gt;&amp;1' | grep -c conda
 # Expected: &gt; 0 (several hundred conda/* modules available)
 </code></pre>
 <blockquote>
 <p><strong>Note:</strong> Interactive users submitting jobs from an SSH login session inherit <code>MODULEPATH</code>
-from their shell — they do not need to source <code>profile.d</code> manually. The explicit source
-above is only needed for the bare <code>srun</code> test here.</p>
+from their shell — they do not need to force a login shell manually. The <code>-l</code> flag above
+is only needed for the bare <code>srun</code> test here.</p>
+<p><strong>Caveat — spack <code>python</code> (and similar) fails with a GLIBC error:</strong> the <code>spack/*</code>
+modules under <code>linux-ubuntu22.04-x86_64_v3</code> were built on Ubuntu 22.04 (glibc 2.35).
+This cluster runs Rocky Linux 9 (glibc 2.34) on every node, including the head, so
+spack binaries that need glibc symbols newer than 2.34 fail with e.g.
+<code>GLIBC_2.35 not found</code>. There's no safe fix — backporting glibc on Rocky risks the
+whole OS. Use the <code>conda/*</code> side of the stack instead:
+<code>module load conda/base/latest</code> gives a working Python (conda-forge builds target
+an older, portable glibc baseline). Hundreds of app-specific <code>conda/*</code> modules
+(e.g. <code>conda/pytorch/2.5.1</code>) work the same way.</p>
 </blockquote>
+<p>CVMFS also mounts <code>oasis.opensciencegrid.org</code> (OSG's software distribution) on the head
+only — no compute-node mount, no Lmod module integration (it's just browsable software
+under <code>/cvmfs/oasis.opensciencegrid.org/&lt;vo&gt;/...</code>, not a modulefiles tree).</p>
+<pre><code class="language-bash"># Run from: head
+cvmfs_config probe oasis.opensciencegrid.org
+# Expected: Probing /cvmfs/oasis.opensciencegrid.org... OK
+</code></pre>
 <h2>7. Verify BeeGFS HA</h2>
 <p>This is the no-single-point-of-failure proof. See <code>docs/runbooks/drills.md</code> drill #8 for
 the full procedure. Summary:</p>
@@ -1445,11 +1461,79 @@ beegfs-ctl --addmirrorbuddygroup --automatic --nodetype=meta
 beegfs-ctl --listtargets --nodetype=storage --state
 beegfs-ctl --listmirrorgroups --nodetype=storage
 </code></pre>
+<h3>Special case: an unmirrored bulk-capacity node (worked example — <code>eclipse</code>)</h3>
+<p>Not every storage node has a buddy partner. <code>eclipse</code> was added as a lone bulk-capacity node
+(23 JBOD SAS HDDs behind a hardware RAID controller) with no matching node to mirror against —
+its redundancy comes entirely from local <strong>mdadm RAID6</strong>, not BeeGFS buddy mirroring. This is a
+real, currently-deployed node; its full <code>host_vars</code> is at <code>ansible/host_vars/eclipse.yml</code> and is
+worth reading end to end before repeating the pattern.</p>
+<p>The defaults in <code>ansible/group_vars/storage.yml</code> assume kvm-node-10/11's layout: a single NVMe
+target per node, buddy-mirrored, also running <code>beegfs-meta</code>. Override these per-host for a
+different topology:</p>
+<ul>
+<li><strong><code>beegfs_disk_layout: mdadm_raid6</code></strong> (default: <code>nvme_single</code>) — selects the JBOD + mdadm
+  role path (<code>ansible/roles/storage/tasks/disk-mdadm-raid6.yml</code>) instead of the single-NVMe path.</li>
+<li><strong><code>beegfs_run_meta: false</code></strong> (default: <code>true</code>) — bulk HDD capacity nodes should not host
+  metadata; keep small, latency-sensitive metadata I/O on the existing fast NVMe pair.</li>
+<li><strong><code>beegfs_mdadm_arrays</code></strong> — one BeeGFS storage target per array. Each array lists <code>members</code>
+  and <code>spares</code> as <strong>WWN-based <code>/dev/disk/by-id/wwn-...</code> paths, never <code>/dev/sdX</code></strong> — device-letter
+  enumeration is not stable across reboots on JBOD controllers, and using it would risk building
+  the array from the wrong disks after a reboot. <code>level</code>, <code>mount</code>, and <code>fs</code> are per-array too, so
+  an asymmetric split (eclipse uses 11+1 and 10+1 across 23 real disks, since 23 doesn't divide
+  evenly into two 12s) is expressed directly.</li>
+<li><strong><code>beegfs_storage_targets</code></strong> — one <code>{path, suffix}</code> entry per array/mount, matching
+  <code>beegfs_mdadm_arrays</code> one-to-one.</li>
+<li><strong><code>storage_wipe=true</code></strong> (extra var, off by default) — pass this on the <strong>first</strong> converge only
+  if any array member previously carried a filesystem/partition table (leftover from a prior
+  install attempt or vendor burn-in). It zeroes every configured member and spare first via
+  <code>wipefs</code>/<code>sgdisk --zap-all</code>. <strong>DESTRUCTIVE</strong> — omit it on every converge after the array exists.</li>
+<li><strong><code>storage_boot_disk_size_gb</code></strong> — some JBOD controllers present the OS boot volume as just
+  another generic <code>/dev/sdX</code> through the same enumeration as the bulk disks, and that
+  enumeration is <strong>not stable across boots</strong>. If a hardcoded boot-disk letter (the
+  <code>storage_boot_disk</code> default path in <code>provision/kickstart/storage-node.ks.j2</code>) would risk
+  landing the install on the wrong device, set this instead: the kickstart's <code>%pre</code> script
+  identifies the boot disk <strong>by size</strong> (with a retry loop for slow controller POST
+  enumeration). Match the kickstart's own decimal-GB math, not a controller UI's GiB label —
+  eclipse's controller displayed "476.437 GB" for what the kickstart correctly computes as
+  ~511 decimal GB (476.437 GiB × 1024³ ÷ 10⁹).</li>
+<li><strong><code>acpi_mask_gpe: &lt;int&gt;</code></strong> — some boards' BIOS ACPI tables define a GPE whose handler
+  references an ACPI object missing from that board's own DSDT, so the GPE storms (fires
+  forever, roughly once a second, flooding dmesg and burning CPU) instead of firing once and
+  clearing. Set this to the GPE's sysfs index (<code>/sys/firmware/acpi/interrupts/gpeNN</code>) to mask it.
+  <strong>The <code>acpi_mask_gpe=</code> kernel boot argument alone is not sufficient</strong> — on eclipse's
+  kernel/board, ACPICA correctly masks the GPE during early boot, but something re-enables it
+  again well before userspace starts, and the storm resumes on every reboot. The <code>common</code> role's
+  task (<code>ansible/roles/common/tasks/main.yml</code>) sets the kernel argument as best-effort defense in
+  depth, but relies on a systemd oneshot unit (positioned as early in boot ordering as systemd
+  allows) to reapply the mask every boot — this is the mechanism that actually holds, confirmed
+  by two real reboot tests on eclipse.</li>
+</ul>
+<p><strong>Unmirrored nodes need one more flag on the playbook run</strong> — pass <code>mirror_pair=no</code> (default
+<code>yes</code>) to skip automatic buddy-group pairing. Instead of pairing, the playbook creates (or
+extends) a separate BeeGFS <strong>storage pool</strong> named <code>bulk</code> holding the node's unmirrored targets,
+and mounts it at <code>/mnt/beegfs/bulk</code>:</p>
+<pre><code class="language-bash"># Run from: head
+ansible-playbook playbooks/add-storage.yml -e node=eclipse -e confirm=yes -e mirror_pair=no
+</code></pre>
+<p>Verify the bulk pool and that writes to it land only on the new node's own targets:</p>
+<pre><code class="language-bash"># Run from: head
+beegfs-ctl --liststoragepools                       # expect a &quot;bulk&quot; pool with the new target IDs
+beegfs-ctl --getentryinfo /mnt/beegfs/bulk           # confirm it's pinned to the bulk pool, not default
+echo test | tee /mnt/beegfs/bulk/write-test.txt
+beegfs-ctl --getentryinfo /mnt/beegfs/bulk/write-test.txt   # target IDs must be this node's own
+</code></pre>
 <hr />
 <h2>Remove a storage node</h2>
 <p>Removing a storage node breaks the buddy pair unless the data has been migrated. The
 playbook refuses to proceed if removal would leave a target without a buddy partner,
 unless you explicitly accept the data loss risk:</p>
+<blockquote>
+<p><strong>Unmirrored bulk nodes (e.g. <code>eclipse</code>) have no buddy partner to begin with</strong> — their
+redundancy is local mdadm RAID6, not another node. There is nowhere to migrate their targets
+<em>to</em> except the node's own other array, which protects against a disk failure but not a node
+failure. Removing one of these nodes means fully evacuating its <code>bulk</code>-pool data to a
+mirrored/buddy target elsewhere first, not <code>--migrateTo</code> within the same node.</p>
+</blockquote>
 <pre><code class="language-bash"># Run from: head
 cd /root/cluster/ansible
 

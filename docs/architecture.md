@@ -41,7 +41,7 @@ flowchart TB
       direction LR
       s10["<b>kvm-node-10</b><br/>R308 · 1TB NVMe · dual 10G<br/>beegfs-meta + beegfs-storage"]
       s11["<b>kvm-node-11</b><br/>R308 · 1TB NVMe · dual 10G<br/>beegfs-meta + beegfs-storage"]
-      secl["<b>eclipse</b><br/>SC846 · 24×10TB SAS JBOD · mdadm RAID6 ×2<br/>beegfs-storage ONLY (no meta, no buddy mirror)<br/>Bulk pool — RAID6 protects single-disk failure; NO cross-node redundancy"]
+      secl["<b>eclipse</b><br/>SC846 · 23×9TB SAS JBOD · mdadm RAID6 ×2 (11+1, 10+1)<br/>beegfs-storage ONLY (no meta, no buddy mirror)<br/>Bulk pool — RAID6 protects single-disk failure; NO cross-node redundancy"]
     end
     compute["<b>8× COMPUTE</b><br/>kvm-node-1,3,4,5,6,7,8 (HP G7)  +  kvm-node-9 (fat: 252GB RAM, 3.6TB SSD)<br/>slurmd · munge · Apptainer · BeeGFS client · CVMFS (autofs)"]
   end
@@ -138,13 +138,16 @@ sequenceDiagram
 ## 4. Shared storage — BeeGFS HA
 
 One namespace serves `/home`, `/scratch`, and `/opt/ohpc/pub`. **Buddy mirroring**
-across the two storage nodes means losing a whole node keeps the filesystem online.
+across the two storage nodes means losing a whole node keeps the filesystem online. A
+second, separate **storage pool** (`bulk`, on `eclipse`) adds bulk capacity with a different
+redundancy model: local mdadm RAID6 per node instead of cross-node mirroring — see the note
+below the diagram.
 
 ```mermaid
 flowchart TB
   mgmtd["beegfs-mgmtd<br/>(registry / management)<br/>on HEAD — lightweight"]
 
-  subgraph mirror["Buddy-mirrored storage tier"]
+  subgraph mirror["Default storage pool — buddy-mirrored"]
     direction LR
     subgraph n10["kvm-node-10"]
       m10["beegfs-meta #1"]
@@ -158,13 +161,24 @@ flowchart TB
     st10 <-->|"storage buddy group<br/>(files stripe + replicate)"| st11
   end
 
+  subgraph bulk["'bulk' storage pool — unmirrored"]
+    direction LR
+    subgraph secl2["eclipse"]
+      b1["beegfs-storage #301<br/>(mdadm RAID6, 11+1)"]
+      b2["beegfs-storage #302<br/>(mdadm RAID6, 10+1)"]
+    end
+  end
+
   clients["BeeGFS clients<br/>(all 8 compute + head)<br/>kmod baked into the image"]
 
   mgmtd -. "registers targets" .-> mirror
+  mgmtd -. "registers targets" .-> bulk
   clients -->|"single mount → /mnt/beegfs<br/>bind: /home /scratch /opt/ohpc/pub"| mirror
+  clients -->|"explicit pool mount →<br/>/mnt/beegfs/bulk"| bulk
 
-  note["Throughput: files stripe across both targets (parallel BW)<br/>Capacity: ~1TB usable mirrored day one · grows additively, no migration<br/>Per-job fast scratch stays node-local at /localscratch"]
+  note["Default pool — throughput: files stripe across both targets (parallel BW)<br/>Default pool — capacity: ~1TB usable mirrored day one · grows additively, no migration<br/>Bulk pool — no cross-node redundancy: RAID6 survives a disk failure, not a node failure<br/>Per-job fast scratch stays node-local at /localscratch"]
   mirror -.- note
+  bulk -.- note
 ```
 
 ---
