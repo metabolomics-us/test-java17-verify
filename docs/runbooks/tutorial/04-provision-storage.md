@@ -132,8 +132,8 @@ ansible-playbook site.yml --tags common,storage                       # add-a-no
 ```
 
 > **Include `common`:** the `common` role (runs on `hosts: cluster` = head + storage) installs
-> `node_exporter` on the storage nodes — a `--tags storage`-only run skips it, leaving node-10/11
-> invisible to Prometheus/Grafana. `common` on the head is an idempotent no-op.
+> `node_exporter` on every storage host — a `--tags storage`-only run skips it, leaving node-10/11
+> (and eclipse, if present) invisible to Prometheus/Grafana. `common` on the head is an idempotent no-op.
 
 > **From-scratch rebuild:** pass `-e storage_wipe=true`. A bare-metal rebuild reinstalls the OS but
 > leaves the BeeGFS data disk (`nvme0n1`) intact, so a stale `format.conf` from the previous cluster
@@ -272,6 +272,9 @@ See `07-lifecycle.md` for the full new-storage-node procedure.
 - One buddy mirror group for meta and one for storage — no single point of failure.
 - `/mnt/beegfs` mounted on the head; `/home`, `/scratch`, `/opt/ohpc/pub` accessible.
 - Target states `Online/Good` in `beegfs-ctl --listtargets --state`.
+- If `eclipse` is present in `hosts.ini` (it is on the live cluster today): running
+  `beegfs-storage` only (no meta), contributing unmirrored bulk targets 301/302 — see
+  `07-lifecycle.md` for its worked example and why it has no buddy group.
 
 Proceed to `05-provision-compute.md` to PXE-boot the compute nodes — the storage tier is now up,
 so each node mounts BeeGFS on boot.
