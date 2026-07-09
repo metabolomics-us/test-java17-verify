@@ -7,8 +7,10 @@ beegfs_run_meta: false
 # DSDT (a BIOS bug, confirmed via "ACPI BIOS Error (bug): Could not resolve symbol [\_SB.PRAD]"
 # in dmesg). The GPE re-fires roughly once a second forever instead of clearing
 # (/sys/firmware/acpi/interrupts/gpe24 climbed past 10,000 in under an hour of uptime, and
-# accounted for the entire system's GPE interrupt count). See ansible/roles/common/tasks/main.yml
-# for the masking task this triggers (persistent grubby kernel arg + immediate runtime disable).
+# accounted for the entire system's GPE interrupt count). A reboot test confirmed the
+# acpi_mask_gpe= kernel argument alone does NOT survive reboot on this kernel/board (ACPICA masks
+# it correctly at early boot, then something re-enables it before _L24 starts storming again) —
+# see ansible/roles/common/tasks/main.yml for the systemd unit that actually makes this durable.
 acpi_mask_gpe: 24
 
 # CORRECTED 2026-07-09 (live hardware, operator-confirmed via the MegaRAID PD/VD management

@@ -17,6 +17,13 @@
 # ACPI object missing from that board's own DSDT, so the GPE storms (fires continuously, forever)
 # instead of firing once and clearing. Masking is the standard workaround; set acpi_mask_gpe in
 # the affected host's host_vars (see host_vars/eclipse.yml for the first real instance).
+#
+# The acpi_mask_gpe= kernel argument alone is NOT sufficient on this kernel/board: dmesg confirms
+# ACPICA masks the GPE correctly at 0.35s ("ACPI: Masking GPE 0x18" == GPE 24 decimal), but
+# something re-enables it before 0.78s (the _L24 storm resumes and survives every reboot). A
+# reboot test on eclipse (2026-07-09) confirmed this empirically. The kernel arg is kept as
+# best-effort defense in depth; the systemd unit below is the mechanism that actually holds,
+# reapplying the runtime mask (which does reliably stick once applied) on every boot.
 - name: Mask a buggy, storming ACPI GPE (host-specific BIOS bug workaround)
   when: acpi_mask_gpe is defined
   block:
@@ -25,25 +32,40 @@
       register: acpi_gpe_grubby_info
       changed_when: false
 
-    - name: Persist the GPE mask across reboots (grubby/BLS kernel argument)
+    - name: Best-effort early-boot kernel argument (grubby/BLS) — not sufficient alone
       ansible.builtin.command: >-
         grubby --update-kernel=ALL --args=acpi_mask_gpe={{ acpi_mask_gpe }}
       when: "'acpi_mask_gpe=' + (acpi_mask_gpe | string) not in acpi_gpe_grubby_info.stdout"
 
-    - name: Mask the GPE at runtime (current boot — no reboot required)
-      ansible.builtin.shell: |
-        set -euo pipefail
-        f="/sys/firmware/acpi/interrupts/gpe{{ acpi_mask_gpe }}"
-        if [ -e "$f" ] && [ "$(awk '{print $NF}' "$f")" = "unmasked" ]; then
-          echo mask > "$f"
-          echo changed
-        else
-          echo unchanged
-        fi
-      args:
-        executable: /bin/bash
-      register: acpi_gpe_runtime
-      changed_when: acpi_gpe_runtime.stdout == "changed"
+    - name: Systemd unit to (re-)mask the GPE on every boot
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/acpi-mask-gpe{{ acpi_mask_gpe }}.service"
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Mask ACPI GPE {{ acpi_mask_gpe }} (BIOS bug: storms without this every boot)
+          DefaultDependencies=no
+          After=sysinit.target
+          Before=basic.target
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          # The write fails with EINVAL if the GPE is already masked (e.g. a prior boot's unit
+          # run, or a manual fix) -- that's the desired end state already, not an error, so it's
+          # not fatal here. The file must exist though: a missing GPE index is a real config bug.
+          ExecStart=/bin/sh -c 'f=/sys/firmware/acpi/interrupts/gpe{{ acpi_mask_gpe }}; test -e "$f" && (echo mask > "$f" || true)'
+
+          [Install]
+          WantedBy=sysinit.target
+      register: acpi_gpe_unit
+
+    - name: Enable + start the GPE-masking service (also masks it immediately, this boot)
+      ansible.builtin.systemd:
+        name: "acpi-mask-gpe{{ acpi_mask_gpe }}.service"
+        daemon_reload: "{{ acpi_gpe_unit.changed }}"
+        enabled: true
+        state: started
 
 - name: Base packages
   ansible.builtin.dnf:
