@@ -117,7 +117,7 @@ EOF
 # automount units by systemd-fstab-generator. The image only needs the mountpoints to
 # exist and the beegfs client enabled (below).
 inchroot "mkdir -p /home /scratch /opt/ohpc/pub /localscratch /localscratch2 /quobyte"
-inchroot "ln -sfn /mnt/beegfs /quobyte/metabolomicsgrp"
+inchroot "ln -sfn /mnt/beegfs/bulk /quobyte/metabolomicsgrp"
 # Purge any stale hand-written bind units from earlier image builds. The chroot rootfs
 # is persistent, so units this script no longer writes would otherwise linger in
 # /etc/systemd/system and SHADOW the fstab-generator's _netdev units (/etc/ outranks
