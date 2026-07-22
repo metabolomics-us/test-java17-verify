@@ -103,6 +103,7 @@
 
 # /scratch is shared user scratch -> 1777 (sticky, world-writable like /tmp) so jobs can write
 # as their own user; home (user-owned subdirs) + opt-ohpc-pub (shared software) stay 0755 root.
+# bulk is the group shared-storage tree exposed fleet-wide at /quobyte/metabolomicsgrp.
 - name: Create shared sub-trees on BeeGFS
   ansible.builtin.file:
     path: "/mnt/beegfs/{{ item.name }}"
@@ -112,6 +113,7 @@
     - { name: home, mode: "0755" }
     - { name: scratch, mode: "1777" }
     - { name: opt-ohpc-pub, mode: "0755" }
+    - { name: bulk, mode: "0755" }
   when: beegfs_storage_ready | bool
 
 # One-time migration, guarded by a sentinel so it never runs after the bind is in place
@@ -148,10 +150,10 @@
     mode: "0755"
   when: beegfs_storage_ready | bool
 
-- name: Create /quobyte/metabolomicsgrp symlink → /mnt/beegfs
+- name: Create /quobyte/metabolomicsgrp symlink → /mnt/beegfs/bulk
   ansible.builtin.file:
     path: /quobyte/metabolomicsgrp
-    src: /mnt/beegfs
+    src: /mnt/beegfs/bulk
     state: link
     force: true
   when: beegfs_storage_ready | bool
