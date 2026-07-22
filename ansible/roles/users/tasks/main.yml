@@ -74,12 +74,12 @@
 - name: Render passwd/group into the 'users' overlay (from cluster_users + image base accounts)
   ansible.builtin.shell: |
     set -euo pipefail
-    ETCDIR=/var/lib/warewulf/overlays/users/rootfs/etc
+    ETCDIR=/srv/warewulf/overlays/users/rootfs/etc
     pre=$(md5sum "$ETCDIR/passwd" "$ETCDIR/group" 2>/dev/null || true)
     ./scripts/render-users-overlay.py \
       --base-passwd /srv/warewulf/chroots/{{ warewulf_image_name | default('rocky9') }}/rootfs/etc/passwd \
       --base-group  /srv/warewulf/chroots/{{ warewulf_image_name | default('rocky9') }}/rootfs/etc/group \
-      --out-dir     /var/lib/warewulf/overlays/users/rootfs
+      --out-dir     /srv/warewulf/overlays/users/rootfs
     post=$(md5sum "$ETCDIR/passwd" "$ETCDIR/group" 2>/dev/null || true)
     [ "$pre" != "$post" ] && echo CHANGED_RENDER || true
   args:
