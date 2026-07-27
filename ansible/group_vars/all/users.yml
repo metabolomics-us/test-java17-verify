@@ -10,6 +10,6 @@ cluster_users:
     pubkeys:
       - "ecdsa-sha2-nistp521 AAAAE2VjZHNhLXNoYTItbmlzdHA1MjEAAAAIbmlzdHA1MjEAAACFBABc2Qsb71d+0+US842I43y+0NZfTF0J0L5YOvbfwZpTAvKR+nCccUFp2D8atNi+c+pyafQT/LGkU1TdkA0/Z3CjSgAX2oU09ijw/tCkMyG+wBOueL+WDcxGkzaih6dYqm/QdZ2ySxkUeM9NgpR2DkMjAlep0yoH6T0hV56JaGTNzCl5vQ== diego@farnsworth"
       - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKVFmRd5+eQdna3ObEX6OQgqKuN8aKlorTbp3Y2aEOnQ Warewulf Cluster key"
-  - { name: wohlgemuth, uid: 1001, comment: "Gert", sudo: true, pubkeys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFVYNjFmiwaHvAqkRh7xu7QoM5V312aae1MPUntB6FIn berlinguyinca@gmail.com"] }
+  - { name: wohlgemuth, uid: 1001, comment: "Gert", sudo: true, pubkeys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFVYNjFmiwaHvAqkRh7xu7QoM5V312aae1MPUntB6FIn berlinguyinca@gmail.com", "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDBoDFcF4ESx8Y/AgmzKeckw3SaysOX0zD0vMf+KGD+zkAd7BKZDjMRfLUHc8vdkpV+A6w0DeOyAKaRBINio+ld1h75bb4OhUn6BOV29Sw5KBV/CIv7TnpWH6VEiGEFXZ3+kYqb3c4MXLV43WobHkYbLWsZBNky5JdAaLy6eiYoZ5mQWM/x3P7a9aE4+pURut/T9FM94ntiCfHEY+B9lMs/NzwtcOcs0XqoQJsmInk7KXJgHyu9tJbVCpr2txcmUAqb9o9jUV/Q+zRB508l4DcyK5XWyRWeH0sMueqz5B9ML+zlkgoAFOhNWpjr0ZaO8JMb7Q6IcMdl6XrdTVO5GnbnMZ0I6UmMN8U2JSb3RTzmK8LQX4U3jEHLPfRgdQO0mLUIdy91aK4Qrlp+bZnMqsz7b4tzzrNXdJ+Kbz5lfskzuf+Nika98/E3vXCkjs0u32PjAlxmtYWnzpCamZLDv+BcPuZs3OSZaclUko22xqPFtu7uXTyaqSYY3Bzbl2mtAWU= wohlgemuth@bender"] }
   - { name: jvogel, uid: 1002, comment: "Joe", pubkeys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO1zzWbZr6D9glmvngfl04i62vVHYwVHKeZpgvSeyd5M ECS050"] }
 
