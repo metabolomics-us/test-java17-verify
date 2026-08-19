@@ -75,3 +75,70 @@
   failed_when:
     - sacctmgr_addcluster.rc != 0
     - "'already exists' not in sacctmgr_addcluster.stdout"
+
+# ohpc-slurm-server installs straight to /usr/bin + /usr/lib64 — no Lmod modulefile
+# at all. That left `slurm` resolvable ONLY from CVMFS's spack tree (slurm/26-05-1-1),
+# so `module load slurm` silently grabbed a different wire protocol than this
+# cluster's local slurmctld ("Insane message length" errors). This modulefile is a
+# no-op — the local Slurm build is already on PATH by default — its only job is to
+# give `module load slurm` a local target so it stops falling through to CVMFS.
+- name: Local slurm modulefile dir (on shared /opt/ohpc/pub — reaches compute nodes too)
+  ansible.builtin.file:
+    path: /opt/ohpc/pub/modulefiles/slurm
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Local slurm modulefile (25.11.4 — matches the installed OpenHPC package)
+  ansible.builtin.copy:
+    content: |
+      #%Module1.0
+      proc ModulesHelp { } {
+        puts stderr "Local Slurm 25.11.4 (fiehnlab cluster, OpenHPC RPM)."
+        puts stderr "This is a no-op module: the OpenHPC package is already on PATH"
+        puts stderr "by default, no PATH changes needed. Loading it just marks the"
+        puts stderr "local build active instead of falling through to CVMFS's"
+        puts stderr "spack-built slurm, which talks a different wire protocol to"
+        puts stderr "this cluster's slurmctld."
+      }
+      module-whatis "Local Slurm 25.11.4 (fiehnlab cluster controller, OpenHPC RPM — already on PATH)"
+    dest: /opt/ohpc/pub/modulefiles/slurm/25.11.4
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Pin local slurm module as the Lmod default
+  ansible.builtin.copy:
+    content: |
+      #%Module1.0
+      set ModulesVersion "25.11.4"
+    dest: /opt/ohpc/pub/modulefiles/slurm/.version
+    owner: root
+    group: root
+    mode: "0644"
+
+# Mirrors hive's (UC Davis HPCCF) /etc/profile.d/modules.sh auto-load pattern, but
+# pointed at the LOCAL fiehnlab modules. Filename sorts after zz-cvmfs-modules.sh
+# (zzz > zz-) so MODULEPATH is fully set up (local dirs first, CVMFS appended) before
+# this runs. Skips root and skips inside Slurm job steps (SLURM_NODELIST set), same
+# guard hive's own modules.sh uses.
+- name: Modules autoload for non-root logins (profile.d — hive-style UX)
+  ansible.builtin.copy:
+    content: |
+      # Auto-load the local Slurm + OpenMPI modules on login, matching hive's UX.
+      # Guarded so this always resolves the local fiehnlab modules first — see
+      # zz-cvmfs-modules.sh (CVMFS is appended, not prepended, to MODULEPATH) and
+      # roles/head/tasks/slurm.yml (local slurm modulefile).
+      if [ -n "${SLURM_NODELIST:-}" ] || [ -n "${PBS_NODEFILE:-}" ]; then
+        return 2>/dev/null || exit 0
+      fi
+      if [ "$(id -u)" -ne 0 ] && command -v module >/dev/null 2>&1; then
+        module is-avail slurm    && ! module is-loaded slurm    && module load slurm
+        module is-avail gnu13    && ! module is-loaded gnu13    && module load gnu13
+        module is-avail openmpi5 && ! module is-loaded openmpi5 && module load openmpi5
+      fi
+    dest: /etc/profile.d/zzz-hpc-modules-autoload.sh
+    owner: root
+    group: root
+    mode: "0644"
