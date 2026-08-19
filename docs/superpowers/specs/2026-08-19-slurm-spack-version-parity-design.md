@@ -55,17 +55,25 @@ linking wall.
    into `/opt/spack`), independent of CVMFS's spack instance — this cluster
    must be able to build/rebuild without depending on campus HPCCF
    infrastructure being reachable.
-2. **`packages.yaml` external declarations** pin `pmix`, `munge`, `hwloc`,
-   `ucx`, and a MariaDB client library to OpenHPC's installed versions/paths,
-   so `spack install slurm@<version>` only builds Slurm itself.
+2. **`packages.yaml` external declarations** pin `pmix` (`pmix-ohpc`),
+   `hwloc` (`hwloc-ohpc`), `ucx` (`ucx-ohpc`), and a MariaDB client library
+   (`mariadb-connector-c-devel`) to OpenHPC's installed versions/paths — all
+   four confirmed to ship the headers/pkgconfig files Spack needs (verified
+   directly on the head, 2026-08-19). **`munge` is the one exception**: no
+   `munge-devel` package exists in any enabled repo (OpenHPC, EPEL, or base
+   — confirmed empty on all three). Spack builds its own `munge` **client
+   library** (not external) purely so Slurm has headers to link against; the
+   **running `munged` daemon stays exactly as OpenHPC installed it** — same
+   key, same socket, same package, untouched. Slurm's fresh munge client
+   talks to that same long-running daemon over munge's socket protocol,
+   which is designed to tolerate exactly this kind of cross-build interop.
 3. **Versioned install prefix**, e.g. `/opt/spack/opt/.../slurm-<version>-<hash>`,
    with a stable symlink (e.g. `/opt/spack-slurm/current`) that the modulefile
    and systemd units point at — so a version bump only moves the symlink
    forward, it doesn't require touching every consumer's path.
 4. **OpenHPC's `slurm-ohpc`/`slurm-slurmctld-ohpc`/`slurm-slurmdbd-ohpc`
    RPMs are uninstalled** on the head — they cannot coexist at the same
-   filesystem paths as a hand-built install. Munge itself is untouched
-   (same package, same key, same systemd unit); Slurm only links against it.
+   filesystem paths as a hand-built install.
 5. **Hand-written systemd units** for `slurmctld` and `slurmdbd`, adapted
    from Slurm's own `contrib/systemd/` templates in the upstream source tree
    (pulled from the Slurm source tarball at build time — not guessed),
@@ -122,16 +130,25 @@ only head node that exists (no staging environment).
   controller cutover and the compute-node image rollout need to happen close
   together in time, not stretched across a long window.
 
-## Open verification items (implementation-time, not blocking this design)
+## Open verification items
 
-- Whether OpenHPC's `pmix-ohpc`, `munge`, and MariaDB packages expose the
-  dev headers / pkgconfig files Spack needs to treat them as externals, or
-  whether `-devel` counterparts need to be installed alongside them.
+**Resolved during design (2026-08-19), verified directly on the head:**
+
+- `pmix-ohpc`, `hwloc-ohpc`, `ucx-ohpc` all ship headers already — clean
+  Spack externals, no `-devel` needed.
+- `mariadb-connector-c-devel` is available and installable — clean external.
+- `munge-devel` does not exist in any enabled repo (OpenHPC, EPEL, base all
+  checked, all empty). Resolution: Spack builds its own `munge` client
+  library (not external) purely to link against; the running `munged`
+  daemon is untouched (see Architecture #2 above).
+
+**Still open, implementation-time:**
+
 - The exact content of Slurm's `contrib/systemd/` unit templates for the
   target version (must be pulled from the actual Slurm source tarball, not
   guessed, to preserve `Type=notify`/watchdog/restart-policy behavior
   OpenHPC's own units had).
-- Confirming Spack's Slurm build accepts the external pmix/munge/hwloc/ucx
+- Confirming Spack's Slurm build accepts the external pmix/hwloc/ucx/mariadb
   versions currently installed without version-constraint conflicts.
 
 ## Out of scope for the first implementation pass
