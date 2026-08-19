@@ -98,7 +98,7 @@
     owner: root
     group: root
     mode: "0644"
-  notify: restart autofs
+  notify: Restart autofs
   tags: [head, cvmfs]
 
 - name: CVMFS setup (writes autofs map)
@@ -106,7 +106,7 @@
   changed_when: false
   tags: [head, cvmfs]
 
-- name: autofs enabled and started
+- name: Autofs enabled and started
   ansible.builtin.systemd:
     name: autofs
     state: started
@@ -119,6 +119,9 @@
     state: absent
   tags: [head, cvmfs]
 
+# The MODULEPATH assignment must stay one shell line; splitting it would inject
+# unwanted leading whitespace into the value.
+# yamllint disable rule:line-length
 - name: Module paths for hpc.ucdavis.edu CVMFS stack (profile.d — all login shells)
   ansible.builtin.copy:
     content: |
@@ -131,10 +134,18 @@
       # Filename is prefixed "zz-" so it sorts after lmod.sh: /etc/profile.d/*.sh runs
       # alphabetically, and lmod.sh unconditionally does `export MODULEPATH=...`,
       # which would otherwise clobber any MODULEPATH set before it ran.
+      #
+      # CVMFS paths are APPENDED, never prepended, so any locally installed module
+      # (e.g. slurm/25.11.4, see roles/head/tasks/slurm.yml) is found first by Lmod's
+      # "Find First Rule" on a name clash. Getting this backwards let `module load
+      # slurm` silently resolve to CVMFS's spack-built slurm/26-05-1-1 — a different
+      # wire protocol than this cluster's local slurmctld, causing "Insane message
+      # length" errors against the fiehnlab controller.
       if [ -d /cvmfs/hpc.ucdavis.edu ]; then
-        export MODULEPATH=/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/core:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/general:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/lang:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/system:/cvmfs/hpc.ucdavis.edu/sw/modulefiles:/cvmfs/hpc.ucdavis.edu/sw/conda/modulefiles${MODULEPATH:+:$MODULEPATH}
+        export MODULEPATH=${MODULEPATH:+$MODULEPATH:}/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/core:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/general:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/lang:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/system:/cvmfs/hpc.ucdavis.edu/sw/modulefiles:/cvmfs/hpc.ucdavis.edu/sw/conda/modulefiles
       fi
     dest: /etc/profile.d/zz-cvmfs-modules.sh
+# yamllint enable rule:line-length
     owner: root
     group: root
     mode: "0644"

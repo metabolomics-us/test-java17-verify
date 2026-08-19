@@ -33,7 +33,7 @@
     mode: "0644"
   when: ecr_account_id | length > 0
 
-- name: ecr-login helper
+- name: Ecr-login helper
   ansible.builtin.copy:
     src: ecr-login
     dest: /usr/local/bin/ecr-login

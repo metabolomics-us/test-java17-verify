@@ -3,7 +3,7 @@
 # One BeeGFS storage target per array in beegfs_mdadm_arrays. Each array uses WWN-based
 # /dev/disk/by-id paths (not /dev/sdX) so device-letter reshuffling across reboots can't corrupt
 # the array membership.
-- name: mdadm package present
+- name: Mdadm package present
   ansible.builtin.dnf:
     name: mdadm
     state: present
@@ -86,7 +86,7 @@
     state: mounted
   loop: "{{ beegfs_mdadm_arrays }}"
 
-- name: mdmonitor enabled (email/log alert on future degraded-array events)
+- name: Mdmonitor enabled (email/log alert on future degraded-array events)
   ansible.builtin.systemd:
     name: mdmonitor
     enabled: true

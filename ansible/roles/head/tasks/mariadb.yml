@@ -11,7 +11,7 @@
     src: slurmdbd-mariadb.cnf.j2
     dest: /etc/my.cnf.d/slurmdbd.cnf
     mode: "0644"
-  notify: restart mariadb
+  notify: Restart mariadb
 
 - name: MariaDB running
   ansible.builtin.systemd:

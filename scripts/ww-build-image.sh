@@ -229,6 +229,13 @@ else rm -f "${CHROOT}/etc/profile.d/cvmfs-modules.sh"; fi
 # Filename is prefixed "zz-" so it sorts after lmod.sh: /etc/profile.d/*.sh runs
 # alphabetically, and lmod.sh unconditionally does `export MODULEPATH=...`,
 # which would otherwise clobber any MODULEPATH set before it ran.
+#
+# CVMFS paths are APPENDED, never prepended, so any locally installed module
+# (e.g. slurm/25.11.4, shipped on shared /opt/ohpc/pub by the head's Ansible run —
+# see roles/head/tasks/slurm.yml) is found first by Lmod's "Find First Rule" on a
+# name clash. Getting this backwards let `module load slurm` silently resolve to
+# CVMFS's spack-built slurm/26-05-1-1 — a different wire protocol than this
+# cluster's local slurmctld, causing "Insane message length" errors.
 write /etc/profile.d/zz-cvmfs-modules.sh <<'EOF'
 # UC Davis HPCCF module stack via CVMFS (hpc.ucdavis.edu)
 # Spack modules: built for x86_64_v3 (AVX2) — head only; use conda/* on G7 compute nodes
@@ -236,7 +243,24 @@ write /etc/profile.d/zz-cvmfs-modules.sh <<'EOF'
 # (glibc 2.34), so e.g. spack's python fails with "GLIBC_2.35 not found" on
 # every node, head included. Use `module load conda/base/latest` instead.
 if [ -d /cvmfs/hpc.ucdavis.edu ]; then
-  export MODULEPATH=/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/core:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/general:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/lang:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/system:/cvmfs/hpc.ucdavis.edu/sw/modulefiles:/cvmfs/hpc.ucdavis.edu/sw/conda/modulefiles${MODULEPATH:+:$MODULEPATH}
+  export MODULEPATH=${MODULEPATH:+$MODULEPATH:}/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/core:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/general:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/lang:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/system:/cvmfs/hpc.ucdavis.edu/sw/modulefiles:/cvmfs/hpc.ucdavis.edu/sw/conda/modulefiles
+fi
+EOF
+
+# Mirrors hive's (UC Davis HPCCF) /etc/profile.d/modules.sh auto-load pattern, but
+# pointed at the LOCAL fiehnlab modules (see roles/head/tasks/slurm.yml, which ships
+# the local slurm modulefile on shared /opt/ohpc/pub). Filename sorts after
+# zz-cvmfs-modules.sh (zzz > zz-) so MODULEPATH is fully set up first. Skips root and
+# skips inside Slurm job steps, same guard hive's own modules.sh uses.
+write /etc/profile.d/zzz-hpc-modules-autoload.sh <<'EOF'
+# Auto-load the local Slurm + OpenMPI modules on login, matching hive's UX.
+if [ -n "${SLURM_NODELIST:-}" ] || [ -n "${PBS_NODEFILE:-}" ]; then
+  return 2>/dev/null || exit 0
+fi
+if [ "$(id -u)" -ne 0 ] && command -v module >/dev/null 2>&1; then
+  module is-avail slurm    && ! module is-loaded slurm    && module load slurm
+  module is-avail gnu13    && ! module is-loaded gnu13    && module load gnu13
+  module is-avail openmpi5 && ! module is-loaded openmpi5 && module load openmpi5
 fi
 EOF
 

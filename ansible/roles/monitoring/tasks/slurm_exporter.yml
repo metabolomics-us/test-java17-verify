@@ -22,7 +22,7 @@
     GOCACHE: /root/.cache/go-build
     GOFLAGS: -mod=mod
 
-- name: slurm-exporter systemd unit
+- name: Slurm-exporter systemd unit
   ansible.builtin.copy:
     dest: /etc/systemd/system/prometheus-slurm-exporter.service
     mode: "0644"
@@ -36,9 +36,9 @@
       Restart=on-failure
       [Install]
       WantedBy=multi-user.target
-  notify: restart slurm_exporter
+  notify: Restart slurm_exporter
 
-- name: slurm-exporter running
+- name: Slurm-exporter running
   ansible.builtin.systemd:
     name: prometheus-slurm-exporter
     daemon_reload: true

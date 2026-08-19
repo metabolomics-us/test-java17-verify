@@ -56,7 +56,8 @@
 
 - name: Passwordless sudo for privileged cluster users (sudo:true)
   ansible.builtin.copy:
-    content: "{{ cluster_users | default([]) | selectattr('sudo', 'defined') | selectattr('sudo') | map(attribute='name') | map('regex_replace', '^(.+)$', '\\1 ALL=(ALL) NOPASSWD: ALL') | join('\n') }}\n"
+    content: "{{ cluster_users | default([]) | selectattr('sudo', 'defined') | selectattr('sudo') \
+      | map(attribute='name') | map('regex_replace', '^(.+)$', '\\1 ALL=(ALL) NOPASSWD: ALL') | join('\n') }}\n"
     dest: /etc/sudoers.d/cluster-users
     owner: root
     group: root

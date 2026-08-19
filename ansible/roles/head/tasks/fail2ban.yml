@@ -11,7 +11,7 @@
   retries: 3
   delay: 5
 
-- name: fail2ban
+- name: Fail2ban
   ansible.builtin.dnf:
     name: fail2ban
     state: present
@@ -20,7 +20,7 @@
   retries: 3
   delay: 5
 
-- name: fail2ban sshd jail (reads the systemd journal)
+- name: Fail2ban sshd jail (reads the systemd journal)
   ansible.builtin.copy:
     dest: /etc/fail2ban/jail.d/sshd.local
     mode: "0644"
@@ -31,9 +31,9 @@
       maxretry = 4
       findtime = 10m
       bantime  = 1h
-  notify: restart fail2ban
+  notify: Restart fail2ban
 
-- name: fail2ban enabled + running
+- name: Fail2ban enabled + running
   ansible.builtin.systemd:
     name: fail2ban
     enabled: true

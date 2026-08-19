@@ -45,6 +45,14 @@ check "image built last"                     'wwctl image build rocky9' "$OUT"
 # regressions we must never reintroduce:
 check_not "no submission-only slurm client pkg" 'ohpc-slurm-client' "$OUT"
 check_not "image not populated via wwctl exec"  'wwctl (container|image) exec' "$OUT"
+check "compute image appends (not prepends) CVMFS to MODULEPATH" \
+  'MODULEPATH=\$\{MODULEPATH:\+\$MODULEPATH:\}/cvmfs/hpc\.ucdavis\.edu' "$OUT"
+check_not "compute image no longer prepends CVMFS ahead of MODULEPATH" \
+  'MODULEPATH=/cvmfs/hpc\.ucdavis\.edu.*\$\{MODULEPATH:\+:\$MODULEPATH\}' "$OUT"
+check "compute image ships the modules autoload profile.d script" \
+  '/etc/profile\.d/zzz-hpc-modules-autoload\.sh' "$OUT"
+check "compute image autoload script loads the local slurm module" \
+  'module load slurm' "$OUT"
 # build must come after syncuser
 [ "$(grep -n 'syncuser' "$OUT" | head -1 | cut -d: -f1)" -lt \
   "$(grep -n 'image build rocky9' "$OUT" | head -1 | cut -d: -f1)" ] \

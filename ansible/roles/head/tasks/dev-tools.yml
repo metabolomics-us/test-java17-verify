@@ -2,9 +2,15 @@
 # AI dev tools: Claude Code, OpenCode, Codex — installed globally on the head.
 # API keys are NOT managed here; set ANTHROPIC_API_KEY / OPENAI_API_KEY in
 # /root/.bashrc or /etc/environment after provisioning.
-- name: NodeSource LTS repo
-  ansible.builtin.shell: |
-    curl -fsSL https://rpm.nodesource.com/setup_lts.x | bash -
+- name: Fetch NodeSource LTS setup script
+  ansible.builtin.get_url:
+    url: https://rpm.nodesource.com/setup_lts.x
+    dest: /tmp/nodesource-setup-lts.sh
+    mode: "0755"
+  tags: [head, dev-tools]
+
+- name: Run NodeSource LTS setup script (adds the repo)
+  ansible.builtin.command: /tmp/nodesource-setup-lts.sh
   args:
     creates: /etc/yum.repos.d/nodesource-lts.repo
   tags: [head, dev-tools]

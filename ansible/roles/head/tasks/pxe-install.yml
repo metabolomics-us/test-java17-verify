@@ -30,14 +30,14 @@
     dest: /var/lib/tftpboot/rocky-install.ipxe
     mode: "0644"
 
-- name: install-assets HTTP service unit
+- name: Install-assets HTTP service unit
   ansible.builtin.template:
     src: install-assets-http.service.j2
     dest: /etc/systemd/system/install-assets-http.service
     mode: "0644"
-  notify: restart install-assets-http
+  notify: Restart install-assets-http
 
-- name: install-assets HTTP service enabled + running
+- name: Install-assets HTTP service enabled + running
   ansible.builtin.systemd:
     name: install-assets-http
     daemon_reload: true

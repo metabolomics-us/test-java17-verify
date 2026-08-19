@@ -7,7 +7,8 @@
   connection: local
   gather_facts: false
   tasks:
-    - ansible.builtin.import_tasks: _confirm.yml
+    - name: Confirm
+      ansible.builtin.import_tasks: _confirm.yml
 
 - name: Redundancy guard + drain (head)
   hosts: head

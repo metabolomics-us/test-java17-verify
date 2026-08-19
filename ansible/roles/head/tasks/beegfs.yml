@@ -40,7 +40,7 @@
     path: /etc/beegfs/beegfs-mgmtd.conf
     regexp: '^sysTargetOfflineTimeoutSecs\s*='
     line: "sysTargetOfflineTimeoutSecs = {{ beegfs_target_offline_timeout_secs }}"
-  notify: restart beegfs-mgmtd
+  notify: Restart beegfs-mgmtd
 
 - name: Set sysTargetOfflineTimeoutSecs on the head client conf (applies on next client restart/reboot)
   ansible.builtin.lineinfile:
@@ -60,7 +60,7 @@
     reload: true
     state: present
 
-- name: mgmtd running
+- name: Mgmtd running
   ansible.builtin.systemd:
     name: beegfs-mgmtd
     enabled: true
@@ -80,7 +80,7 @@
     mode: "0644"
   when: beegfs_storage_ready | bool
 
-- name: helperd + client running
+- name: Helperd + client running
   ansible.builtin.systemd:
     name: "{{ item }}"
     enabled: true
@@ -163,8 +163,9 @@
   # namespace isolation (Grafana, systemd-hostnamed, etc.) fail with status=226/NAMESPACE
   # when they try to clone the mount tree into a private namespace and encounter a
   # non-shared bind mount at /home, /scratch, or /opt/ohpc/pub. `mount --make-shared`
-  # sets MS_SHARED so the clone succeeds.
-  ansible.builtin.command: mount --make-shared "{{ item }}"
+  # sets MS_SHARED so the clone succeeds. No module equivalent: ansible.builtin.mount
+  # manages fstab entries, not propagation flags.
+  ansible.builtin.command: mount --make-shared "{{ item }}"  # noqa: command-instead-of-module
   loop: [/home, /scratch, /opt/ohpc/pub]
   changed_when: false
   when: beegfs_storage_ready | bool

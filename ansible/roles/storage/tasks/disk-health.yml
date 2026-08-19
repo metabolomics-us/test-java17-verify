@@ -1,5 +1,5 @@
 ---
-- name: smartmontools present
+- name: Smartmontools present
   ansible.builtin.dnf:
     name: smartmontools
     state: present
