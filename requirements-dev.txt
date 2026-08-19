@@ -1,0 +1,7 @@
+# Development-only dependencies (not needed on cluster nodes).
+#
+# ansible-lint: run by `make lint` and by scripts/test-all.sh (pre-merge gate).
+# Pinned to 6.12.2 — the newest release that still runs under Python 3.8;
+# 6.13+ requires Python 3.9 (functools.cache) and crashes on import.
+# Install: pip3 install --user -r requirements-dev.txt
+ansible-lint==6.12.2

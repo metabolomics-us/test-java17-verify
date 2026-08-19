@@ -27,7 +27,7 @@ say "ansible-lint"
 if command -v ansible-lint >/dev/null 2>&1; then
   ( cd ansible && ansible-lint ) || { echo "FAIL: ansible-lint"; fail=1; }
 else
-  echo "WARN: ansible-lint not installed — skipping (install: pip install ansible-lint)"
+  echo "WARN: ansible-lint not installed — skipping (install: pip3 install --user -r requirements-dev.txt)"
 fi
 
 [ "$fail" -eq 0 ] && echo -e "\nALL PASS" || { echo -e "\nFAILURES"; exit 1; }
