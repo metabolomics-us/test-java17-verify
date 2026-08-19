@@ -4,7 +4,7 @@
 # pinned IP before the rest of the play. nmstatectl carries checkpoint/rollback;
 # combined with the serial:1 storage play this can't drop both storage nodes at
 # once. The IP is unchanged (reservation), so the SSH control path survives.
-- name: nmstate present
+- name: Nmstate present
   ansible.builtin.dnf:
     name: nmstate
     state: present
@@ -53,7 +53,7 @@
     src: chrony-client.conf.j2
     dest: /etc/chrony.conf
     mode: "0644"
-  notify: restart chronyd
+  notify: Restart chronyd
 
 - name: BeeGFS repo
   ansible.builtin.get_url:
@@ -165,7 +165,7 @@
     reload: true
     state: present
 
-- name: meta + storage running
+- name: Meta + storage running
   ansible.builtin.systemd:
     name: "{{ item }}"
     enabled: true
@@ -220,7 +220,7 @@
     mode: "0644"
   when: beegfs_storage_ready | bool
 
-- name: helperd + client running
+- name: Helperd + client running
   ansible.builtin.systemd:
     name: "{{ item }}"
     enabled: true

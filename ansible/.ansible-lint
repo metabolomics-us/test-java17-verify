@@ -3,6 +3,14 @@
 profile: basic
 exclude_paths:
   - .git/
+# _confirm.yml is an importable task-list fragment (no `hosts:` key), not a
+# standalone playbook — imported via import_tasks by every destructive playbook.
+# Without this, ansible-lint's file-type heuristic guesses "playbook" and
+# syntax-check fails on task-only content like ansible.builtin.assert. NOTE:
+# scoped to this one file, not playbooks/_*.yml — _test-guard.yml shares the
+# underscore prefix but IS a real playbook (has hosts/gather_facts/tasks).
+kinds:
+  - tasks: "**/playbooks/_confirm.yml"
 skip_list:
   - var-naming[no-role-prefix]   # shared cluster_* vars are intentionally global
   - command-instead-of-shell     # wwctl/ipmitool wrappers need shell semantics

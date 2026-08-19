@@ -98,12 +98,13 @@
       Match Address {{ cluster_fabric_cidr }}
           PasswordAuthentication yes
           PermitRootLogin prohibit-password
-  notify: reload sshd
+  notify: Reload sshd
 
 # ---- node_exporter (Prometheus node metrics) — upstream static binary (no rpm in repos) ----
 - name: Download node_exporter static binary
   ansible.builtin.get_url:
-    url: "https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}/node_exporter-{{ node_exporter_version }}.linux-amd64.tar.gz"
+    url: "https://github.com/prometheus/node_exporter/releases/download/\
+      v{{ node_exporter_version }}/node_exporter-{{ node_exporter_version }}.linux-amd64.tar.gz"
     dest: "/tmp/node_exporter-{{ node_exporter_version }}.tar.gz"
     mode: "0644"
   register: node_exporter_dl
@@ -119,13 +120,13 @@
     extra_opts: ["--strip-components=1", "--wildcards", "*/node_exporter"]
     creates: /usr/local/bin/node_exporter
 
-- name: node_exporter textfile collector dir
+- name: Node_exporter textfile collector dir
   ansible.builtin.file:
     path: "{{ node_exporter_textfile_dir }}"
     state: directory
     mode: "0755"
 
-- name: node_exporter systemd unit
+- name: Node_exporter systemd unit
   ansible.builtin.copy:
     dest: /etc/systemd/system/node_exporter.service
     mode: "0644"
@@ -140,9 +141,9 @@
       User=root
       [Install]
       WantedBy=multi-user.target
-  notify: restart node_exporter
+  notify: Restart node_exporter
 
-- name: node_exporter running
+- name: Node_exporter running
   ansible.builtin.systemd:
     name: node_exporter
     daemon_reload: true

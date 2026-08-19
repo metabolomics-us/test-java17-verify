@@ -98,7 +98,7 @@
     owner: root
     group: root
     mode: "0644"
-  notify: restart autofs
+  notify: Restart autofs
   tags: [head, cvmfs]
 
 - name: CVMFS setup (writes autofs map)
@@ -106,7 +106,7 @@
   changed_when: false
   tags: [head, cvmfs]
 
-- name: autofs enabled and started
+- name: Autofs enabled and started
   ansible.builtin.systemd:
     name: autofs
     state: started
@@ -119,6 +119,9 @@
     state: absent
   tags: [head, cvmfs]
 
+# The MODULEPATH assignment must stay one shell line; splitting it would inject
+# unwanted leading whitespace into the value.
+# yamllint disable rule:line-length
 - name: Module paths for hpc.ucdavis.edu CVMFS stack (profile.d — all login shells)
   ansible.builtin.copy:
     content: |
@@ -142,6 +145,7 @@
         export MODULEPATH=${MODULEPATH:+$MODULEPATH:}/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/core:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/general:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/main/linux-ubuntu22.04-x86_64_v3/lang:/cvmfs/hpc.ucdavis.edu/sw/spack/modulefiles/system:/cvmfs/hpc.ucdavis.edu/sw/modulefiles:/cvmfs/hpc.ucdavis.edu/sw/conda/modulefiles
       fi
     dest: /etc/profile.d/zz-cvmfs-modules.sh
+# yamllint enable rule:line-length
     owner: root
     group: root
     mode: "0644"

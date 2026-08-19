@@ -4,7 +4,7 @@
     src: chrony-server.conf.j2
     dest: /etc/chrony.conf
     mode: "0644"
-  notify: restart chronyd
+  notify: Restart chronyd
 
 - name: Chrony enabled
   ansible.builtin.systemd:

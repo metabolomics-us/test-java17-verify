@@ -44,24 +44,24 @@
     mode: "0755"
   loop: [/var/spool/slurmctld, /var/log/slurm]
 
-- name: slurm.conf / cgroup.conf / job_container.conf
+- name: Slurm.conf / cgroup.conf / job_container.conf
   ansible.builtin.template:
     src: "{{ item }}.j2"
     dest: "/etc/slurm/{{ item }}"
     mode: "0644"
   loop: [slurm.conf, cgroup.conf, job_container.conf]
-  notify: restart slurmctld
+  notify: Restart slurmctld
 
-- name: slurmdbd.conf (0600, owner slurm — slurmdbd refuses otherwise)
+- name: Slurmdbd.conf (0600, owner slurm — slurmdbd refuses otherwise)
   ansible.builtin.template:
     src: slurmdbd.conf.j2
     dest: /etc/slurm/slurmdbd.conf
     owner: slurm
     group: slurm
     mode: "0600"
-  notify: restart slurmdbd
+  notify: Restart slurmdbd
 
-- name: slurmdbd then slurmctld running
+- name: Slurmdbd then slurmctld running
   ansible.builtin.systemd:
     name: "{{ item }}"
     enabled: true

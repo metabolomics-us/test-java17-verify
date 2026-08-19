@@ -4,7 +4,7 @@
     name: [warewulf-ohpc, dnsmasq, ipxe-bootimgs]
     state: present
 
-- name: warewulf.conf (Warewulf's own dhcp/tftp disabled — dnsmasq handles PXE)
+- name: Warewulf.conf (Warewulf's own dhcp/tftp disabled — dnsmasq handles PXE)
   ansible.builtin.template:
     src: warewulf.conf.j2
     dest: /etc/warewulf/warewulf.conf
@@ -54,12 +54,12 @@
     remote_src: true
     mode: "0644"
 
-- name: dnsmasq proxyDHCP config (coexists with the {{ cluster_gateway }} DHCP server)
+- name: "Dnsmasq proxyDHCP config, coexisting with DHCP server {{ cluster_gateway }}"
   ansible.builtin.template:
     src: dnsmasq-proxy.conf.j2
     dest: /etc/dnsmasq.d/warewulf-proxy.conf
     mode: "0644"
-  notify: restart dnsmasq
+  notify: Restart dnsmasq
 
 - name: Stage-2 iPXE chain script for BIOS nodes under proxyDHCP
   # No notify: dnsmasq serves TFTP files live from disk, so a changed script is
@@ -69,7 +69,7 @@
     dest: /var/lib/tftpboot/warewulf-stage2.ipxe
     mode: "0644"
 
-- name: warewulfd running
+- name: Warewulfd running
   ansible.builtin.systemd:
     name: warewulfd
     enabled: true
@@ -86,7 +86,7 @@
     path: "/etc/dnsmasq.d/{{ item }}"
     state: absent
   loop: [ww4-hosts.conf, ww4-listen.conf]
-  notify: restart dnsmasq
+  notify: Restart dnsmasq
 
 - name: Remove orphaned warewulf-chain.ipxe (remnant of an unpersisted live PXE fix)
   # Created manually during the gPXE live-debug session; not managed by wwctl or Ansible.
@@ -94,7 +94,7 @@
     path: /var/lib/tftpboot/warewulf-chain.ipxe
     state: absent
 
-- name: dnsmasq + warewulfd enabled and running (survive head reboot)
+- name: Dnsmasq + warewulfd enabled and running (survive head reboot)
   ansible.builtin.systemd:
     name: "{{ item }}"
     enabled: true

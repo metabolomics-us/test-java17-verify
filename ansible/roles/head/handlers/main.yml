@@ -1,20 +1,20 @@
 ---
-- name: restart chronyd
+- name: Restart chronyd
   ansible.builtin.systemd: { name: chronyd, state: restarted }
-- name: restart slurmctld
+- name: Restart slurmctld
   ansible.builtin.systemd: { name: slurmctld, state: restarted }
-- name: restart slurmdbd
+- name: Restart slurmdbd
   ansible.builtin.systemd: { name: slurmdbd, state: restarted }
-- name: restart mariadb
+- name: Restart mariadb
   ansible.builtin.systemd: { name: mariadb, state: restarted }
-- name: restart dnsmasq
+- name: Restart dnsmasq
   ansible.builtin.systemd: { name: dnsmasq, state: restarted }
-- name: restart install-assets-http
+- name: Restart install-assets-http
   # daemon_reload handled by the "enabled + running" task; handler only restarts on unit change.
   ansible.builtin.systemd: { name: install-assets-http, state: restarted }
-- name: restart beegfs-mgmtd
+- name: Restart beegfs-mgmtd
   ansible.builtin.systemd: { name: beegfs-mgmtd, state: restarted }
-- name: restart fail2ban
+- name: Restart fail2ban
   ansible.builtin.systemd: { name: fail2ban, state: restarted }
-- name: restart autofs
+- name: Restart autofs
   ansible.builtin.systemd: { name: autofs, state: restarted }

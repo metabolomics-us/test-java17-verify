@@ -19,7 +19,7 @@
         that: storage_10g_mac is defined
         fail_msg: "{{ inventory_hostname }} is missing storage_10g_mac in inventory/hosts.ini"
   tasks:
-    - name: Render {{ inventory_hostname }} kickstart (MAC-named)
+    - name: "Render kickstart (MAC-named) for {{ inventory_hostname }}"
       ansible.builtin.template:
         src: "{{ playbook_dir }}/../provision/kickstart/storage-node.ks.j2"
         dest: "/srv/provision/ks/{{ storage_10g_mac | replace(':', '-') }}.ks"

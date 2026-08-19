@@ -11,11 +11,11 @@
     mode: "0640"
     no_extra_spaces: true
   loop:
-    - { s: server,   o: http_addr,      v: "{{ grafana_bind_addr }}" }
-    - { s: server,   o: http_port,      v: "{{ grafana_port }}" }
+    - { s: server, o: http_addr, v: "{{ grafana_bind_addr }}" }
+    - { s: server, o: http_port, v: "{{ grafana_port }}" }
     - { s: security, o: admin_password, v: "{{ vault_grafana_admin_password }}" }
   no_log: true
-  notify: restart grafana
+  notify: Restart grafana
 
 - name: Grafana dashboards dir
   ansible.builtin.file:
@@ -33,14 +33,14 @@
   loop:
     - { src: grafana-datasource.yml.j2, dest: /etc/grafana/provisioning/datasources/prometheus.yml }
     - { src: grafana-dashboards.yml.j2, dest: /etc/grafana/provisioning/dashboards/cluster.yml }
-  notify: restart grafana
+  notify: Restart grafana
 
 - name: Bundled BeeGFS dashboard
   ansible.builtin.copy:
     src: beegfs-dashboard.json
     dest: /var/lib/grafana/dashboards/beegfs-dashboard.json
     mode: "0644"
-  notify: restart grafana
+  notify: Restart grafana
 
 - name: Best-effort fetch community dashboards (Node Exporter Full 1860, Slurm 4323)
   ansible.builtin.get_url:
@@ -59,13 +59,10 @@
     replace: 'prometheus'
   loop: [1860, 4323]
   failed_when: false
-  notify: restart grafana
+  notify: Restart grafana
 
 - name: Check if Grafana is currently active
-  ansible.builtin.command: systemctl is-active grafana-server
-  register: grafana_active
-  changed_when: false
-  failed_when: false
+  ansible.builtin.service_facts:
 
 - name: Remove orphaned Grafana SQLite WAL files (safe when not active)
   # An unclean kill (e.g. systemd restart loop during a namespace failure) leaves
@@ -77,7 +74,8 @@
   loop:
     - /var/lib/grafana/grafana.db-wal
     - /var/lib/grafana/grafana.db-shm
-  when: grafana_active.stdout != 'active'
+  when: ansible_facts.services['grafana-server.service'] is not defined or
+        ansible_facts.services['grafana-server.service'].state != 'running'
 
 - name: Grafana systemd drop-in dir
   ansible.builtin.file:
@@ -92,7 +90,7 @@
     dest: /etc/systemd/system/grafana-server.service.d/timeout.conf
     content: "[Service]\nTimeoutStartSec=300\n"
     mode: "0644"
-  notify: reload systemd daemon
+  notify: Reload systemd daemon
 
 - name: Grafana running
   ansible.builtin.systemd:

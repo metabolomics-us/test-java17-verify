@@ -15,7 +15,7 @@
       delegate_to: "{{ groups['head'][0] }}"
       run_once: true
 
-    - name: "Render kickstart for {{ inventory_hostname }} ({{ storage_10g_mac }})"
+    - name: "Render kickstart for {{ inventory_hostname }}"
       ansible.builtin.template:
         src: "{{ playbook_dir }}/../../provision/kickstart/storage-node.ks.j2"
         dest: "/srv/provision/ks/{{ storage_10g_mac | replace(':', '-') }}.ks"

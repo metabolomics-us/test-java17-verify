@@ -1,9 +1,9 @@
 ---
-- name: restart prometheus
+- name: Restart prometheus
   ansible.builtin.systemd: { name: prometheus, state: restarted }
-- name: restart grafana
+- name: Restart grafana
   ansible.builtin.systemd: { name: grafana-server, state: restarted }
-- name: restart slurm_exporter
+- name: Restart slurm_exporter
   ansible.builtin.systemd: { name: prometheus-slurm-exporter, state: restarted }
-- name: reload systemd daemon
+- name: Reload systemd daemon
   ansible.builtin.systemd: { daemon_reload: true }

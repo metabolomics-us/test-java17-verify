@@ -9,7 +9,8 @@
   connection: local
   gather_facts: false
   tasks:
-    - ansible.builtin.import_tasks: _confirm.yml
+    - name: Confirm
+      ansible.builtin.import_tasks: _confirm.yml
 
 - name: Register + schedule the node (head)
   hosts: head
@@ -18,7 +19,10 @@
     - name: Assert the node has a usable PXE MAC in macs.csv
       ansible.builtin.command:
         cmd: >-
-          python3 -c "import csv,sys; rows=[r for r in csv.DictReader(open('{{ cluster_repo_dir | default('/root/cluster') }}/inventory/macs.csv')) if r['node']=='{{ node }}' and r['proposed_provisioning']=='yes' and r['pxe_mac']]; sys.exit(0 if rows else 1)"
+          python3 -c "import csv,sys;
+          rows=[r for r in csv.DictReader(open('{{ cluster_repo_dir | default('/root/cluster') }}/inventory/macs.csv'))
+          if r['node']=='{{ node }}' and r['proposed_provisioning']=='yes' and r['pxe_mac']];
+          sys.exit(0 if rows else 1)"
       register: macrow
       changed_when: false
       failed_when: macrow.rc != 0
@@ -50,18 +54,18 @@
   tasks:
     - name: One-time PXE boot + power on via IPMI
       ansible.builtin.command: >-
-        ipmitool -I lanplus -H {{ bmc }} -U {{ lookup('env','IPMI_USER') }} -E chassis bootdev pxe
+        ipmitool -I lanplus -H {{ bmc }} -U {{ lookup('env', 'IPMI_USER') }} -E chassis bootdev pxe
       delegate_to: localhost
       environment:
-        IPMI_PASSWORD: "{{ lookup('env','IPMI_PASSWORD') }}"
+        IPMI_PASSWORD: "{{ lookup('env', 'IPMI_PASSWORD') }}"
       changed_when: true
 
     - name: Power on
       ansible.builtin.command: >-
-        ipmitool -I lanplus -H {{ bmc }} -U {{ lookup('env','IPMI_USER') }} -E chassis power on
+        ipmitool -I lanplus -H {{ bmc }} -U {{ lookup('env', 'IPMI_USER') }} -E chassis power on
       delegate_to: localhost
       environment:
-        IPMI_PASSWORD: "{{ lookup('env','IPMI_PASSWORD') }}"
+        IPMI_PASSWORD: "{{ lookup('env', 'IPMI_PASSWORD') }}"
       changed_when: true
 
     - name: Wait for the node to register as idle in Slurm

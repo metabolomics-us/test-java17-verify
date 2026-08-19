@@ -14,7 +14,7 @@
           - (head_ip | default('')) | length > 0
         fail_msg: "Fill cluster_gateway / cluster_dns / head_ip in group_vars/all/main.yml (preflight)."
 
-    - name: inventory/macs.csv present in the checkout
+    - name: Inventory/macs.csv present in the checkout
       ansible.builtin.stat:
         path: "{{ playbook_dir }}/../../inventory/macs.csv"
       register: macs
@@ -54,7 +54,7 @@
     - name: Write SSH client config to use cluster key for all nodes
       ansible.builtin.blockinfile:
         path: /root/.ssh/config
-        create: yes
+        create: true
         mode: "0600"
         marker: "# {mark} ANSIBLE MANAGED — cluster key bootstrap"
         block: |

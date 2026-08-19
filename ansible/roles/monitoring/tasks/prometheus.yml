@@ -14,8 +14,11 @@
     dest: /etc/prometheus/prometheus.yml
     mode: "0644"
     validate: "/usr/bin/promtool check config %s"
-  notify: restart prometheus
+  notify: Restart prometheus
 
+# ExecStart must stay one line; systemd's own backslash continuation would inject
+# unwanted leading whitespace into the value.
+# yamllint disable rule:line-length
 - name: Prometheus ExecStart override (retention, localhost bind, paths)
   ansible.builtin.copy:
     dest: /etc/systemd/system/prometheus.service.d/override.conf
@@ -24,7 +27,8 @@
       [Service]
       ExecStart=
       ExecStart=/usr/bin/prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path={{ prometheus_tsdb_path }} --storage.tsdb.retention.time={{ prometheus_retention }} --web.listen-address=127.0.0.1:{{ prometheus_port }} --web.console.templates=/etc/prometheus/consoles --web.console.libraries=/etc/prometheus/console_libraries
-  notify: restart prometheus
+  notify: Restart prometheus
+# yamllint enable rule:line-length
 
 - name: Prometheus running
   ansible.builtin.systemd:
