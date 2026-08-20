@@ -129,6 +129,37 @@ Confirms standard FHS layout at `prefix: /usr`
 (`/usr/include/mysql/mysql.h`, `/usr/lib64/libmariadb.so`,
 `/usr/lib64/pkgconfig/libmariadb.pc`).
 
+### Where `mariadb@10.5.29` in packages.yaml actually comes from
+
+This is worth spelling out explicitly since it's easy to misread: the
+version string `10.5.29` does **not** describe the `mariadb-connector-c`
+client library that Slurm actually links against at runtime
+(that's `mariadb-connector-c-3.2.6-1.el9_0`, a completely different,
+unrelated version scheme — connector-c versions and MariaDB
+server/distribution versions are numbered independently upstream). It's
+the version of the **`mariadb`/`mariadb-server` RPM installed on the head
+node**, confirmed via:
+
+```bash
+$ rpm -q mariadb mariadb-server
+mariadb-10.5.29-3.el9_7.x86_64
+mariadb-server-10.5.29-3.el9_7.x86_64
+```
+
+Since Spack's `slurm` package depends on a package literally named
+`mariadb` (§3 above — not `mariadb-c-client`), and Spack externals don't
+require the declared version to match any of the package's own known
+`version()` entries, `10.5.29` was used as the external's version tag
+because it's the most defensible, directly-verifiable "what MariaDB is
+this host running" string available — it's what `rpm -q mariadb` reports,
+even though the actual bytes Slurm's plugins link against
+(`libmariadb.so.3`) come from the separately-versioned connector-c package
+in §"MariaDB client prerequisite" above. **If the head's MariaDB is ever
+patched/upgraded, re-run `rpm -q mariadb` and update this version string
+to match** — do not assume it tracks connector-c's version, and do not
+assume the two will always move in lockstep (they are packaged and
+versioned independently upstream).
+
 ### Other missing OS prerequisites
 
 `patch` and `bzip2` were **both completely absent** from the head node
@@ -221,6 +252,27 @@ pmix/hwloc/ucx path the brief anticipated):
    for elsewhere too** — any OpenHPC-external package whose `.pc` file has
    `Requires.private` on a system-RPM-only library could hit the same
    issue.
+
+   **Risk / blast radius — read before Task 3 automates this:** this is a
+   blunt fix. It exposes `/usr/lib64/pkgconfig` — i.e. every system-RPM
+   `.pc` file on the head, not just `libxml-2.0.pc` — to every package in
+   the entire build DAG, not just `hwloc`. That means any other Spack
+   package whose `configure`/`cmake` probes pkg-config for a library that
+   *both* the system RPMs and Spack happen to provide (zlib, openssl,
+   sqlite, ncurses, etc. are common candidates) could silently pick up the
+   system copy instead of the Spack-managed one, undermining exactly the
+   version-pinned reproducibility the external-declaration approach in
+   this file exists to protect. In this investigation no such silent
+   substitution was observed or specifically checked for (the visible
+   evidence was OpenMPI/hwloc; no exhaustive audit of every other
+   `Requires:`/`Requires.private:` resolution in the DAG was done). A
+   narrower fix worth trying before Task 3 encodes this into ansible: scope
+   the exposure to just `hwloc`'s own build context via Spack's
+   `packages.yaml` `hwloc: ... extra_attributes: environment: ...` /
+   per-package `PKG_CONFIG_PATH` prepend if Spack 0.23 supports it for
+   externals (not verified here — flagging as a follow-up, not a blocker),
+   or patch `hwloc.pc`'s `Requires.private` line out entirely for this one
+   external declaration rather than widening the search path globally.
 
 Neither of these touches or invalidates the pmix/hwloc/ucx/mariadb external
 resolution, which was independently confirmed clean via `spack spec -l`
