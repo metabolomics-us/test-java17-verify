@@ -35,6 +35,17 @@ TmpFS=/localscratch
 # Accounting (spec: slurmdbd day one)
 AccountingStorageType=accounting_storage/slurmdbd
 AccountingStorageHost=kvm-node-12
+# NOT a typo for AuthInfo above: slurmctld/sacctmgr's persistent connection to
+# slurmdbd (REQUEST_PERSIST_INIT) authenticates via a SEPARATE codepath
+# (SLURM_GLOBAL_AUTH_KEY -- see src/common/slurm_protocol_api.c's
+# _global_auth_key()) that reads AccountingStoragePass, not AuthInfo. Without
+# this, that codepath gets a NULL auth_info and falls back to munge's
+# compiled-in default socket -- which for a Spack build lives deep in the
+# install prefix and is too long for a Unix domain socket (>108 bytes),
+# so slurmctld can never register with slurmdbd and sacctmgr can never
+# reach it either. Confirmed via source (src/plugins/auth/munge/auth_munge.c)
+# against the actual Spack build tree on kvm-node-12, not from memory.
+AccountingStoragePass=socket=/var/run/munge/munge.socket.2
 JobAcctGatherFrequency=30
 
 SlurmctldLogFile=/var/log/slurm/slurmctld.log

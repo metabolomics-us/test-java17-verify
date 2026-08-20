@@ -57,6 +57,11 @@ DBDCONF="$ROOT/ansible/roles/head/templates/slurmdbd.conf.j2"
 [ -f "$DBDCONF" ] || { echo "FAIL: $DBDCONF missing"; exit 1; }
 check "slurmdbd.conf carries its own AuthInfo (a separate file from slurm.conf -- slurm.conf's AuthInfo fix from PR #117 doesn't cover this one; confirmed live: slurmdbd failed to create a MUNGE credential without it)" \
   '^AuthInfo=socket=/var/run/munge/munge\.socket\.2' "$DBDCONF"
+
+SLURMCONF="$ROOT/ansible/roles/head/templates/slurm.conf.j2"
+[ -f "$SLURMCONF" ] || { echo "FAIL: $SLURMCONF missing"; exit 1; }
+check "slurm.conf sets AccountingStoragePass -- neither AuthInfo (PR #117) nor slurmdbd.conf's own AuthInfo cover slurmctld/sacctmgr's persist connection to slurmdbd, which authenticates via a distinct SLURM_GLOBAL_AUTH_KEY codepath (src/common/slurm_protocol_api.c's _global_auth_key()) that reads AccountingStoragePass specifically; confirmed against the actual Slurm 26.05.1 source tree and verified live against kvm-node-12 (sacctmgr succeeded only once this was added)" \
+  '^AccountingStoragePass=socket=/var/run/munge/munge\.socket\.2' "$SLURMCONF"
 check "slurmdbd unit ExecStart uses the Spack prefix variable" \
   'ExecStart=\{\{ slurm_spack_prefix \}\}/sbin/slurmdbd' "$DBD"
 # NOTE: upstream etc/slurmdbd.service.in (Slurm 26.05.1, verbatim per
