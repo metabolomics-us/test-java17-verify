@@ -131,7 +131,7 @@ check "runs ldd against the built Slurm binaries before touching any live daemon
 check "fails the play if ldd reports an unresolved (not found) shared library symbol" \
   "'not found' in cutover_ldd\.stdout" "$CUTOVER"
 check "does a config-parse dry-run of the new slurmctld before any daemon is stopped" \
-  'slurmctld -D -f /root/slurm-spack-cutover-dryrun\.conf' "$CUTOVER"
+  'slurmctld -D -f /tmp/slurm-spack-cutover-dryrun\.conf' "$CUTOVER"
 check "fails the play if the config-parse dry-run exits with an unexpected (non-timeout) status" \
   'cutover_config_parse_dryrun\.rc not in \[0, ?124\]' "$CUTOVER"
 check "isolates the dry-run's controller port from the still-running old slurmctld (avoids a guaranteed port-bind failure on every real run)" \
