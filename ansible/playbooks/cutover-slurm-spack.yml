@@ -98,18 +98,49 @@
     # play; rc 124 (still running -- no fast fatal exit) is treated the
     # same as rc 0. The scratch files are always removed afterward
     # (`always:`), whether the dry-run passes or fails.
+    #
+    # Scratch paths live under a freshly-minted /tmp directory, NOT /root:
+    # slurmctld starts as root but immediately drops privileges to
+    # SlurmUser (slurm) before touching its StateSaveLocation/log/pid
+    # paths, and /root is 0550 root:root -- the slurm user has no
+    # traversal permission into it at all, regardless of any
+    # ownership/mode set on a subdirectory beneath it. That fails the
+    # dry-run with "Unable to stat state save loc: ... Permission denied"
+    # unconditionally, indistinguishable from a genuine parse failure.
+    #
+    # The scratch dir itself is created via `ansible.builtin.tempfile`
+    # (mktemp-equivalent -- unpredictable suffix) rather than a fixed
+    # name directly under /tmp: fixed, predictable names in
+    # world-writable /tmp are a classic symlink-race vector (another
+    # local user could pre-create the path as a symlink before this play
+    # runs). Its mode is loosened to 0711 (execute-only for
+    # group/other -- traversal without listing) so the slurm user can
+    # reach the state subdirectory beneath it, which stays owned by
+    # slurm:slurm at 0700 same as before.
     - name: Config-parse dry-run of the new slurmctld against an isolated copy of slurm.conf
       block:
+        - name: Create an unpredictable scratch directory for the dry-run
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: slurm-spack-cutover-dryrun-
+          register: cutover_dryrun_tempdir
+
+        - name: Allow traversal (not listing) into the scratch directory for the slurm user
+          ansible.builtin.file:
+            path: "{{ cutover_dryrun_tempdir.path }}"
+            state: directory
+            mode: "0711"
+
         - name: Copy the live slurm.conf to a scratch path for the dry-run
           ansible.builtin.copy:
             src: /etc/slurm/slurm.conf
-            dest: /root/slurm-spack-cutover-dryrun.conf
+            dest: "{{ cutover_dryrun_tempdir.path }}/slurm.conf"
             remote_src: true
             mode: "0644"
 
         - name: Ensure a scratch StateSaveLocation for the dry-run (never the real one)
           ansible.builtin.file:
-            path: /root/slurm-spack-cutover-dryrun-state
+            path: "{{ cutover_dryrun_tempdir.path }}/state"
             state: directory
             owner: slurm
             group: slurm
@@ -129,31 +160,27 @@
         # running old controller's.
         - name: Point the scratch copy at isolated port/state/pid/log paths
           ansible.builtin.lineinfile:
-            path: /root/slurm-spack-cutover-dryrun.conf
+            path: "{{ cutover_dryrun_tempdir.path }}/slurm.conf"
             regexp: "^{{ item.key }}="
             line: "{{ item.key }}={{ item.value }}"
           loop:
             - { key: SlurmctldPort, value: "16817" }
-            - { key: StateSaveLocation, value: /root/slurm-spack-cutover-dryrun-state }
-            - { key: SlurmctldPidFile, value: /root/slurm-spack-cutover-dryrun.pid }
-            - { key: SlurmctldLogFile, value: /root/slurm-spack-cutover-dryrun.log }
+            - { key: StateSaveLocation, value: "{{ cutover_dryrun_tempdir.path }}/state" }
+            - { key: SlurmctldPidFile, value: "{{ cutover_dryrun_tempdir.path }}/slurmctld.pid" }
+            - { key: SlurmctldLogFile, value: "{{ cutover_dryrun_tempdir.path }}/slurmctld.log" }
 
         - name: Run the config-parse dry-run against the isolated scratch copy
           ansible.builtin.command:
-            cmd: timeout 5 {{ slurm_spack_prefix }}/sbin/slurmctld -D -f /root/slurm-spack-cutover-dryrun.conf
+            cmd: "timeout 5 {{ slurm_spack_prefix }}/sbin/slurmctld -D -f {{ cutover_dryrun_tempdir.path }}/slurm.conf"
           register: cutover_config_parse_dryrun
           changed_when: false
           failed_when: cutover_config_parse_dryrun.rc not in [0, 124]
       always:
-        - name: Clean up the config-parse dry-run scratch files
+        - name: Clean up the config-parse dry-run scratch directory
           ansible.builtin.file:
-            path: "{{ item }}"
+            path: "{{ cutover_dryrun_tempdir.path }}"
             state: absent
-          loop:
-            - /root/slurm-spack-cutover-dryrun.conf
-            - /root/slurm-spack-cutover-dryrun-state
-            - /root/slurm-spack-cutover-dryrun.pid
-            - /root/slurm-spack-cutover-dryrun.log
+          when: cutover_dryrun_tempdir.path is defined
 
     - name: Backup the accounting database before touching anything
       ansible.builtin.shell: >
