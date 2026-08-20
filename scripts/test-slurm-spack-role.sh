@@ -70,4 +70,24 @@ check "main.yml imports the new stage task" \
 check "group_vars pins the target Slurm version in dash form (26-05-1-1, matching the real upstream tag slurm-26-05-1-1)" \
   'slurm_spack_version: "26-05-1-1"' "$ROOT/ansible/group_vars/all/main.yml"
 
+# ---- Cutover playbook (Task 4) ----
+CUTOVER="$ROOT/ansible/playbooks/cutover-slurm-spack.yml"
+[ -f "$CUTOVER" ] || { echo "FAIL: $CUTOVER missing"; exit 1; }
+check "requires explicit confirmation" \
+  "confirm | default\('') == 'yes'" "$CUTOVER"
+check "backs up the accounting DB before touching anything" \
+  'mysqldump' "$CUTOVER"
+check "stops the old slurmdbd/slurmctld before removing packages" \
+  'state: stopped' "$CUTOVER"
+check "removes the OpenHPC slurm packages (not the whole ohpc-base stack)" \
+  'ohpc-slurm-server' "$CUTOVER"
+check_not "does not remove openmpi (must stay OpenHPC-managed)" \
+  'name:.*openmpi5-pmix-gnu13-ohpc\s*$.*state:\s*absent' "$CUTOVER"
+check "renders the slurmctld systemd template" \
+  'slurmctld\.service\.j2' "$CUTOVER"
+check "renders the slurmdbd systemd template" \
+  'slurmdbd\.service\.j2' "$CUTOVER"
+check "verifies sinfo comes back clean after cutover" 'sinfo' "$CUTOVER"
+check "verifies sacctmgr comes back clean after cutover" 'sacctmgr' "$CUTOVER"
+
 [ "$fail" -eq 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
