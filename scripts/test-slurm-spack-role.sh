@@ -23,4 +23,50 @@ check "slurmdbd unit ExecStart uses the Spack prefix variable" \
 # guess that both units were Type=notify.
 check "slurmdbd unit is Type=simple (matches upstream)" '^Type=simple' "$DBD"
 
+# ---- Slurm-spack stage task (Task 3) ----
+STAGE="$ROOT/ansible/roles/head/tasks/slurm-spack-stage.yml"
+[ -f "$STAGE" ] || { echo "FAIL: $STAGE missing"; exit 1; }
+
+check "clones Spack" 'ansible.builtin.git:' "$STAGE"
+check "skips the Spack checkout when /opt/spack already exists (never force-overwrites Task 1's manual package.py patch)" \
+  'when: not slurm_spack_git_dir\.stat\.exists' "$STAGE"
+check "patches Spack's slurm package.py to declare the dash-form version (idempotent lineinfile, not a one-off manual step)" \
+  'ansible.builtin.lineinfile' "$STAGE"
+check "the version patch targets slurm/package.py" \
+  'var/spack/repos/builtin/packages/slurm/package\.py' "$STAGE"
+check "declares pmix as external (not buildable)" 'pmix:' "$STAGE"
+check "declares hwloc as external (not buildable)" 'hwloc:' "$STAGE"
+check "declares ucx as external (not buildable)" 'ucx:' "$STAGE"
+check "declares mariadb as external (not buildable)" 'mariadb:' "$STAGE"
+check "declares ucc as unbuildable (real ucx API mismatch, not a config error -- see build notes §6)" \
+  'ucc:' "$STAGE"
+
+# Deliberately NOT the brief's `check ... && { fail=1; } || true` idiom: `check()`'s
+# `if/else` always ends in a command that exits 0 (the `echo`, or the `fail=1`
+# assignment), so its own exit status is always 0 -- chaining `&&` after it means the
+# "found it, fail" branch runs unconditionally, regardless of whether the pattern was
+# actually present (verified empirically while writing this test). Written as a plain
+# if/else instead so it actually fails only when `munge:` is present.
+if grep -qE 'munge:' "$STAGE"; then
+  echo "  FAIL: munge should not be pinned as a Spack external — Spack builds its own per design"
+  fail=1
+else
+  echo "  ok: does NOT declare munge as external (Spack builds its own)"
+fi
+
+check "installs slurm non-interactively at the pinned dash-form version" \
+  'spack install -y slurm@\{\{ slurm_spack_version \}\}' "$STAGE"
+check "install spec carries the mandatory +hwloc+pmix+mariadb variant flags (Slurm defaults all three to false)" \
+  '\+hwloc\+pmix\+mariadb' "$STAGE"
+check "install spec constrains mariadb (^mariadb@... -- required alongside +mariadb to concretize)" \
+  '\^mariadb@' "$STAGE"
+check "scopes PKG_CONFIG_PATH to the install task's own environment (fixes external hwloc's Requires.private: libxml-2.0)" \
+  'PKG_CONFIG_PATH' "$STAGE"
+check "installs prerequisite OS packages missing on the head (patch/bzip2/mariadb-connector-c-devel)" \
+  'mariadb-connector-c-devel' "$STAGE"
+check "main.yml imports the new stage task" \
+  'import_tasks: slurm-spack-stage.yml' "$ROOT/ansible/roles/head/tasks/main.yml"
+check "group_vars pins the target Slurm version in dash form (26-05-1-1, matching the real upstream tag slurm-26-05-1-1)" \
+  'slurm_spack_version: "26-05-1-1"' "$ROOT/ansible/group_vars/all/main.yml"
+
 [ "$fail" -eq 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

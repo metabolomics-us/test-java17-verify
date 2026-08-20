@@ -1,0 +1,145 @@
+---
+# Stages a Spack-built Slurm ({{ slurm_spack_version }}) alongside the currently-running
+# OpenHPC-packaged Slurm. Safe to run any time: this task file only ever builds into a NEW
+# Spack-managed prefix and never touches the live slurmctld/slurmdbd/slurmd. See
+# docs/superpowers/specs/2026-08-19-slurm-spack-version-parity-design.md and
+# docs/runbooks/slurm-spack-build-notes.md (Task 1's verified build procedure — every value
+# below is taken from that findings file, not guessed; where this file's shape necessarily
+# differs from the original plan's placeholder draft, the reason is called out inline).
+#
+# pmix/hwloc/ucx/mariadb are pinned as Spack externals against OpenHPC's/the system's
+# already-installed builds (all four confirmed to ship headers/pkgconfig — build notes §4).
+# munge is the one exception: no munge-devel package exists anywhere on this system
+# (verified against OpenHPC, EPEL, and base repos) — Spack builds its own munge client
+# library here purely to link Slurm against; the running `munged` daemon stays exactly as
+# OpenHPC installed it.
+#
+# Version-string note: Spack's own `slurm` package recipe (releases/v0.23) does not know
+# release 26.05.1 exists under that dot-separated name — the real upstream git tag is the
+# dash-separated `slurm-26-05-1-1` (SchedMD's older tag scheme, still used for this
+# release). `slurm_spack_version` (group_vars/all/main.yml) is therefore "26-05-1-1", not
+# "26.05.1" — build notes §2.
+
+- name: Prerequisite OS packages for the Spack/Slurm build (all three were completely absent)
+  ansible.builtin.dnf:
+    name:
+      - patch                      # Spack's autotools patch() phase needs it (build notes §4)
+      - bzip2                      # needed to extract .tar.bz2 sources during the build
+      - mariadb-connector-c-devel  # only the runtime .so.3 was present; Slurm's mysql plugins need mysql.h + headers
+    state: present
+
+- name: Check for an existing Spack checkout
+  ansible.builtin.stat:
+    path: /opt/spack/.git
+  register: slurm_spack_git_dir
+
+# Deliberately does NOT pass `force:` and only runs when /opt/spack doesn't already exist.
+# /opt/spack may already exist on this host with the package.py patch below applied as an
+# uncommitted local modification (Task 1's manual spike built directly on the head, not
+# through ansible). ansible.builtin.git without `force` fails outright on local
+# modifications it would need to discard for a checkout; `force: true` would silently wipe
+# them instead. Skipping the clone entirely when the repo already exists is the safest
+# idempotent behavior — it never attempts to reconcile local modifications either way.
+- name: Spack checkout (skipped if /opt/spack already exists — see note above)
+  ansible.builtin.git:
+    repo: https://github.com/spack/spack.git
+    dest: /opt/spack
+    version: releases/v0.23
+    depth: 1
+  when: not slurm_spack_git_dir.stat.exists
+
+# Spack's releases/v0.23 slurm package.py doesn't declare this version upstream (see the
+# version-string note above); this replicates Task 1's hand-applied patch as a real,
+# idempotent ansible task instead of a manual one-off. The sha256 was computed directly
+# from the real tarball (https://github.com/SchedMD/slurm/archive/slurm-26-05-1-1.tar.gz)
+# by Task 1, not guessed. The `regexp` makes this a safe no-op if the line is already
+# present (e.g. Task 1's already-patched /opt/spack) — never a duplicate insertion.
+- name: "Pin the dash-form Slurm version in Spack's package recipe (idempotent patch): {{ slurm_spack_version }}"
+  ansible.builtin.lineinfile:
+    path: /opt/spack/var/spack/repos/builtin/packages/slurm/package.py
+    regexp: '^\s*version\("{{ slurm_spack_version }}"'
+    line: '    version("{{ slurm_spack_version }}", sha256="432362d3ced66476a8edb61b6c06b6f0c0c1b3bbbf40589fae94de0664c803b5")'
+    insertafter: '^class Slurm'
+
+- name: Spack external-package pins (pmix/hwloc/ucx/mariadb against OpenHPC's/the system's installs; ucc unbuildable)
+  ansible.builtin.copy:
+    content: |
+      packages:
+        pmix:
+          buildable: false
+          externals:
+            - spec: pmix@4.2.9
+              prefix: /opt/ohpc/admin/pmix
+        hwloc:
+          buildable: false
+          externals:
+            - spec: hwloc@2.13.0
+              prefix: /opt/ohpc/pub/libs/hwloc
+        ucx:
+          buildable: false
+          externals:
+            - spec: ucx@1.20.1
+              prefix: /opt/ohpc/pub/mpi/ucx-ohpc/1.20.1
+        mariadb:
+          buildable: false
+          externals:
+            # 10.5.29 is the version of the mariadb/mariadb-server RPM installed on this
+            # head (`rpm -q mariadb`), NOT the separately-versioned mariadb-connector-c
+            # package Slurm's plugins actually dlopen at runtime (libmariadb.so.3). Spack's
+            # "mariadb" package just needs *a* version tag for the external declaration;
+            # this is the most defensible one available. If the head's MariaDB is ever
+            # patched/upgraded, re-run `rpm -q mariadb` and update this string — see build
+            # notes §4 "Where mariadb@10.5.29 in packages.yaml actually comes from".
+            - spec: mariadb@10.5.29
+              prefix: /usr
+        # ucc (pulled in incidentally by OpenMPI's default fabric selection during the
+        # build) fails to compile against the external ucx@1.20.1 — a real, deterministic
+        # API mismatch (ucc@1.3.0 was written against an older UCX API), not a
+        # configuration error. buildable:false correctly reroutes the concretizer to build
+        # OpenMPI with fabrics=ucx instead, using our already-validated external ucx.
+        # See build notes §6.
+        ucc:
+          buildable: false
+    dest: /root/.spack/packages.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
+# Build Slurm via Spack. Synchronous (ansible.builtin.shell), not async/poll: this is a
+# rare, deliberately-triggered operation (see plan Task 8's future version-bump script),
+# not part of every routine converge, so blocking the whole play for the build's duration
+# is an acceptable default here. Real risk accepted: if the ansible control connection
+# drops mid-build, the task fails outright and must be re-run (Spack's own idempotent
+# install cache means a re-run is cheap once a version is already built, but a build that
+# is interrupted partway through is not resumed automatically). See task-3-report.md for
+# the async/poll trade-off this was weighed against.
+- name: "Build Slurm via Spack (external pmix/hwloc/ucx/mariadb; own munge): {{ slurm_spack_version }}"
+  ansible.builtin.shell: |
+    set -e
+    source /opt/spack/share/spack/setup-env.sh
+    spack install -y slurm@{{ slurm_spack_version }} +hwloc+pmix+mariadb \
+      ^pmix@4.2.9 ^hwloc@2.13.0 ^ucx@1.20.1 ^mariadb@10.5.29
+  args:
+    executable: /bin/bash
+    creates: "/opt/spack/.slurm-{{ slurm_spack_version }}-installed"
+  environment:
+    # Fixes external hwloc's own hwloc.pc (Requires.private: libxml-2.0) not resolving
+    # inside Spack's build sandbox, which otherwise breaks OpenMPI's configure step (build
+    # notes §6.2). Scoped to just this one task's environment rather than exported
+    # role-wide or system-wide, per the findings file's own recommendation: this still
+    # exposes every system-RPM .pc file under /usr/lib64/pkgconfig to the whole build DAG
+    # for the duration of this task, which could in principle let some other package pick
+    # up a system copy instead of its Spack-managed one (not observed during Task 1's
+    # spike, but not exhaustively audited either — see build notes §6.2 "Risk / blast
+    # radius"). Task-scoping is the narrowest mitigation available without patching
+    # hwloc.pc itself or auditing Spack 0.23's per-external environment hooks, neither of
+    # which was attempted in Task 1.
+    PKG_CONFIG_PATH: "/usr/lib64/pkgconfig:{{ ansible_env.PKG_CONFIG_PATH | default('') }}"
+  register: slurm_spack_build
+
+- name: "Mark this version's build complete (creates: guard for idempotent re-runs)"
+  ansible.builtin.file:
+    path: "/opt/spack/.slurm-{{ slurm_spack_version }}-installed"
+    state: touch
+    mode: "0644"
+  when: slurm_spack_build is changed
