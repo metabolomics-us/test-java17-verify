@@ -18,14 +18,23 @@
     state: present
     disable_gpg_check: true
 
-- name: OpenHPC server stack (slurmctld, slurmdbd, munge) + dev toolchain for users
+# Split from the old single "OpenHPC server stack" task: these 4 packages
+# are unrelated to the Slurm cutover and must stay always-asserted-present
+# (and therefore visible to drift-check.yml's --check/--diff scan) even
+# after a real cutover -- only ohpc-slurm-server itself (next task) is
+# gated on the cutover marker.
+- name: OpenHPC base + dev toolchain for users (unrelated to the Slurm cutover, always ensured present)
   ansible.builtin.dnf:
     name:
       - ohpc-base
-      - ohpc-slurm-server
       - lmod-ohpc
       - gnu13-compilers-ohpc
       - openmpi5-pmix-gnu13-ohpc
+    state: present
+
+- name: OpenHPC slurm server package (ohpc-slurm-server)
+  ansible.builtin.dnf:
+    name: ohpc-slurm-server
     state: present
   when: not slurm_spack_cutover_marker.stat.exists
 

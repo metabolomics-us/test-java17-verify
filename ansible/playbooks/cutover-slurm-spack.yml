@@ -72,31 +72,88 @@
       failed_when: "'not found' in cutover_ldd.stdout"
 
     # Config-parse dry-run: have the new Spack-built slurmctld parse the
-    # CURRENT live /etc/slurm/slurm.conf, strictly before any daemon is
-    # stopped or any package removed. `-D` keeps it in the foreground (no
-    # fork/daemonize); wrapped in `timeout` so a clean parse can't hang the
-    # play forever. The spec's own wording for this check is
-    # "`slurmctld -D -f <conf> -N`-style" -- `-N` is omitted here because
-    # it is not a valid slurmctld option (verified against slurmctld's own
-    # usage message categories; including an invalid flag would make this
-    # check fail unconditionally with a usage error, defeating its
-    # purpose).
-    # CAVEAT for whoever runs this for real: at this point in the play the
-    # OLD slurmctld is still bound to the controller port (by design --
-    # this check must run before the old daemon is stopped), so a *clean*
-    # parse that reaches the bind step will also exit non-zero or time out
-    # on a port conflict -- indistinguishable here, by exit code alone,
-    # from a genuine parse failure. `timeout`'s own 124 (still running --
-    # i.e. never hit a fast fatal exit) is treated as success; read
-    # cutover_config_parse_dryrun.stdout/stderr before treating any other
-    # non-zero exit as a real config-incompatibility blocker rather than
-    # an expected port clash with the still-running old daemon.
-    - name: Config-parse dry-run of the new slurmctld against the live slurm.conf
-      ansible.builtin.command:
-        cmd: timeout 5 {{ slurm_spack_prefix }}/sbin/slurmctld -D -f /etc/slurm/slurm.conf
-      register: cutover_config_parse_dryrun
-      changed_when: false
-      failed_when: cutover_config_parse_dryrun.rc not in [0, 124]
+    # CURRENT live slurm.conf, strictly before any daemon is stopped or any
+    # package removed. `-D` keeps it in the foreground (no fork/daemonize).
+    # The spec's own wording for this check is "`slurmctld -D -f <conf>
+    # -N`-style" -- `-N` is omitted here because it is not a valid slurmctld
+    # option (verified against slurmctld's own usage message categories;
+    # including an invalid flag would make this check fail unconditionally
+    # with a usage error, defeating its purpose).
+    #
+    # Slurm has no true "parse-only, don't bind" mode: `-D -f <conf>`
+    # parses the config and then proceeds into normal startup, including
+    # opening the RPC listening socket. Doing this straight against
+    # /etc/slurm/slurm.conf while the OLD slurmctld is still up (by design
+    # -- this check must run before the old daemon is stopped) means the
+    # new process's bind attempt would contend with the old one on the
+    # SAME SlurmctldPort/StateSaveLocation/SlurmctldPidFile/log paths and fail fast
+    # for that reason ALONE, indistinguishable by exit code from a genuine
+    # parse failure -- on every real invocation, valid config or not. To
+    # avoid that, this dry-run runs against an isolated scratch COPY of the
+    # live slurm.conf with those four paths overridden to values the old
+    # daemon never touches, so a clean parse can actually proceed far
+    # enough (start listening, no crash) to be told apart from a genuine
+    # parse failure by exit code. `timeout` bounds it so a clean parse
+    # (which would otherwise run forever in the foreground) can't hang the
+    # play; rc 124 (still running -- no fast fatal exit) is treated the
+    # same as rc 0. The scratch files are always removed afterward
+    # (`always:`), whether the dry-run passes or fails.
+    - name: Config-parse dry-run of the new slurmctld against an isolated copy of slurm.conf
+      block:
+        - name: Copy the live slurm.conf to a scratch path for the dry-run
+          ansible.builtin.copy:
+            src: /etc/slurm/slurm.conf
+            dest: /root/slurm-spack-cutover-dryrun.conf
+            remote_src: true
+            mode: "0644"
+
+        - name: Ensure a scratch StateSaveLocation for the dry-run (never the real one)
+          ansible.builtin.file:
+            path: /root/slurm-spack-cutover-dryrun-state
+            state: directory
+            owner: slurm
+            group: slurm
+            mode: "0700"
+
+        # regexp+line replace-or-insert (not a duplicate-key append) --
+        # this doesn't rely on any "last occurrence wins" assumption about
+        # slurm.conf parsing, which isn't documented Slurm behavior:
+        # lineinfile replaces the line if the key already exists (true for
+        # StateSaveLocation/SlurmctldLogFile in this repo's slurm.conf.j2),
+        # or appends it once if the key is absent (true for
+        # SlurmctldPort/SlurmctldPidFile). NOTE: slurm.conf's PID-file
+        # keyword is `SlurmctldPidFile` -- NOT the bare `PidFile` used in
+        # the unrelated slurmdbd.conf format (see
+        # roles/head/templates/slurmdbd.conf.j2) -- using the wrong name
+        # here would silently fail to isolate the PID file from the still-
+        # running old controller's.
+        - name: Point the scratch copy at isolated port/state/pid/log paths
+          ansible.builtin.lineinfile:
+            path: /root/slurm-spack-cutover-dryrun.conf
+            regexp: "^{{ item.key }}="
+            line: "{{ item.key }}={{ item.value }}"
+          loop:
+            - { key: SlurmctldPort, value: "16817" }
+            - { key: StateSaveLocation, value: /root/slurm-spack-cutover-dryrun-state }
+            - { key: SlurmctldPidFile, value: /root/slurm-spack-cutover-dryrun.pid }
+            - { key: SlurmctldLogFile, value: /root/slurm-spack-cutover-dryrun.log }
+
+        - name: Run the config-parse dry-run against the isolated scratch copy
+          ansible.builtin.command:
+            cmd: timeout 5 {{ slurm_spack_prefix }}/sbin/slurmctld -D -f /root/slurm-spack-cutover-dryrun.conf
+          register: cutover_config_parse_dryrun
+          changed_when: false
+          failed_when: cutover_config_parse_dryrun.rc not in [0, 124]
+      always:
+        - name: Clean up the config-parse dry-run scratch files
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /root/slurm-spack-cutover-dryrun.conf
+            - /root/slurm-spack-cutover-dryrun-state
+            - /root/slurm-spack-cutover-dryrun.pid
+            - /root/slurm-spack-cutover-dryrun.log
 
     - name: Backup the accounting database before touching anything
       ansible.builtin.shell: >

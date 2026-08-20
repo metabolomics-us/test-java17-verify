@@ -130,10 +130,18 @@ check "runs ldd against the built Slurm binaries before touching any live daemon
   'ldd .*slurmctld' "$CUTOVER"
 check "fails the play if ldd reports an unresolved (not found) shared library symbol" \
   "'not found' in cutover_ldd\.stdout" "$CUTOVER"
-check "does a config-parse dry-run of the new slurmctld against the live slurm.conf before any daemon is stopped" \
-  'slurmctld -D -f /etc/slurm/slurm\.conf' "$CUTOVER"
+check "does a config-parse dry-run of the new slurmctld before any daemon is stopped" \
+  'slurmctld -D -f /root/slurm-spack-cutover-dryrun\.conf' "$CUTOVER"
 check "fails the play if the config-parse dry-run exits with an unexpected (non-timeout) status" \
   'cutover_config_parse_dryrun\.rc not in \[0, ?124\]' "$CUTOVER"
+check "isolates the dry-run's controller port from the still-running old slurmctld (avoids a guaranteed port-bind failure on every real run)" \
+  'SlurmctldPort' "$CUTOVER"
+check "isolates the dry-run's StateSaveLocation from the live one (never touches production controller state)" \
+  'StateSaveLocation' "$CUTOVER"
+check "isolates the dry-run's SlurmctldPidFile from the live one (not the unrelated slurmdbd.conf-style bare PidFile keyword)" \
+  'SlurmctldPidFile' "$CUTOVER"
+check "cleans up the config-parse dry-run scratch files afterward, even on failure (always: block)" \
+  'always:' "$CUTOVER"
 
 # ---- roles/head/tasks/slurm.yml must not undo a real cutover (review Important finding #4) ----
 SLURMYML="$ROOT/ansible/roles/head/tasks/slurm.yml"
@@ -145,7 +153,10 @@ check "slurm.yml checks for the cutover marker file" \
 check "slurm.yml registers the marker check" \
   'register: slurm_spack_cutover_marker' "$SLURMYML"
 check_in_block "slurm.yml gates the ohpc-slurm-server install on the cutover marker being absent" \
-  '(?s)OpenHPC server stack.*?\n\n' \
+  '(?s)OpenHPC slurm server package.*?\n\n' \
+  'when: not slurm_spack_cutover_marker\.stat\.exists' "$SLURMYML"
+check_not_block "slurm.yml does NOT gate the 4 non-Slurm OpenHPC packages (ohpc-base/lmod-ohpc/gnu13-compilers-ohpc/openmpi5) on the cutover marker -- they must stay visible to drift-check after a real cutover" \
+  '(?s)OpenHPC base \+ dev toolchain.*?\n\n' \
   'when: not slurm_spack_cutover_marker\.stat\.exists' "$SLURMYML"
 check_in_block "slurm.yml gates the .version modulefile pin on the cutover marker being absent" \
   '(?s)Pin local slurm module as the Lmod default.*?\n\n' \
