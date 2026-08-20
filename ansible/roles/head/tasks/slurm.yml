@@ -1,4 +1,15 @@
 ---
+# Gates the OpenHPC "server stack" install and the modulefile .version pin
+# below: once ansible/playbooks/cutover-slurm-spack.yml has swapped the
+# head to the Spack-built Slurm, a routine `site.yml --tags head` converge
+# must NOT reinstall ohpc-slurm-server or re-pin the old modulefile default
+# -- that would silently undo a real cutover (see task-4-review.md
+# Important finding #4).
+- name: Check whether the Spack cutover has already happened
+  ansible.builtin.stat:
+    path: /etc/slurm-spack-cutover-done
+  register: slurm_spack_cutover_marker
+
 - name: EPEL + OpenHPC release
   ansible.builtin.dnf:
     name:
@@ -16,6 +27,7 @@
       - gnu13-compilers-ohpc
       - openmpi5-pmix-gnu13-ohpc
     state: present
+  when: not slurm_spack_cutover_marker.stat.exists
 
 - name: Generate munge key (authority for the whole cluster)
   ansible.builtin.command: /usr/sbin/mungekey --create --keyfile=/etc/munge/munge.key
@@ -117,6 +129,7 @@
     owner: root
     group: root
     mode: "0644"
+  when: not slurm_spack_cutover_marker.stat.exists
 
 # Mirrors hive's (UC Davis HPCCF) /etc/profile.d/modules.sh auto-load pattern, but
 # pointed at the LOCAL fiehnlab modules. Filename sorts after zz-cvmfs-modules.sh

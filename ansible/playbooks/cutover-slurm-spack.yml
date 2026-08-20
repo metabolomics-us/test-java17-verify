@@ -13,17 +13,18 @@
 # newer Slurm -- that's one-way. Reverting the slurmdbd BINARY after this
 # play has started slurmdbd against the new schema will NOT work; restore
 # the dump instead. The old OpenHPC slurm-*-ohpc RPMs are NOT purged from
-# dnf's cache by this play, so `dnf install slurm-ohpc-25.11.4-...` remains
-# possible as part of a full rollback alongside the DB restore.
+# dnf's cache by this play, so
+# `dnf install ohpc-slurm-server slurm-devel-ohpc slurm-example-configs-ohpc
+# slurm-perlapi-ohpc` (the exact packages removed below -- `slurm-ohpc` is
+# NOT a real package anywhere in this repo) remains possible as part of a
+# full rollback alongside the DB restore.
 #
-# KNOWN GAP (not fixed by this playbook -- flagged in task-4-report.md):
-# roles/head/tasks/slurm.yml's "OpenHPC server stack" dnf task (state:
-# present) will silently REINSTALL ohpc-slurm-server and its modulefile
-# pin the next time `site.yml --tags head` is run for real against the
-# head after this cutover, undoing it. That reconciliation isn't in this
-# task's scope (see task brief interfaces) but must be resolved -- likely
-# in Task 8's version-bump work, or a dedicated fix -- before any routine
-# `site.yml --tags head` converge is run again post-cutover.
+# RESOLVED (was a KNOWN GAP -- see task-4-review.md Important finding #4):
+# roles/head/tasks/slurm.yml's "OpenHPC server stack" dnf task and its
+# modulefile .version pin task are now both gated on the absence of
+# /etc/slurm-spack-cutover-done (created by this play's final task below),
+# so a routine `site.yml --tags head` converge after a real cutover no
+# longer reinstalls ohpc-slurm-server or re-pins the old modulefile.
 - name: Cutover to Spack-built Slurm (DESTRUCTIVE)
   hosts: head
   gather_facts: false
@@ -54,6 +55,48 @@
           No staged Slurm {{ slurm_spack_version }} build found. Run
           `ansible-playbook site.yml --tags head` first (stages the build
           safely) before attempting cutover.
+        quiet: true
+
+    # ---- Pre-cutover build/config validation (spec: "Validation, cutover,
+    # and rollback" -- both checks below run BEFORE anything live is
+    # touched, per that section). ----
+
+    - name: Check built Slurm binaries for unresolved shared library symbols (ldd)
+      ansible.builtin.command:
+        cmd: >-
+          ldd {{ slurm_spack_prefix }}/sbin/slurmctld
+          {{ slurm_spack_prefix }}/sbin/slurmd
+          {{ slurm_spack_prefix }}/sbin/slurmdbd
+      register: cutover_ldd
+      changed_when: false
+      failed_when: "'not found' in cutover_ldd.stdout"
+
+    # Config-parse dry-run: have the new Spack-built slurmctld parse the
+    # CURRENT live /etc/slurm/slurm.conf, strictly before any daemon is
+    # stopped or any package removed. `-D` keeps it in the foreground (no
+    # fork/daemonize); wrapped in `timeout` so a clean parse can't hang the
+    # play forever. The spec's own wording for this check is
+    # "`slurmctld -D -f <conf> -N`-style" -- `-N` is omitted here because
+    # it is not a valid slurmctld option (verified against slurmctld's own
+    # usage message categories; including an invalid flag would make this
+    # check fail unconditionally with a usage error, defeating its
+    # purpose).
+    # CAVEAT for whoever runs this for real: at this point in the play the
+    # OLD slurmctld is still bound to the controller port (by design --
+    # this check must run before the old daemon is stopped), so a *clean*
+    # parse that reaches the bind step will also exit non-zero or time out
+    # on a port conflict -- indistinguishable here, by exit code alone,
+    # from a genuine parse failure. `timeout`'s own 124 (still running --
+    # i.e. never hit a fast fatal exit) is treated as success; read
+    # cutover_config_parse_dryrun.stdout/stderr before treating any other
+    # non-zero exit as a real config-incompatibility blocker rather than
+    # an expected port clash with the still-running old daemon.
+    - name: Config-parse dry-run of the new slurmctld against the live slurm.conf
+      ansible.builtin.command:
+        cmd: timeout 5 {{ slurm_spack_prefix }}/sbin/slurmctld -D -f /etc/slurm/slurm.conf
+      register: cutover_config_parse_dryrun
+      changed_when: false
+      failed_when: cutover_config_parse_dryrun.rc not in [0, 124]
 
     - name: Backup the accounting database before touching anything
       ansible.builtin.shell: >
@@ -166,6 +209,25 @@
       ansible.builtin.command: "{{ slurm_spack_prefix }}/bin/squeue --version"
       register: cutover_version
       changed_when: false
+
+    # Marker gating roles/head/tasks/slurm.yml's OpenHPC "ohpc-slurm-server"
+    # reinstall and its modulefile .version pin -- without this, the next
+    # routine `site.yml --tags head` converge would silently undo this
+    # cutover (see task-4-review.md Important finding #4). Created only
+    # here, after the new daemons are verified up above, so a failed
+    # cutover attempt never leaves this marker behind.
+    - name: Record that the Spack cutover has completed
+      ansible.builtin.copy:
+        content: |
+          Spack cutover to slurm {{ slurm_spack_version }} completed by
+          ansible/playbooks/cutover-slurm-spack.yml. Presence of this file
+          gates roles/head/tasks/slurm.yml's OpenHPC ohpc-slurm-server
+          reinstall and its slurm/.version modulefile pin -- do not remove
+          it unless intentionally rolling back to OpenHPC's packaged Slurm.
+        dest: /etc/slurm-spack-cutover-done
+        owner: root
+        group: root
+        mode: "0644"
 
     - name: Print cutover summary
       ansible.builtin.debug:
