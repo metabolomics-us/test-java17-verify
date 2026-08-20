@@ -103,19 +103,42 @@ inchroot "chmod 0400 /etc/beegfs/connauthfile"
 # sets MpiDefault=pmix, so mpi_pmix_v4.so/mpi_pmix.so load too, pulling in
 # libhwloc.so.15/libxml2.so.2/liblzma.so.5 the same way) plus libmunge.so.2
 # and libjson-c.so.5 -- all from SEPARATE Spack package prefixes, not under
-# slurm's own lib/. None of that is missing: hwloc-libs and munge are
-# already in the dnf install list above (hwloc-libs is the exact fix from
-# slurmd-deps-on-beegfs-opt-ohpc.md), and libxml2/xz-libs(liblzma)/json-c
-# are already pulled into this image as base-OS dependencies of packages
-# already installed (apptainer, autofs, systemd/rpm, fontconfig, etc.) --
-# confirmed via `dnf repoquery --whatrequires` against the actual built
-# image rootfs, independent of slurm-slurmd-ohpc's removal. Two plugins'
-# deps are deliberately NOT added: accounting_storage_mysql.so/
-# jobcomp_mysql.so need mariadb/openssl, but those run in slurmdbd/
-# slurmctld (head-side), never in slurmd; compress_lz4.so needs liblz4,
-# which genuinely is NOT in this image, but CompressType isn't configured
-# (default compress/none) so that plugin is never loaded -- add the `lz4`
-# package here first if that ever changes.
+# slurm's own lib/. hwloc-libs and munge are already in the dnf install
+# list above (hwloc-libs is the exact fix from slurmd-deps-on-beegfs-opt-
+# ohpc.md), and libxml2/xz-libs(liblzma)/json-c are already pulled into
+# this image as base-OS dependencies of packages already installed
+# (apptainer, autofs, systemd/rpm, fontconfig, etc.) -- confirmed via
+# `dnf repoquery --whatrequires` against the actual built image rootfs,
+# independent of slurm-slurmd-ohpc's removal.
+#
+# IMPORTANT, revised 2026-08-20 (review round 1 -- see task-5-fix-round-1-
+# report.md): those packages being *present* in /usr/lib64 is necessary but
+# NOT sufficient. `readelf -d` on the real slurmd/mpi_pmix_v4.so shows an
+# old-style DT_RPATH (not DT_RUNPATH), and per glibc's documented dynamic-
+# linker search order, DT_RPATH is consulted BEFORE /etc/ld.so.cache, not
+# after -- it is not a fallback. That RPATH's own entry list includes
+# `/opt/ohpc/pub/libs/hwloc/lib`, which is the exact BeeGFS-automount path
+# memory slurmd-deps-on-beegfs-opt-ohpc.md / PR #22 already fixed this
+# dependency away from once, for the old RPM-built slurmd (which did not
+# carry an embedded Spack-style RPATH). Whether the dynamic linker's
+# per-entry miss/hit behavior against a down-but-automount-configured
+# BeeGFS mount at that RPATH entry resolves quickly and falls through to
+# the /usr/lib64 hwloc-libs copy, or stalls/errors slurmd startup, is NOT
+# verified here -- it requires a live boot test, out of scope for this
+# task. TODO (Task 7 rollout): before/during the controller cutover
+# rollout, repeat the original node-9 "BeeGFS down" boot verification
+# (slurmd-deps-on-beegfs-opt-ohpc.md) specifically against this Spack-built
+# slurmd binary, to confirm libhwloc.so.15/libxml2.so.2/liblzma.so.5
+# resolution doesn't hang or fail when the BeeGFS automount is down at
+# boot. Treat this as an open risk until that test is run, not a closed
+# one.
+#
+# Two plugins' deps are deliberately NOT added here regardless: accounting_
+# storage_mysql.so/jobcomp_mysql.so need mariadb/openssl, but those run in
+# slurmdbd/slurmctld (head-side), never in slurmd; compress_lz4.so needs
+# liblz4, which genuinely is NOT in this image, but CompressType isn't
+# configured (default compress/none) so that plugin is never loaded -- add
+# the `lz4` package here first if that ever changes.
 : "${SLURM_SPACK_PREFIX:?set SLURM_SPACK_PREFIX (output of: source /opt/spack/share/spack/setup-env.sh; spack location -i slurm@26-05-1-1)}"
 run mkdir -p "${CHROOT}/usr/sbin" "${CHROOT}${SLURM_SPACK_PREFIX}/lib"
 run cp "${SLURM_SPACK_PREFIX}/sbin/slurmd" "${CHROOT}/usr/sbin/slurmd"
