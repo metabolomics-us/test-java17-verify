@@ -7,6 +7,8 @@
   ansible.builtin.import_tasks: mariadb.yml
 - name: Slurm
   ansible.builtin.import_tasks: slurm.yml
+- name: Slurm-spack stage
+  ansible.builtin.import_tasks: slurm-spack-stage.yml
 - name: Warewulf
   ansible.builtin.import_tasks: warewulf.yml
 - name: Pxe-install

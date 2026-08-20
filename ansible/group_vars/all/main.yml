@@ -81,3 +81,15 @@ slurm_exporter_port: 9341
 slurm_exporter_version: "0.20"
 grafana_port: 3000
 grafana_bind_addr: "{{ head_ip }}"   # cluster IP (192.168.5.31) → reachable on the .5 VLAN, NOT campus (ens1f0)
+
+# ---- Slurm/hive version parity (see docs/superpowers/specs/
+# 2026-08-19-slurm-spack-version-parity-design.md and
+# docs/runbooks/slurm-spack-build-notes.md). Bumping this and re-running site.yml
+# --tags head stages the new build (safe, additive); it does NOT cut over the live
+# controller -- that's a separate, explicitly -e confirm=yes gated playbook
+# (ansible/playbooks/cutover-slurm-spack.yml).
+#
+# NOTE: this is Spack's dash-separated form of the real upstream SchedMD git tag
+# (slurm-26-05-1-1), not the dotted "26.05.1" release name slurmctld -V prints --
+# Spack's own slurm package.py doesn't resolve the dotted form (build notes §2).
+slurm_spack_version: "26-05-1-1"
