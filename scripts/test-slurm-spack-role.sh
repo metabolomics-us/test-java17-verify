@@ -7,6 +7,8 @@ DBD="$ROOT/ansible/roles/head/templates/slurmdbd.service.j2"
 fail=0
 check(){ if grep -qE -- "$2" "$3"; then echo "  ok: $1"
   else echo "  FAIL: $1 — pattern '$2' not found in $3"; fail=1; fi; }
+check_not(){ if grep -qE -- "$2" "$3"; then echo "  FAIL: $1 — pattern '$2' should be absent in $3"; fail=1
+  else echo "  ok: $1"; fi; }
 
 [ -f "$CTLD" ] || { echo "FAIL: $CTLD missing"; exit 1; }
 [ -f "$DBD" ]  || { echo "FAIL: $DBD missing"; exit 1; }
@@ -45,14 +47,11 @@ check "declares ucc as unbuildable (real ucx API mismatch, not a config error --
 # `if/else` always ends in a command that exits 0 (the `echo`, or the `fail=1`
 # assignment), so its own exit status is always 0 -- chaining `&&` after it means the
 # "found it, fail" branch runs unconditionally, regardless of whether the pattern was
-# actually present (verified empirically while writing this test). Written as a plain
-# if/else instead so it actually fails only when `munge:` is present.
-if grep -qE 'munge:' "$STAGE"; then
-  echo "  FAIL: munge should not be pinned as a Spack external — Spack builds its own per design"
-  fail=1
-else
-  echo "  ok: does NOT declare munge as external (Spack builds its own)"
-fi
+# actually present (verified empirically while writing this test). Uses this file's own
+# `check_not()` (same helper already defined in scripts/test-network-config.sh and
+# scripts/test-ww-build-image.sh) instead, which actually fails only when the pattern
+# is present.
+check_not "does NOT declare munge as external (Spack builds its own)" 'munge:' "$STAGE"
 
 check "registers OpenHPC's gcc 13.2.0 with Spack (root has no compilers.yaml otherwise -- would silently concretize/rebuild against the bare system gcc instead of recognizing Task 1's existing gcc@13.2.0 build)" \
   'gcc@=13\.2\.0' "$STAGE"

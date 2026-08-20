@@ -83,6 +83,16 @@
 # install. Registering the same compiler root's Spack already exists under OpenHPC
 # (installed by slurm.yml's gnu13-compilers-ohpc package) and pinning %gcc@13.2.0 on the
 # install spec below makes concretization deterministic regardless of who invokes it.
+#
+# OVERWRITE WARNING for future readers (e.g. Task 8's version-bump work): this
+# `ansible.builtin.copy` fully replaces /root/.spack/linux/compilers.yaml with the static
+# content below on *every* converge -- there is no merge/preserve logic. That's
+# deliberately fine for today's single-compiler need, but it's a latent trap: if a
+# second compiler ever needs to be registered here (by hand, by another task, or by a
+# future Spack version needing a newer gcc), the next `site.yml --tags head` run will
+# silently wipe it back down to just this one entry. If that need arises, this task will
+# need to grow real merge logic (e.g. read-modify-write via a lookup/template, or
+# multiple `compilers:` entries appended here) rather than staying a flat `copy`.
 - name: Register OpenHPC's gcc 13.2.0 with Spack (matches the compiler Task 1's build actually used)
   ansible.builtin.copy:
     content: |
