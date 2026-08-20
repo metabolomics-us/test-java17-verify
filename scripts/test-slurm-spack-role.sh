@@ -9,6 +9,40 @@ check(){ if grep -qE -- "$2" "$3"; then echo "  ok: $1"
   else echo "  FAIL: $1 — pattern '$2' not found in $3"; fail=1; fi; }
 check_not(){ if grep -qE -- "$2" "$3"; then echo "  FAIL: $1 — pattern '$2' should be absent in $3"; fail=1
   else echo "  ok: $1"; fi; }
+# Multi-line variant of check_not(): grep -E's `.` never matches a newline,
+# so a single-line regex can never see across this file's real multi-line
+# YAML `name:`/list/`state:` task structure -- a same-line regex guarding
+# "openmpi must never be removed" would pass trivially even if openmpi
+# *were* added to a real removal list (see task-4-review.md, Important
+# finding #1). $2 is a PCRE pattern (dotall, e.g. `(?s)start.*?end`) used
+# with `grep -Pzo` (null-data mode puts the whole file in one "record", so
+# `.` can span newlines) to extract one task block; $3 is the
+# extended-regex pattern that must not appear anywhere inside that block.
+check_not_block(){
+  local desc="$1" block_pat="$2" forbidden="$3" file="$4" block
+  block="$(grep -Pzo -- "$block_pat" "$file" 2>/dev/null | tr -d '\0')"
+  if [ -z "$block" ]; then
+    echo "  FAIL: $desc — could not locate the task block (pattern '$block_pat' not found in $file)"; fail=1
+  elif printf '%s' "$block" | grep -qE -- "$forbidden"; then
+    echo "  FAIL: $desc — forbidden pattern '$forbidden' found within the matched task block in $file"; fail=1
+  else
+    echo "  ok: $desc"
+  fi
+}
+# Positive counterpart of check_not_block(): same multi-line block
+# extraction, but fails when the *required* pattern is missing from the
+# block rather than when a forbidden one is present.
+check_in_block(){
+  local desc="$1" block_pat="$2" required="$3" file="$4" block
+  block="$(grep -Pzo -- "$block_pat" "$file" 2>/dev/null | tr -d '\0')"
+  if [ -z "$block" ]; then
+    echo "  FAIL: $desc — could not locate the task block (pattern '$block_pat' not found in $file)"; fail=1
+  elif printf '%s' "$block" | grep -qE -- "$required"; then
+    echo "  ok: $desc"
+  else
+    echo "  FAIL: $desc — required pattern '$required' not found within the matched task block in $file"; fail=1
+  fi
+}
 
 [ -f "$CTLD" ] || { echo "FAIL: $CTLD missing"; exit 1; }
 [ -f "$DBD" ]  || { echo "FAIL: $DBD missing"; exit 1; }
@@ -69,5 +103,63 @@ check "main.yml imports the new stage task" \
   'import_tasks: slurm-spack-stage.yml' "$ROOT/ansible/roles/head/tasks/main.yml"
 check "group_vars pins the target Slurm version in dash form (26-05-1-1, matching the real upstream tag slurm-26-05-1-1)" \
   'slurm_spack_version: "26-05-1-1"' "$ROOT/ansible/group_vars/all/main.yml"
+
+# ---- Cutover playbook (Task 4) ----
+CUTOVER="$ROOT/ansible/playbooks/cutover-slurm-spack.yml"
+[ -f "$CUTOVER" ] || { echo "FAIL: $CUTOVER missing"; exit 1; }
+check "requires explicit confirmation" \
+  "confirm | default\('') == 'yes'" "$CUTOVER"
+check "backs up the accounting DB before touching anything" \
+  'mysqldump' "$CUTOVER"
+check "stops the old slurmdbd/slurmctld before removing packages" \
+  'state: stopped' "$CUTOVER"
+check "removes the OpenHPC slurm packages (not the whole ohpc-base stack)" \
+  'ohpc-slurm-server' "$CUTOVER"
+check_not_block "does not remove openmpi (must stay OpenHPC-managed)" \
+  '(?s)Remove the OpenHPC Slurm packages.*?state:\s*absent' \
+  'openmpi5-pmix-gnu13-ohpc' "$CUTOVER"
+check "renders the slurmctld systemd template" \
+  'slurmctld\.service\.j2' "$CUTOVER"
+check "renders the slurmdbd systemd template" \
+  'slurmdbd\.service\.j2' "$CUTOVER"
+check "verifies sinfo comes back clean after cutover" 'sinfo' "$CUTOVER"
+check "verifies sacctmgr comes back clean after cutover" 'sacctmgr' "$CUTOVER"
+
+# ---- Spec-mandated pre-cutover validation (review Important finding #3) ----
+check "runs ldd against the built Slurm binaries before touching any live daemon" \
+  'ldd .*slurmctld' "$CUTOVER"
+check "fails the play if ldd reports an unresolved (not found) shared library symbol" \
+  "'not found' in cutover_ldd\.stdout" "$CUTOVER"
+check "does a config-parse dry-run of the new slurmctld before any daemon is stopped" \
+  'slurmctld -D -f /root/slurm-spack-cutover-dryrun\.conf' "$CUTOVER"
+check "fails the play if the config-parse dry-run exits with an unexpected (non-timeout) status" \
+  'cutover_config_parse_dryrun\.rc not in \[0, ?124\]' "$CUTOVER"
+check "isolates the dry-run's controller port from the still-running old slurmctld (avoids a guaranteed port-bind failure on every real run)" \
+  'SlurmctldPort' "$CUTOVER"
+check "isolates the dry-run's StateSaveLocation from the live one (never touches production controller state)" \
+  'StateSaveLocation' "$CUTOVER"
+check "isolates the dry-run's SlurmctldPidFile from the live one (not the unrelated slurmdbd.conf-style bare PidFile keyword)" \
+  'SlurmctldPidFile' "$CUTOVER"
+check "cleans up the config-parse dry-run scratch files afterward, even on failure (always: block)" \
+  'always:' "$CUTOVER"
+
+# ---- roles/head/tasks/slurm.yml must not undo a real cutover (review Important finding #4) ----
+SLURMYML="$ROOT/ansible/roles/head/tasks/slurm.yml"
+[ -f "$SLURMYML" ] || { echo "FAIL: $SLURMYML missing"; exit 1; }
+check "cutover playbook records a marker file once the new daemons are verified up" \
+  '/etc/slurm-spack-cutover-done' "$CUTOVER"
+check "slurm.yml checks for the cutover marker file" \
+  'ansible.builtin.stat:' "$SLURMYML"
+check "slurm.yml registers the marker check" \
+  'register: slurm_spack_cutover_marker' "$SLURMYML"
+check_in_block "slurm.yml gates the ohpc-slurm-server install on the cutover marker being absent" \
+  '(?s)OpenHPC slurm server package.*?\n\n' \
+  'when: not slurm_spack_cutover_marker\.stat\.exists' "$SLURMYML"
+check_not_block "slurm.yml does NOT gate the 4 non-Slurm OpenHPC packages (ohpc-base/lmod-ohpc/gnu13-compilers-ohpc/openmpi5) on the cutover marker -- they must stay visible to drift-check after a real cutover" \
+  '(?s)OpenHPC base \+ dev toolchain.*?\n\n' \
+  'when: not slurm_spack_cutover_marker\.stat\.exists' "$SLURMYML"
+check_in_block "slurm.yml gates the .version modulefile pin on the cutover marker being absent" \
+  '(?s)Pin local slurm module as the Lmod default.*?\n\n' \
+  'when: not slurm_spack_cutover_marker\.stat\.exists' "$SLURMYML"
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

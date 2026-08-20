@@ -1,0 +1,297 @@
+---
+# cutover-slurm-spack.yml — swap the live head from OpenHPC's packaged Slurm to
+# the Spack-built {{ slurm_spack_version }} staged by
+# roles/head/tasks/slurm-spack-stage.yml. DESTRUCTIVE: stops slurmdbd/
+# slurmctld, uninstalls the OpenHPC slurm packages, installs new systemd
+# units. Already-running jobs are unaffected (supervised by slurmd,
+# independent of controller uptime) -- new submissions pause for the
+# duration of this play.
+#   ansible-playbook playbooks/cutover-slurm-spack.yml -e confirm=yes
+#
+# ROLLBACK: this play's mysqldump backup (Step 2 below) is the rollback
+# path. slurmdbd auto-upgrades its MariaDB schema on first start against a
+# newer Slurm -- that's one-way. Reverting the slurmdbd BINARY after this
+# play has started slurmdbd against the new schema will NOT work; restore
+# the dump instead. The old OpenHPC slurm-*-ohpc RPMs are NOT purged from
+# dnf's cache by this play, so
+# `dnf install ohpc-slurm-server slurm-devel-ohpc slurm-example-configs-ohpc
+# slurm-perlapi-ohpc` (the exact packages removed below -- `slurm-ohpc` is
+# NOT a real package anywhere in this repo) remains possible as part of a
+# full rollback alongside the DB restore.
+#
+# RESOLVED (was a KNOWN GAP -- see task-4-review.md Important finding #4):
+# roles/head/tasks/slurm.yml's "OpenHPC server stack" dnf task and its
+# modulefile .version pin task are now both gated on the absence of
+# /etc/slurm-spack-cutover-done (created by this play's final task below),
+# so a routine `site.yml --tags head` converge after a real cutover no
+# longer reinstalls ohpc-slurm-server or re-pins the old modulefile.
+- name: Cutover to Spack-built Slurm (DESTRUCTIVE)
+  hosts: head
+  gather_facts: false
+  tasks:
+    - name: Require explicit confirmation
+      ansible.builtin.assert:
+        that: (confirm | default('')) == 'yes'
+        fail_msg: "Refusing destructive cutover. Re-run with -e confirm=yes."
+        quiet: true
+
+    - name: Locate the Spack-built Slurm prefix
+      ansible.builtin.shell: |
+        source /opt/spack/share/spack/setup-env.sh
+        spack location -i slurm@{{ slurm_spack_version }}
+      args:
+        executable: /bin/bash
+      register: slurm_spack_prefix_lookup
+      changed_when: false
+
+    - name: Set slurm_spack_prefix fact
+      ansible.builtin.set_fact:
+        slurm_spack_prefix: "{{ slurm_spack_prefix_lookup.stdout | trim }}"
+
+    - name: Fail early if the staged build isn't actually there
+      ansible.builtin.assert:
+        that: slurm_spack_prefix is match('^/opt/spack/.+')
+        fail_msg: >-
+          No staged Slurm {{ slurm_spack_version }} build found. Run
+          `ansible-playbook site.yml --tags head` first (stages the build
+          safely) before attempting cutover.
+        quiet: true
+
+    # ---- Pre-cutover build/config validation (spec: "Validation, cutover,
+    # and rollback" -- both checks below run BEFORE anything live is
+    # touched, per that section). ----
+
+    - name: Check built Slurm binaries for unresolved shared library symbols (ldd)
+      ansible.builtin.command:
+        cmd: >-
+          ldd {{ slurm_spack_prefix }}/sbin/slurmctld
+          {{ slurm_spack_prefix }}/sbin/slurmd
+          {{ slurm_spack_prefix }}/sbin/slurmdbd
+      register: cutover_ldd
+      changed_when: false
+      failed_when: "'not found' in cutover_ldd.stdout"
+
+    # Config-parse dry-run: have the new Spack-built slurmctld parse the
+    # CURRENT live slurm.conf, strictly before any daemon is stopped or any
+    # package removed. `-D` keeps it in the foreground (no fork/daemonize).
+    # The spec's own wording for this check is "`slurmctld -D -f <conf>
+    # -N`-style" -- `-N` is omitted here because it is not a valid slurmctld
+    # option (verified against slurmctld's own usage message categories;
+    # including an invalid flag would make this check fail unconditionally
+    # with a usage error, defeating its purpose).
+    #
+    # Slurm has no true "parse-only, don't bind" mode: `-D -f <conf>`
+    # parses the config and then proceeds into normal startup, including
+    # opening the RPC listening socket. Doing this straight against
+    # /etc/slurm/slurm.conf while the OLD slurmctld is still up (by design
+    # -- this check must run before the old daemon is stopped) means the
+    # new process's bind attempt would contend with the old one on the
+    # SAME SlurmctldPort/StateSaveLocation/SlurmctldPidFile/log paths and fail fast
+    # for that reason ALONE, indistinguishable by exit code from a genuine
+    # parse failure -- on every real invocation, valid config or not. To
+    # avoid that, this dry-run runs against an isolated scratch COPY of the
+    # live slurm.conf with those four paths overridden to values the old
+    # daemon never touches, so a clean parse can actually proceed far
+    # enough (start listening, no crash) to be told apart from a genuine
+    # parse failure by exit code. `timeout` bounds it so a clean parse
+    # (which would otherwise run forever in the foreground) can't hang the
+    # play; rc 124 (still running -- no fast fatal exit) is treated the
+    # same as rc 0. The scratch files are always removed afterward
+    # (`always:`), whether the dry-run passes or fails.
+    - name: Config-parse dry-run of the new slurmctld against an isolated copy of slurm.conf
+      block:
+        - name: Copy the live slurm.conf to a scratch path for the dry-run
+          ansible.builtin.copy:
+            src: /etc/slurm/slurm.conf
+            dest: /root/slurm-spack-cutover-dryrun.conf
+            remote_src: true
+            mode: "0644"
+
+        - name: Ensure a scratch StateSaveLocation for the dry-run (never the real one)
+          ansible.builtin.file:
+            path: /root/slurm-spack-cutover-dryrun-state
+            state: directory
+            owner: slurm
+            group: slurm
+            mode: "0700"
+
+        # regexp+line replace-or-insert (not a duplicate-key append) --
+        # this doesn't rely on any "last occurrence wins" assumption about
+        # slurm.conf parsing, which isn't documented Slurm behavior:
+        # lineinfile replaces the line if the key already exists (true for
+        # StateSaveLocation/SlurmctldLogFile in this repo's slurm.conf.j2),
+        # or appends it once if the key is absent (true for
+        # SlurmctldPort/SlurmctldPidFile). NOTE: slurm.conf's PID-file
+        # keyword is `SlurmctldPidFile` -- NOT the bare `PidFile` used in
+        # the unrelated slurmdbd.conf format (see
+        # roles/head/templates/slurmdbd.conf.j2) -- using the wrong name
+        # here would silently fail to isolate the PID file from the still-
+        # running old controller's.
+        - name: Point the scratch copy at isolated port/state/pid/log paths
+          ansible.builtin.lineinfile:
+            path: /root/slurm-spack-cutover-dryrun.conf
+            regexp: "^{{ item.key }}="
+            line: "{{ item.key }}={{ item.value }}"
+          loop:
+            - { key: SlurmctldPort, value: "16817" }
+            - { key: StateSaveLocation, value: /root/slurm-spack-cutover-dryrun-state }
+            - { key: SlurmctldPidFile, value: /root/slurm-spack-cutover-dryrun.pid }
+            - { key: SlurmctldLogFile, value: /root/slurm-spack-cutover-dryrun.log }
+
+        - name: Run the config-parse dry-run against the isolated scratch copy
+          ansible.builtin.command:
+            cmd: timeout 5 {{ slurm_spack_prefix }}/sbin/slurmctld -D -f /root/slurm-spack-cutover-dryrun.conf
+          register: cutover_config_parse_dryrun
+          changed_when: false
+          failed_when: cutover_config_parse_dryrun.rc not in [0, 124]
+      always:
+        - name: Clean up the config-parse dry-run scratch files
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /root/slurm-spack-cutover-dryrun.conf
+            - /root/slurm-spack-cutover-dryrun-state
+            - /root/slurm-spack-cutover-dryrun.pid
+            - /root/slurm-spack-cutover-dryrun.log
+
+    - name: Backup the accounting database before touching anything
+      ansible.builtin.shell: >
+        mysqldump --single-transaction slurm_acct_db
+        > /root/slurm_acct_db-pre-cutover-{{ slurm_spack_version }}.sql
+      args:
+        creates: "/root/slurm_acct_db-pre-cutover-{{ slurm_spack_version }}.sql"
+
+    - name: Stop the running OpenHPC-packaged Slurm daemons
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+      loop: [slurmctld, slurmdbd]
+
+    - name: Remove the OpenHPC Slurm packages (leaves ohpc-base/lmod-ohpc/gnu13/openmpi5 untouched)
+      ansible.builtin.dnf:
+        name:
+          - ohpc-slurm-server
+          - slurm-devel-ohpc
+          - slurm-example-configs-ohpc
+          - slurm-perlapi-ohpc
+        state: absent
+
+    # NOTE: `src` is relative to this playbook's own directory (not a role's
+    # templates/ dir -- this playbook is standalone, not run via `roles:` or
+    # `include_role`, so Ansible never adds roles/head/templates to the
+    # template search path; verified empirically -- a bare
+    # `src: slurmctld.service.j2` here fails with "Could not find or access"
+    # since it only searches playbooks/templates/ and playbooks/). Points at
+    # the real, Task-2-verified templates instead of duplicating them.
+    - name: Install the new slurmctld systemd unit (Spack prefix)
+      ansible.builtin.template:
+        src: ../roles/head/templates/slurmctld.service.j2
+        dest: /etc/systemd/system/slurmctld.service
+        mode: "0644"
+
+    - name: Install the new slurmdbd systemd unit (Spack prefix)
+      ansible.builtin.template:
+        src: ../roles/head/templates/slurmdbd.service.j2
+        dest: /etc/systemd/system/slurmdbd.service
+        mode: "0644"
+
+    - name: Reload systemd unit files
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Rewrite the local slurm modulefile to point at the Spack prefix
+      ansible.builtin.copy:
+        content: |
+          #%Module1.0
+          proc ModulesHelp { } {
+            puts stderr "Local Slurm {{ slurm_spack_version }} (fiehnlab cluster, Spack build)."
+            puts stderr "Matches hive's Slurm version. Sets PATH/LD_LIBRARY_PATH to the"
+            puts stderr "Spack-built prefix; the fiehnlab controller talks this protocol."
+          }
+          module-whatis "Local Slurm {{ slurm_spack_version }} (fiehnlab cluster controller, Spack build)"
+          prepend-path PATH            "{{ slurm_spack_prefix }}/bin"
+          prepend-path PATH            "{{ slurm_spack_prefix }}/sbin"
+          prepend-path LD_LIBRARY_PATH "{{ slurm_spack_prefix }}/lib"
+          prepend-path MANPATH         "{{ slurm_spack_prefix }}/share/man"
+        dest: "/opt/ohpc/pub/modulefiles/slurm/{{ slurm_spack_version }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Pin the new version as the Lmod default
+      ansible.builtin.copy:
+        content: |
+          #%Module1.0
+          set ModulesVersion "{{ slurm_spack_version }}"
+        dest: /opt/ohpc/pub/modulefiles/slurm/.version
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Start the new slurmdbd then slurmctld
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: started
+      loop: [slurmdbd, slurmctld]
+
+    # NOTE: full paths, not bare command names. Before cutover, OpenHPC's
+    # RPMs put sinfo/scontrol/sacctmgr/squeue straight on the default PATH
+    # (see roles/head/tasks/slurm.yml's modulefile comment); after this
+    # play removes those RPMs, the Spack-built equivalents live only under
+    # slurm_spack_prefix and are reachable interactively via the modulefile
+    # above -- but ansible.builtin.command runs non-interactively and never
+    # sources /etc/profile.d, so it would not find a bare `scontrol` here.
+    - name: Wait for slurmctld to accept connections
+      ansible.builtin.command: "{{ slurm_spack_prefix }}/bin/scontrol ping"
+      register: scontrol_ping
+      until: scontrol_ping.rc == 0
+      retries: 12
+      delay: 5
+      changed_when: false
+
+    - name: Verify sinfo reports the cluster cleanly
+      ansible.builtin.command: "{{ slurm_spack_prefix }}/bin/sinfo -h"
+      register: cutover_sinfo
+      changed_when: false
+      failed_when: cutover_sinfo.rc != 0
+
+    - name: Verify sacctmgr still sees the cluster's accounting
+      ansible.builtin.command: "{{ slurm_spack_prefix }}/bin/sacctmgr show cluster {{ cluster_name }} -n"
+      register: cutover_sacctmgr
+      changed_when: false
+      failed_when: cutover_sacctmgr.rc != 0 or cluster_name not in cutover_sacctmgr.stdout
+
+    - name: Report the running version
+      ansible.builtin.command: "{{ slurm_spack_prefix }}/bin/squeue --version"
+      register: cutover_version
+      changed_when: false
+
+    # Marker gating roles/head/tasks/slurm.yml's OpenHPC "ohpc-slurm-server"
+    # reinstall and its modulefile .version pin -- without this, the next
+    # routine `site.yml --tags head` converge would silently undo this
+    # cutover (see task-4-review.md Important finding #4). Created only
+    # here, after the new daemons are verified up above, so a failed
+    # cutover attempt never leaves this marker behind.
+    - name: Record that the Spack cutover has completed
+      ansible.builtin.copy:
+        content: |
+          Spack cutover to slurm {{ slurm_spack_version }} completed by
+          ansible/playbooks/cutover-slurm-spack.yml. Presence of this file
+          gates roles/head/tasks/slurm.yml's OpenHPC ohpc-slurm-server
+          reinstall and its slurm/.version modulefile pin -- do not remove
+          it unless intentionally rolling back to OpenHPC's packaged Slurm.
+        dest: /etc/slurm-spack-cutover-done
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Print cutover summary
+      ansible.builtin.debug:
+        msg: >-
+          Cutover complete: {{ cutover_version.stdout }} running.
+          Pre-cutover DB backup at
+          /root/slurm_acct_db-pre-cutover-{{ slurm_spack_version }}.sql.
+          Next: roll out the matching slurmd to compute nodes (see Task 5) —
+          do this promptly, Slurm only tolerates one version of controller
+          /worker skew during a rolling upgrade.
