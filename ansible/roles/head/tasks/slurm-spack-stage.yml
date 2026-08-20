@@ -19,6 +19,14 @@
 # dash-separated `slurm-26-05-1-1` (SchedMD's older tag scheme, still used for this
 # release). `slurm_spack_version` (group_vars/all/main.yml) is therefore "26-05-1-1", not
 # "26.05.1" — build notes §2.
+#
+# Compiler note (found validating this playbook against the live head, not in the
+# findings file): Task 1 built interactively as `diego`, whose login shell auto-loads
+# OpenHPC's `gnu13` module, putting gcc@13.2.0 first on PATH before Spack ever registered
+# a compiler. Ansible's tasks run as root via become with no such auto-load and no
+# compilers.yaml of their own, so without the explicit registration below root's Spack
+# would silently concretize (and rebuild, multi-hour, from scratch) against the bare
+# system gcc@11.5.0 instead of recognizing the already-built gcc@13.2.0 install.
 
 - name: Prerequisite OS packages for the Spack/Slurm build (all three were completely absent)
   ansible.builtin.dnf:
@@ -60,6 +68,42 @@
     regexp: '^\s*version\("{{ slurm_spack_version }}"'
     line: '    version("{{ slurm_spack_version }}", sha256="432362d3ced66476a8edb61b6c06b6f0c0c1b3bbbf40589fae94de0664c803b5")'
     insertafter: '^class Slurm'
+
+# Discovered while validating this playbook against the live head (not in Task 1's
+# findings file, since Task 1 built interactively as `diego`, whose login shell
+# auto-loads OpenHPC's `gnu13` module -- see roles/head/tasks/slurm.yml's
+# zzz-hpc-modules-autoload.sh -- putting gcc@13.2.0 first on PATH before Spack ever ran
+# `spack compiler find`). Ansible's tasks run as root via become, non-interactively, with
+# no module auto-load and no compilers.yaml of its own: a dry-run `spack spec -l` as root
+# showed a *different* concretization entirely, resolving every from-source package
+# (including the incidental Qt5/Boost/OpenMPI/Doxygen/Graphviz chain from build notes §6)
+# against the bare system gcc@11.5.0 instead of OpenHPC's gcc@13.2.0 that Task 1's build
+# actually used and validated. Left unfixed, this task file would silently trigger a
+# second, differently-compiled multi-hour build instead of recognizing the existing
+# install. Registering the same compiler root's Spack already exists under OpenHPC
+# (installed by slurm.yml's gnu13-compilers-ohpc package) and pinning %gcc@13.2.0 on the
+# install spec below makes concretization deterministic regardless of who invokes it.
+- name: Register OpenHPC's gcc 13.2.0 with Spack (matches the compiler Task 1's build actually used)
+  ansible.builtin.copy:
+    content: |
+      compilers:
+      - compiler:
+          spec: gcc@=13.2.0
+          paths:
+            cc: /opt/ohpc/pub/compiler/gcc/13.2.0/bin/gcc
+            cxx: /opt/ohpc/pub/compiler/gcc/13.2.0/bin/g++
+            f77: /opt/ohpc/pub/compiler/gcc/13.2.0/bin/gfortran
+            fc: /opt/ohpc/pub/compiler/gcc/13.2.0/bin/gfortran
+          flags: {}
+          operating_system: rocky9
+          target: x86_64
+          modules: []
+          environment: {}
+          extra_rpaths: []
+    dest: /root/.spack/linux/compilers.yaml
+    owner: root
+    group: root
+    mode: "0644"
 
 - name: Spack external-package pins (pmix/hwloc/ucx/mariadb against OpenHPC's/the system's installs; ucc unbuildable)
   ansible.builtin.copy:
@@ -117,7 +161,7 @@
   ansible.builtin.shell: |
     set -e
     source /opt/spack/share/spack/setup-env.sh
-    spack install -y slurm@{{ slurm_spack_version }} +hwloc+pmix+mariadb \
+    spack install -y slurm@{{ slurm_spack_version }}%gcc@13.2.0 +hwloc+pmix+mariadb \
       ^pmix@4.2.9 ^hwloc@2.13.0 ^ucx@1.20.1 ^mariadb@10.5.29
   args:
     executable: /bin/bash

@@ -54,8 +54,10 @@ else
   echo "  ok: does NOT declare munge as external (Spack builds its own)"
 fi
 
-check "installs slurm non-interactively at the pinned dash-form version" \
-  'spack install -y slurm@\{\{ slurm_spack_version \}\}' "$STAGE"
+check "registers OpenHPC's gcc 13.2.0 with Spack (root has no compilers.yaml otherwise -- would silently concretize/rebuild against the bare system gcc instead of recognizing Task 1's existing gcc@13.2.0 build)" \
+  'gcc@=13\.2\.0' "$STAGE"
+check "installs slurm non-interactively at the pinned dash-form version, compiler-pinned to gcc@13.2.0" \
+  'spack install -y slurm@\{\{ slurm_spack_version \}\}%gcc@13\.2\.0' "$STAGE"
 check "install spec carries the mandatory +hwloc+pmix+mariadb variant flags (Slurm defaults all three to false)" \
   '\+hwloc\+pmix\+mariadb' "$STAGE"
 check "install spec constrains mariadb (^mariadb@... -- required alongside +mariadb to concretize)" \
