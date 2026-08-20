@@ -145,19 +145,23 @@ run cp "${SLURM_SPACK_PREFIX}/sbin/slurmd" "${CHROOT}/usr/sbin/slurmd"
 run cp -r "${SLURM_SPACK_PREFIX}/lib/." "${CHROOT}${SLURM_SPACK_PREFIX}/lib/"
 
 # etc/slurmd.service.in (verbatim upstream content captured in
-# docs/runbooks/slurm-spack-build-notes.md), with the same substitutions
-# Task 2 applied to slurmctld.service.j2: @sbindir@ -> /usr/sbin/slurmd (the
-# fixed path above, not the Spack prefix -- this image bakes a standalone
-# binary+libs, unlike the head which runs slurmctld in place from its Spack
-# prefix); @SYSTEMD_TASKSMAX_OPTION@ -> TasksMax=infinity; and the
-# commented-out ConditionPathExists uncommented + hardcoded to the real
-# config path.
+# docs/runbooks/slurm-spack-build-notes.md), with the same @sbindir@ ->
+# /usr/sbin/slurmd (the fixed path above, not the Spack prefix -- this image
+# bakes a standalone binary+libs, unlike the head which runs slurmctld in
+# place from its Spack prefix) and @SYSTEMD_TASKSMAX_OPTION@ -> TasksMax=infinity
+# substitutions Task 2 applied to slurmctld.service.j2. UNLIKE slurmctld.service.j2,
+# ConditionPathExists is left commented out (upstream's own default): this
+# image runs slurmd configless (see SLURMD_OPTIONS="--conf-server" below) so
+# /etc/slurm/slurm.conf never exists locally on a compute node by design --
+# uncommenting this, as an earlier revision of this script mistakenly did by
+# analogy with the head's slurmctld unit, makes slurmd unconditionally refuse
+# to start on every boot.
 write /etc/systemd/system/slurmd.service <<'EOF'
 [Unit]
 Description=Slurm node daemon
 After=munge.service network-online.target remote-fs.target sssd.service
 Wants=network-online.target
-ConditionPathExists=/etc/slurm/slurm.conf
+#ConditionPathExists=/etc/slurm/slurm.conf
 
 [Service]
 Type=notify
