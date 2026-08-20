@@ -3,6 +3,18 @@ ClusterName={{ cluster_name }}
 SlurmctldHost=kvm-node-12({{ head_ip }})
 SlurmctldParameters=enable_configless
 AuthType=auth/munge
+# Explicit socket path: the Spack-built slurmctld/slurmd/slurmdbd (Slurm
+# 26-05-1-1, see docs/superpowers/specs/2026-08-19-slurm-spack-version-parity-design.md)
+# link against Spack's own munge build for compilation, and its compiled-in
+# default MUNGE socket path points at Spack's own munge package prefix
+# (e.g. /opt/spack/.../munge-.../var/run/munge/munge.socket.2) -- a socket
+# nothing ever listens on, since the real munged stays OpenHPC-managed by
+# design. Discovered live during Task 7's pre-cutover config-parse dry-run
+# (auth/munge init failed: "Failed to access .../munge.socket.2 ... No such
+# file or directory"), caught safely before any daemon was touched. This
+# override is a no-op for the OpenHPC-packaged binary too (its own compiled
+# default already matches this real path), so it's safe unconditionally.
+AuthInfo=socket=/var/run/munge/munge.socket.2
 SlurmUser=slurm
 StateSaveLocation=/var/spool/slurmctld
 SlurmdSpoolDir=/var/spool/slurmd
