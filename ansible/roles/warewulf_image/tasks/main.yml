@@ -20,6 +20,14 @@
     state: present
   tags: [image]
 
+- name: Locate the Spack-built Slurm prefix for the compute image
+  ansible.builtin.shell: |
+    source /opt/spack/share/spack/setup-env.sh
+    spack location -i slurm@{{ slurm_spack_version }}
+  register: image_slurm_spack_prefix
+  changed_when: false
+  tags: [image]
+
 - name: Build the golden compute image
   ansible.builtin.command:
     cmd: ./scripts/ww-build-image.sh
@@ -28,6 +36,7 @@
     HEAD_IP: "{{ head_ip }}"
     DNS: "{{ cluster_dns | join(' ') }}"
     IMAGE: "{{ warewulf_image_name }}"
+    SLURM_SPACK_PREFIX: "{{ image_slurm_spack_prefix.stdout | trim }}"
   register: build
   changed_when: build.rc == 0
   tags: [image]
