@@ -50,6 +50,13 @@ check_in_block(){
 check "slurmctld unit ExecStart uses the Spack prefix variable" \
   'ExecStart=\{\{ slurm_spack_prefix \}\}/sbin/slurmctld' "$CTLD"
 check "slurmctld unit is Type=notify (matches upstream)" '^Type=notify' "$CTLD"
+check "slurmctld unit ExecStart passes an explicit -f config path (the Spack build's default lookup path, slurm_spack_prefix/etc/slurm.conf, never exists -- confirmed live: slurmctld failed with 'cannot stat file .../etc/slurm.conf' without this flag)" \
+  'ExecStart=.*slurmctld.*-f /etc/slurm/slurm\.conf' "$CTLD"
+
+DBDCONF="$ROOT/ansible/roles/head/templates/slurmdbd.conf.j2"
+[ -f "$DBDCONF" ] || { echo "FAIL: $DBDCONF missing"; exit 1; }
+check "slurmdbd.conf carries its own AuthInfo (a separate file from slurm.conf -- slurm.conf's AuthInfo fix from PR #117 doesn't cover this one; confirmed live: slurmdbd failed to create a MUNGE credential without it)" \
+  '^AuthInfo=socket=/var/run/munge/munge\.socket\.2' "$DBDCONF"
 check "slurmdbd unit ExecStart uses the Spack prefix variable" \
   'ExecStart=\{\{ slurm_spack_prefix \}\}/sbin/slurmdbd' "$DBD"
 # NOTE: upstream etc/slurmdbd.service.in (Slurm 26.05.1, verbatim per
@@ -144,6 +151,19 @@ check "isolates the dry-run's SlurmctldPidFile from the live one (not the unrela
   'SlurmctldPidFile' "$CUTOVER"
 check "cleans up the config-parse dry-run scratch files afterward, even on failure (always: block)" \
   'always:' "$CUTOVER"
+
+# ---- Post-mortem fixes: both new daemons failed to start on the first
+# live attempt because their config paths only work by convention (stock
+# OpenHPC binaries default to /etc/slurm; the Spack build defaults to its
+# own install prefix's etc/, which nothing ever populates) ----
+check "the play sets SLURM_CONF so the Spack client tools (scontrol/sinfo/sacctmgr/squeue below) find the real config -- confirmed live: without it they fail with 'Could not establish a configuration source'" \
+  'SLURM_CONF: /etc/slurm/slurm\.conf' "$CUTOVER"
+check "symlinks slurmdbd.conf into the Spack prefix -- slurmdbd has no CLI/env override for its config path, unlike slurmctld's -f (confirmed live: slurmdbd failed with 'No slurmdbd.conf file' without this)" \
+  "state: link" "$CUTOVER"
+check "the slurmdbd.conf symlink points at the real, slurm.yml-rendered file" \
+  'src: /etc/slurm/slurmdbd\.conf' "$CUTOVER"
+check 'the rewritten modulefile also sets SLURM_CONF (interactive `module load slurm` usage needs the same fix as the ansible tasks)' \
+  'setenv\s+SLURM_CONF\s+"/etc/slurm/slurm\.conf"' "$CUTOVER"
 
 # ---- roles/head/tasks/slurm.yml must not undo a real cutover (review Important finding #4) ----
 SLURMYML="$ROOT/ansible/roles/head/tasks/slurm.yml"

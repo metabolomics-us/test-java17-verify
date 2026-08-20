@@ -28,6 +28,14 @@
 - name: Cutover to Spack-built Slurm (DESTRUCTIVE)
   hosts: head
   gather_facts: false
+  # The Spack-built client tools (scontrol/sinfo/sacctmgr/squeue below) have
+  # no config file at their default lookup path (slurm_spack_prefix/etc/ --
+  # nothing stages one there; slurmctld itself is pointed at the real path
+  # via an explicit -f flag in slurmctld.service.j2 instead, since that also
+  # controls where sibling files like cgroup.conf/job_container.conf resolve
+  # from). SLURM_CONF here gives the client tools the same real path.
+  environment:
+    SLURM_CONF: /etc/slurm/slurm.conf
   tasks:
     - name: Require explicit confirmation
       ansible.builtin.assert:
@@ -227,6 +235,25 @@
       ansible.builtin.systemd:
         daemon_reload: true
 
+    # slurmdbd has no CLI flag or environment-variable override for its
+    # config path (unlike slurmctld's -f) -- it only ever reads
+    # {{ slurm_spack_prefix }}/etc/slurmdbd.conf, which doesn't exist
+    # anywhere under the Spack install tree. A symlink is the only lever
+    # available. The real file (owner slurm, mode 0600) stays the single
+    # source of truth, rendered by roles/head/tasks/slurm.yml.
+    - name: Ensure the Spack prefix's etc directory exists (for the slurmdbd.conf symlink below)
+      ansible.builtin.file:
+        path: "{{ slurm_spack_prefix }}/etc"
+        state: directory
+        mode: "0755"
+
+    - name: Symlink slurmdbd.conf into the Spack prefix (slurmdbd has no CLI/env override for its config path)
+      ansible.builtin.file:
+        src: /etc/slurm/slurmdbd.conf
+        dest: "{{ slurm_spack_prefix }}/etc/slurmdbd.conf"
+        state: link
+        force: true
+
     - name: Rewrite the local slurm modulefile to point at the Spack prefix
       ansible.builtin.copy:
         content: |
@@ -241,6 +268,7 @@
           prepend-path PATH            "{{ slurm_spack_prefix }}/sbin"
           prepend-path LD_LIBRARY_PATH "{{ slurm_spack_prefix }}/lib"
           prepend-path MANPATH         "{{ slurm_spack_prefix }}/share/man"
+          setenv        SLURM_CONF     "/etc/slurm/slurm.conf"
         dest: "/opt/ohpc/pub/modulefiles/slurm/{{ slurm_spack_version }}"
         owner: root
         group: root
