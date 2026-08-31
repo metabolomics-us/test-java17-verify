@@ -116,11 +116,31 @@ check "main.yml imports the new stage task" \
 check "group_vars pins the target Slurm version in dash form (26-05-1-1, matching the real upstream tag slurm-26-05-1-1)" \
   'slurm_spack_version: "26-05-1-1"' "$ROOT/ansible/group_vars/all/main.yml"
 
+# ---- Compute-fleet CPU microarch fix: PR #121 reverted the Spack-built slurmd out of
+# the compute image because the unconstrained build above concretizes for the head's own
+# CPU (linux-rocky9-x86_64_v3 / Haswell-AVX2, per build notes line 309) and SIGILLs on
+# every compute node (node-9 Sandy Bridge, nodes 1,3-6,8 Westmere -- neither has AVX2).
+# The fix is a SECOND, separately-targeted Spack build, not a change to the one above:
+# the head-native build must stay unconstrained since it's correct for slurmctld/
+# slurmdbd (head-only, head's own CPU) and already live per PRs #116-120.
+check "group_vars declares a portable compute-fleet Spack target distinct from the head's own CPU (westmere: the oldest microarch actually present -- node-9's sandybridge is a strict ISA superset of it in archspec's hierarchy, so one westmere build covers both)" \
+  'slurm_spack_compute_target: "westmere"' "$ROOT/ansible/group_vars/all/main.yml"
+check "builds a SEPARATE, compute-targeted Slurm install (does not touch the head-native spec above)" \
+  'spack install -y slurm@\{\{ slurm_spack_version \}\}%gcc@13\.2\.0 target=\{\{ slurm_spack_compute_target \}\}' "$STAGE"
+check "compute build spec carries the same mandatory +hwloc+pmix+mariadb variant flags as the head build" \
+  '\+hwloc\+pmix\+mariadb' "$STAGE"
+check "the compute build's idempotency marker is target-aware (a distinct filename from the head build's marker -- otherwise Ansible would see the pre-existing head-build marker and skip this task entirely, silently no-op'ing the fix)" \
+  'creates: "/opt/spack/\.slurm-\{\{ slurm_spack_version \}\}-\{\{ slurm_spack_compute_target \}\}-installed"' "$STAGE"
+check "the head-native build keeps its original, version-only idempotency marker unchanged (already satisfied on the live head -- renaming it would make Ansible re-run that already-completed build)" \
+  'creates: "/opt/spack/\.slurm-\{\{ slurm_spack_version \}\}-installed"' "$STAGE"
+
 # ---- Cutover playbook (Task 4) ----
 CUTOVER="$ROOT/ansible/playbooks/cutover-slurm-spack.yml"
 [ -f "$CUTOVER" ] || { echo "FAIL: $CUTOVER missing"; exit 1; }
 check "requires explicit confirmation" \
   "confirm | default\('') == 'yes'" "$CUTOVER"
+check "the head-native prefix lookup disambiguates by the current host's own target (spack arch --target) -- once the compute-targeted build (fix/spack-slurm-compute-microarch-target) also exists, an unconstrained 'spack location -i slurm@version' would match two installed specs and error out" \
+  'spack location -i slurm@\{\{ slurm_spack_version \}\} target=\$\(spack arch --target\)' "$CUTOVER"
 check "backs up the accounting DB before touching anything" \
   'mysqldump' "$CUTOVER"
 check "stops the old slurmdbd/slurmctld before removing packages" \

@@ -197,3 +197,40 @@
     state: touch
     mode: "0644"
   when: slurm_spack_build is changed
+
+# CPU microarch fix (PR #121 reverted the compute image's Spack slurmd because of this):
+# the build above concretizes with NO target constraint, so Spack's concretizer defaults
+# to archspec's detection of THIS host (kvm-node-12, Haswell) -- confirmed via the real
+# installed prefix in build notes line 309 (linux-rocky9-x86_64_v3, the AVX2 psABI
+# level). That's correct for the build above, which only ever backs slurmctld/slurmdbd
+# running right here on the head's own CPU. It is NOT safe for slurmd, which runs on
+# compute nodes that are all older (see slurm_spack_compute_target's definition in
+# group_vars/all/main.yml for the exact hardware). This is therefore a SEPARATE spec of
+# the same Slurm version, explicitly pinned to a portable target, not a change to the
+# head-native build above.
+- name: "Build Slurm via Spack for compute nodes (portable target, external pmix/hwloc/ucx/mariadb; own munge): {{ slurm_spack_version }}"
+  ansible.builtin.shell: |
+    set -e
+    source /opt/spack/share/spack/setup-env.sh
+    spack install -y slurm@{{ slurm_spack_version }}%gcc@13.2.0 target={{ slurm_spack_compute_target }} \
+      +hwloc+pmix+mariadb ^pmix@4.2.9 ^hwloc@2.13.0 ^ucx@1.20.1 ^mariadb@10.5.29
+  args:
+    executable: /bin/bash
+    creates: "/opt/spack/.slurm-{{ slurm_spack_version }}-{{ slurm_spack_compute_target }}-installed"
+  environment:
+    # Same rationale as the head build's task above (external hwloc's hwloc.pc not
+    # resolving inside Spack's build sandbox otherwise).
+    PKG_CONFIG_PATH: "/usr/lib64/pkgconfig:{{ ansible_env.PKG_CONFIG_PATH | default('') }}"
+  register: slurm_spack_compute_build
+
+# Deliberately a DISTINCT marker filename from the head build's (target-qualified, not
+# just version-qualified): the head build's marker already exists on the live head from
+# its earlier, still-valid completion. Reusing that same marker name here would make
+# Ansible's `creates:` guard see it as already-satisfied and skip this task forever,
+# silently no-op'ing the whole fix.
+- name: "Mark the compute build complete (creates: guard for idempotent re-runs)"
+  ansible.builtin.file:
+    path: "/opt/spack/.slurm-{{ slurm_spack_version }}-{{ slurm_spack_compute_target }}-installed"
+    state: touch
+    mode: "0644"
+  when: slurm_spack_compute_build is changed
