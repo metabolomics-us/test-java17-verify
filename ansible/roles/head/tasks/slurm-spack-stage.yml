@@ -208,6 +208,16 @@
 # group_vars/all/main.yml for the exact hardware). This is therefore a SEPARATE spec of
 # the same Slurm version, explicitly pinned to a portable target, not a change to the
 # head-native build above.
+#
+# TODO (verify during Task 7 Step 2's live retry, not done here): target= only
+# constrains code Spack itself compiles (Slurm, munge) -- it does NOT touch pmix/hwloc/
+# ucx below, which are pinned buildable:false externals (pre-built OpenHPC RPM
+# binaries) that this slurmd dynamically links against. Very likely already safe (RPM
+# binaries are conventionally built generic for exactly this heterogeneous-cluster
+# reason, and UCX specifically does runtime CPU dispatch for its SIMD paths rather than
+# baking in a compile-time target) but unverified -- spot-check with e.g. `objdump -d
+# libpmix.so.2 libhwloc.so.15 | grep -E 'vzeroupper|ymm'` on the compute image before
+# treating the SIGILL class as fully closed, not just Slurm's own object code.
 - name: "Build Slurm via Spack for compute nodes (portable target, external pmix/hwloc/ucx/mariadb; own munge): {{ slurm_spack_version }}"
   ansible.builtin.shell: |
     set -e
