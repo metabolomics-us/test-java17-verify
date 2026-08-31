@@ -200,14 +200,15 @@
 
 # CPU microarch fix (PR #121 reverted the compute image's Spack slurmd because of this):
 # the build above concretizes with NO target constraint, so Spack's concretizer defaults
-# to archspec's detection of THIS host (kvm-node-12, Haswell) -- confirmed via the real
-# installed prefix in build notes line 309 (linux-rocky9-x86_64_v3, the AVX2 psABI
-# level). That's correct for the build above, which only ever backs slurmctld/slurmdbd
-# running right here on the head's own CPU. It is NOT safe for slurmd, which runs on
-# compute nodes that are all older (see slurm_spack_compute_target's definition in
-# group_vars/all/main.yml for the exact hardware). This is therefore a SEPARATE spec of
-# the same Slurm version, explicitly pinned to a portable target, not a change to the
-# head-native build above.
+# to archspec's detection of THIS host -- confirmed via the real installed prefix in
+# build notes line 309 (linux-rocky9-x86_64_v3, the AVX2 psABI level; kvm-node-12 being a
+# KVM virtual machine is why archspec reports a generic level here rather than a vendor
+# codename like "haswell" -- see slurm_spack_compute_target's definition in
+# group_vars/all/main.yml). That default is correct for the build above, which only ever
+# backs slurmctld/slurmdbd running right here on the head's own CPU. It is NOT safe for
+# slurmd, which runs on compute nodes that are all older (see slurm_spack_compute_target
+# for the exact hardware). This is therefore a SEPARATE spec of the same Slurm version,
+# explicitly pinned to a portable target, not a change to the head-native build above.
 #
 # TODO (verify during Task 7 Step 2's live retry, not done here): target= only
 # constrains code Spack itself compiles (Slurm, munge) -- it does NOT touch pmix/hwloc/

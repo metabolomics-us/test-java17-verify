@@ -123,8 +123,8 @@ check "group_vars pins the target Slurm version in dash form (26-05-1-1, matchin
 # The fix is a SECOND, separately-targeted Spack build, not a change to the one above:
 # the head-native build must stay unconstrained since it's correct for slurmctld/
 # slurmdbd (head-only, head's own CPU) and already live per PRs #116-120.
-check "group_vars declares a portable compute-fleet Spack target distinct from the head's own CPU (westmere: the oldest microarch actually present -- node-9's sandybridge is a strict ISA superset of it in archspec's hierarchy, so one westmere build covers both)" \
-  'slurm_spack_compute_target: "westmere"' "$ROOT/ansible/group_vars/all/main.yml"
+check "group_vars declares a portable compute-fleet Spack target using a GENERIC level, not a vendor codename (confirmed live: kvm-node-12 is a KVM VM whose archspec self-detection is the generic 'x86_64_v3', not a codename like 'haswell' -- Spack's host_compatible concretizer check rejects a vendor codename like 'westmere' as incompatible with a generic-level host outright, even though it would be ISA-safe; x86_64_v2 sits in the same generic lineage as the host AND is exactly Westmere-class in real feature terms)" \
+  'slurm_spack_compute_target: "x86_64_v2"' "$ROOT/ansible/group_vars/all/main.yml"
 check "builds a SEPARATE, compute-targeted Slurm install (does not touch the head-native spec above)" \
   'spack install -y slurm@\{\{ slurm_spack_version \}\}%gcc@13\.2\.0 target=\{\{ slurm_spack_compute_target \}\}' "$STAGE"
 check "compute build spec carries the same mandatory +hwloc+pmix+mariadb variant flags as the head build" \
