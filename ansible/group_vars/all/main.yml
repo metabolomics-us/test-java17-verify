@@ -93,3 +93,14 @@ grafana_bind_addr: "{{ head_ip }}"   # cluster IP (192.168.5.31) → reachable o
 # (slurm-26-05-1-1), not the dotted "26.05.1" release name slurmctld -V prints --
 # Spack's own slurm package.py doesn't resolve the dotted form (build notes §2).
 slurm_spack_version: "26-05-1-1"
+
+# Compute nodes are older than the head (kvm-node-12, Haswell/AVX2) and SIGILL on a
+# slurmd built for it -- confirmed live via the node-9 canary reboot of Task 7 Step 2
+# (PR #121): node-9 is Sandy Bridge (AVX only), nodes 1,3-6,8 are Westmere (no AVX at
+# all). westmere is deliberately the oldest microarch actually present, not a generic
+# x86_64 baseline: archspec's x86 hierarchy makes every newer Intel generation
+# (including sandybridge) a strict ISA superset of westmere, so one westmere-targeted
+# build runs unmodified on the whole compute fleet while still getting SSE4.2/AES-NI
+# codegen the true generic baseline would forgo. See roles/head/tasks/
+# slurm-spack-stage.yml's compute-targeted build task for the full story.
+slurm_spack_compute_target: "westmere"

@@ -43,10 +43,21 @@
         fail_msg: "Refusing destructive cutover. Re-run with -e confirm=yes."
         quiet: true
 
-    - name: Locate the Spack-built Slurm prefix
+    # target=$(spack arch --target) pins this lookup to the head-native build (the one
+    # this playbook actually cuts the controller over to) rather than the separate,
+    # portable-target build roles/head/tasks/slurm-spack-stage.yml also stages for
+    # compute nodes (slurm_spack_compute_target, group_vars/all/main.yml). Once both
+    # exist, an unconstrained `spack location -i slurm@{{ slurm_spack_version }}` would
+    # match two installed specs and error out ("matches multiple packages") instead of
+    # picking one. `spack arch --target` reports exactly the microarchitecture the
+    # concretizer defaults to on this host when no target is given -- the same
+    # auto-detection that produced the head-native build in the first place -- so this
+    # stays correct without hardcoding a literal microarch name that could drift across
+    # Spack/compiler versions.
+    - name: Locate the Spack-built Slurm prefix (head-native build -- excludes the separate compute-targeted build)
       ansible.builtin.shell: |
         source /opt/spack/share/spack/setup-env.sh
-        spack location -i slurm@{{ slurm_spack_version }}
+        spack location -i slurm@{{ slurm_spack_version }} target=$(spack arch --target)
       args:
         executable: /bin/bash
       register: slurm_spack_prefix_lookup
