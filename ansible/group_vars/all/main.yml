@@ -97,10 +97,19 @@ slurm_spack_version: "26-05-1-1"
 # Compute nodes are older than the head (kvm-node-12, Haswell/AVX2) and SIGILL on a
 # slurmd built for it -- confirmed live via the node-9 canary reboot of Task 7 Step 2
 # (PR #121): node-9 is Sandy Bridge (AVX only), nodes 1,3-6,8 are Westmere (no AVX at
-# all). westmere is deliberately the oldest microarch actually present, not a generic
-# x86_64 baseline: archspec's x86 hierarchy makes every newer Intel generation
-# (including sandybridge) a strict ISA superset of westmere, so one westmere-targeted
-# build runs unmodified on the whole compute fleet while still getting SSE4.2/AES-NI
-# codegen the true generic baseline would forgo. See roles/head/tasks/
-# slurm-spack-stage.yml's compute-targeted build task for the full story.
-slurm_spack_compute_target: "westmere"
+# all).
+#
+# NOT a vendor codename (e.g. "westmere") -- confirmed live on kvm-node-12 (PR #122
+# follow-up, same day): `spack arch` there reports the GENERIC level "x86_64_v3", not a
+# specific codename, almost certainly because kvm-node-12 is itself a KVM virtual
+# machine and archspec can't fingerprint a virtualized CPU to a real Intel
+# microarchitecture. Spack's default `concretizer:targets:host_compatible: true` only
+# allows targets in the SAME classification lineage as the host's own detected target --
+# a vendor codename isn't treated as compatible with a generic-level host even when it
+# would be ISA-safe in raw feature terms, and `target=westmere` was rejected outright
+# with "not compatible with this machine" (reproduced with a bare `spack spec`, not just
+# inside Ansible). x86_64_v2 (SSE4.2/POPCNT/CMPXCHG16B baseline) sits in the SAME
+# generic-level lineage as the host's x86_64_v3 (concretizes cleanly, confirmed live) and
+# is exactly Westmere-class hardware in real feature terms (Westmere, a 2010
+# Nehalem-derived chip, supports SSE4.2) -- Sandy Bridge trivially satisfies it too.
+slurm_spack_compute_target: "x86_64_v2"
