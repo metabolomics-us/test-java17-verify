@@ -22,6 +22,20 @@ DRY_RUN=1 HEAD_IP=192.168.5.31 DNS="1.2.3.4" "$DIR/ww-build-image.sh" > "$TMP/ou
 OUT="$TMP/out.txt"
 
 check "imports rocky9 base image"            'wwctl image import .*rockylinux:9 rocky9' "$OUT"
+# Live cluster run 2026-08-31: `wwctl image import ... || true` blindly swallowed EVERY
+# import failure, not just the harmless "image already exists" one the persistent-chroot
+# design (script header) expects on every re-run -- a real failure (that day: a
+# transient DNS resolution blip on a LATER, unrelated dnf step, but the blanket `|| true`
+# on THIS step meant any future real import failure, e.g. registry auth or network down
+# pulling a brand-new image name, would have been silently ignored too, leaving a
+# missing/incomplete rootfs behind). Fix: explicitly check for the existing chroot and
+# skip re-importing (matches the documented reuse-the-persistent-chroot design) instead
+# of relying on wwctl's own "already exists" error being swallowed alongside everything
+# else.
+check_not "no longer blindly swallows wwctl image import failures with '|| true' (that also hid unrelated real failures, not just the harmless already-exists case)" \
+  'wwctl image import.*\|\| true' "$DIR/ww-build-image.sh"
+check "explicitly skips re-import when the chroot already exists, so a genuine import failure (network/registry/etc.) is no longer silently swallowed" \
+  '\[ "\$\{DRY_RUN:-0\}" = "1" \] \|\| \[ ! -d "\$CHROOT" \]' "$DIR/ww-build-image.sh"
 check "installs into rootfs via installroot" 'dnf --installroot=[^ ]*rocky9/rootfs .* install' "$OUT"
 check "points dnf at the head's reposdir"    'dnf --installroot=[^ ]*rocky9/rootfs .*--setopt=reposdir=/etc/yum.repos.d' "$OUT"
 check "installs the slurmd daemon"           'slurm-slurmd-ohpc' "$OUT"

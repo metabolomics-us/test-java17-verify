@@ -45,8 +45,19 @@ mount_chroot(){ for m in proc sys dev dev/pts; do run mkdir -p "${CHROOT}/${m}";
   mountpoint -q "${CHROOT}/dev"     || mount --bind   /dev     "${CHROOT}/dev"
   mountpoint -q "${CHROOT}/dev/pts" || mount --bind   /dev/pts "${CHROOT}/dev/pts"; }
 
-# 1. Base image (populates the rootfs from the OCI image)
-run wwctl image import "docker://ghcr.io/warewulf/warewulf-rockylinux:9" "$IMAGE" || true
+# 1. Base image (populates the rootfs from the OCI image). Only import when this image
+# doesn't already exist: wwctl refuses (exit 1) to import over an existing image name
+# without --force/--update, which is expected on every re-run of this idempotent script
+# (see header) -- but blindly swallowing that with `|| true` (former behavior) also
+# swallowed any OTHER real import failure (network down, registry auth, ...), silently
+# leaving a missing/incomplete rootfs behind instead of failing loudly. Checking first
+# makes the "reuse the persistent chroot" behavior explicit instead of relying on
+# wwctl's own error being ignored.
+if [ "${DRY_RUN:-0}" = "1" ] || [ ! -d "$CHROOT" ]; then
+  run wwctl image import "docker://ghcr.io/warewulf/warewulf-rockylinux:9" "$IMAGE"
+else
+  echo "image '$IMAGE' already exists at $CHROOT — reusing (not re-importing)" >&2
+fi
 if [ "${DRY_RUN:-0}" != "1" ] && [ ! -d "$CHROOT" ]; then
   echo "ERROR: image import failed — $CHROOT does not exist" >&2; exit 1
 fi
