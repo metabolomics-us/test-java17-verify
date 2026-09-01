@@ -187,9 +187,17 @@ elif [ -d "${CHROOT}/opt/spack/opt/spack" ]; then
   done
 fi
 
-run mkdir -p "${CHROOT}/usr/sbin" "${CHROOT}${SLURM_SPACK_PREFIX}/lib"
+run mkdir -p "${CHROOT}/usr/sbin" "${CHROOT}${SLURM_SPACK_PREFIX}/lib" "${CHROOT}${SLURM_SPACK_PREFIX}/sbin"
 run cp "${SLURM_SPACK_PREFIX}/sbin/slurmd" "${CHROOT}/usr/sbin/slurmd"
 run cp -r "${SLURM_SPACK_PREFIX}/lib/." "${CHROOT}${SLURM_SPACK_PREFIX}/lib/"
+# slurmd execs slurmstepd (its job-step helper) via a compile-time-baked absolute path
+# under its OWN original Spack prefix -- same class of baked-in-absolute-path behavior
+# as the lib/ RPATH mirror above, confirmed live: slurmd started (first ever full boot
+# of the Spack slurmd, 2026-09-01 -- no SIGILL, no cgroup error, no missing-logdir
+# error) but immediately fatal'd with "Unable to find slurmstepd file at
+# .../sbin/slurmstepd" since this script never copied it in at all. Only slurmstepd is
+# needed here (sackd/slurmctld/slurmdbd in the same sbin/ are head-side only).
+run cp "${SLURM_SPACK_PREFIX}/sbin/slurmstepd" "${CHROOT}${SLURM_SPACK_PREFIX}/sbin/slurmstepd"
 
 # The old slurm-slurmd-ohpc RPM implicitly owned/created this directory as part of
 # package installation. Nothing does that for a Spack binary baked in directly --
