@@ -159,10 +159,19 @@
         # dbus-1.12.20 is already active on every node (confirmed live, 2026-09-01), so
         # there's no reason for Spack to build its own and no need to ship extra libs
         # into the compute image: the compute image already has the real system dbus.
+        #
+        # Version tag is 1.12.8, NOT the real installed 1.12.20 (an EL-patched string
+        # Spack's own dbus package.py doesn't declare) -- concretization of the external
+        # itself failed with the real version ("Cannot satisfy 'dbus@1.12.20'" / a
+        # build_system variant conflict tied to Spack's own declared 1.15 cutover),
+        # confirmed live with a dry-run `spack spec`. Same "most defensible tag
+        # available" precedent as mariadb@10.5.29 above -- 1.12.8 is Spack's closest
+        # declared version in the same 1.12.x line (`spack versions dbus`), and dbus's
+        # API has been stable across these patch releases regardless.
         dbus:
           buildable: false
           externals:
-            - spec: dbus@1.12.20
+            - spec: dbus@1.12.8
               prefix: /usr
         # ucc (pulled in incidentally by OpenMPI's default fabric selection during the
         # build) fails to compile against the external ucx@1.20.1 — a real, deterministic
@@ -255,7 +264,7 @@
     set -e
     source /opt/spack/share/spack/setup-env.sh
     spack install -y slurm@{{ slurm_spack_version }}%gcc@13.2.0 target={{ slurm_spack_compute_target }} \
-      +hwloc+pmix+mariadb+cgroup ^pmix@4.2.9 ^hwloc@2.13.0 ^ucx@1.20.1 ^mariadb@10.5.29 ^dbus@1.12.20
+      +hwloc+pmix+mariadb+cgroup ^pmix@4.2.9 ^hwloc@2.13.0 ^ucx@1.20.1 ^mariadb@10.5.29 ^dbus@1.12.8
   args:
     executable: /bin/bash
     creates: "/opt/spack/.slurm-{{ slurm_spack_version }}-{{ slurm_spack_compute_target }}-cgroup-installed"
