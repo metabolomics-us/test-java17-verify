@@ -11,3 +11,26 @@
     name: chronyd
     enabled: true
     state: started
+
+# Config-content checks alone don't prove chronyd is actually SERVING clients. A
+# long-running chronyd process only picks up a NEW config on restart, and the
+# template task's `notify: Restart chronyd` handler above only fires when the
+# rendered file's CONTENT changes -- once the config stabilizes, nothing ever forces
+# a reconciliation again. Confirmed live 2026-09-01: chronyd here ran from 2026-06-29
+# to 2026-09-01 never actually listening on UDP 123 despite the config already being
+# correct that whole time, discovered only because an 8-node srun job failed with
+# "Job credential expired" (munge needs synced clocks) -- see memory
+# chronyd-server-silently-broken-since-june.md. This checks chronyd's ACTUAL live
+# listening behavior every converge, independent of the template's changed/unchanged
+# state, and self-heals by restarting it directly (not just re-notifying a handler
+# that may never fire again) if it's ever found not actually serving.
+- name: Check whether chronyd is actually listening for NTP on the cluster interface
+  ansible.builtin.command: ss -uln
+  register: chrony_listen_check
+  changed_when: false
+
+- name: Restart chronyd if it isn't actually serving NTP despite the config being correct
+  ansible.builtin.systemd:
+    name: chronyd
+    state: restarted
+  when: (head_ip + ':123') not in chrony_listen_check.stdout
