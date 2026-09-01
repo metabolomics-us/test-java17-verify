@@ -40,5 +40,8 @@ check "autoload script loads slurm" 'module load slurm' "$SLURM"
 check "autoload script loads gnu13 + openmpi5" 'module load gnu13' "$SLURM"
 check "autoload script is a no-op inside Slurm job steps" 'SLURM_NODELIST' "$SLURM"
 check "autoload script skips root" 'id -u.*-ne 0|EUID' "$SLURM"
+check "autoload script only runs for interactive shells (not every scripted/Ansible SSH command)" \
+  'case \$- in' "$SLURM"
+check "interactive guard checks for the 'i' shell option" '\*i\*\)' "$SLURM"
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
