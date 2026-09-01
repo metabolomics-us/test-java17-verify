@@ -22,5 +22,15 @@ check "pauses for confirmation before the destructive cutover step" \
   'read -r -p' "$SCRIPT"
 check "documents Spack's dash-separated version form, not the dotted release name" \
   '26-[0-9]+-[0-9]+-[0-9]+' "$SCRIPT"
+check "validates VERSION against the dash-separated form before doing anything" \
+  '\[\[ "\$VERSION" =~ \^\[0-9\]\+-\[0-9\]\+-\[0-9\]\+-\[0-9\]\+\$ \]\]' "$SCRIPT"
+
+if out=$("$SCRIPT" 26.11.1 2>&1); then
+  echo "  FAIL: rejects the dotted release form — exited 0 for '26.11.1'"; fail=1
+elif ! echo "$out" | grep -q "dash-separated form"; then
+  echo "  FAIL: rejects the dotted release form — got no clear error: $out"; fail=1
+else
+  echo "  ok: rejects the dotted release form"
+fi
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

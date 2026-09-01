@@ -18,6 +18,11 @@
 set -euo pipefail
 
 VERSION="${1:?usage: $0 <slurm version, Spack dash form e.g. 26-11-1-1 -- NOT the dotted release name>}"
+[[ "$VERSION" =~ ^[0-9]+-[0-9]+-[0-9]+-[0-9]+$ ]] || {
+  echo "ERROR: '$VERSION' isn't Spack's dash-separated form (expected e.g. 26-11-1-1)." >&2
+  echo "Use the dash form, not the dotted release name (e.g. 26.11.1) -- see the header comment." >&2
+  exit 1
+}
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 echo "=== Bumping slurm_spack_version to $VERSION in ansible/group_vars/all/main.yml ==="
