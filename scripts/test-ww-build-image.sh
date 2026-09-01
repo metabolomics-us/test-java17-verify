@@ -95,6 +95,14 @@ check "prunes stale Spack Slurm builds from a previous run before copying in the
   'prune stale Spack Slurm builds under .*rocky9/rootfs/opt/spack/opt/spack' "$OUT"
 check "prune logic keeps only the current SLURM_SPACK_PREFIX, discards everything else" \
   '\[ "\$d" = "\$\{CHROOT\}\$\{SLURM_SPACK_PREFIX\}" \] \|\| rm -rf "\$d"' "$DIR/ww-build-image.sh"
+# Live regression (2026-09-01): an earlier version of this fix hardcoded
+# `-mindepth 2 -maxdepth 2`, which silently matched ZERO directories against the real
+# layout (<arch>/<compiler>/slurm-<hash>, 3 levels deep) -- verified live: the chroot
+# was still 4.7G with all 3 stale copies after a real image rebuild with that "fix" in
+# place. No depth limit at all (matching purely by name) is what was actually verified
+# correct against the live chroot.
+check "prune find has no hardcoded depth limit (an earlier version's -mindepth 2 -maxdepth 2 silently matched nothing against the real 3-level-deep layout)" \
+  'find "\$\{CHROOT\}/opt/spack/opt/spack" -mindepth 1 -type d -iname .slurm-\*.' "$DIR/ww-build-image.sh"
 check "prune guards the find with a directory-exists check (not a bare '|| true') so it survives a chroot that has no Spack tree yet without silently swallowing a real rm failure" \
   'elif \[ -d "\$\{CHROOT\}/opt/spack/opt/spack" \]' "$DIR/ww-build-image.sh"
 check "copies the Spack-built slurmd binary into the image at a fixed path" \

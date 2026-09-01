@@ -175,7 +175,14 @@ elif [ -d "${CHROOT}/opt/spack/opt/spack" ]; then
   # read; do :; done` exits 1 under pipefail even though the loop body itself is a
   # no-op) -- guarded above with the `[ -d ... ]` check instead of a bare `|| true` so a
   # genuine failure inside the loop (e.g. a permissions error on `rm -rf`) still surfaces.
-  find "${CHROOT}/opt/spack/opt/spack" -mindepth 2 -maxdepth 2 -type d -name 'slurm-*' | while read -r d; do
+  # No -mindepth/-maxdepth: the real layout is <arch>/<compiler>/slurm-<hash> (3 levels
+  # under opt/spack/opt/spack, e.g. linux-rocky9-x86_64_v2/gcc-13.2.0/slurm-26-05-1-1-...)
+  # -- an earlier version of this fix hardcoded -mindepth 2 -maxdepth 2 (2 levels),
+  # verified live to silently match ZERO directories, making that "fix" a complete no-op
+  # (confirmed: the chroot was still 4.7G with all 3 stale copies after a real rebuild).
+  # Matching by name only, at any depth, is also robust to a future compiler-version
+  # bump changing the middle path segment.
+  find "${CHROOT}/opt/spack/opt/spack" -mindepth 1 -type d -iname 'slurm-*' | while read -r d; do
     [ "$d" = "${CHROOT}${SLURM_SPACK_PREFIX}" ] || rm -rf "$d"
   done
 fi
