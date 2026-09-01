@@ -16,8 +16,12 @@ check "tagged image"                     'image'                         "$M"
 # 'spack location -i slurm@version' would match both and error out ("matches multiple
 # packages") instead of resolving to the compute-specific build this image actually
 # needs to copy in.
-check "locates the compute-targeted Spack Slurm prefix (not the head-native build)" \
-  'spack location -i slurm@\{\{ slurm_spack_version \}\} target=\{\{ slurm_spack_compute_target \}\}' "$M"
+# Live run 2026-09-01: target= alone stopped being unique once PR #126's +cgroup fix
+# left a SECOND compute-targeted spec installed alongside the original cgroup-less one
+# (same version, same target, different variant) -- `spack location -i` errored with
+# "matches multiple packages". +cgroup added to disambiguate down to the real one.
+check "locates the compute-targeted Spack Slurm prefix (not the head-native build, and not a superseded pre-+cgroup compute build)" \
+  'spack location -i slurm@\{\{ slurm_spack_version \}\} target=\{\{ slurm_spack_compute_target \}\} \+cgroup' "$M"
 check "passes the resolved prefix to ww-build-image.sh as SLURM_SPACK_PREFIX"      'SLURM_SPACK_PREFIX:.*image_slurm_spack_prefix' "$M"
 ( cd "$ROOT/ansible" && ansible-playbook site.yml --syntax-check >/dev/null 2>&1 ) \
   && echo "  ok: full site.yml syntax-check" || { echo "  FAIL: site.yml syntax-check"; fail=1; }
