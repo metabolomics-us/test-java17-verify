@@ -156,6 +156,25 @@ inchroot "chmod 0400 /etc/beegfs/connauthfile"
 # configured (default compress/none) so that plugin is never loaded -- add
 # the `lz4` package here first if that ever changes.
 : "${SLURM_SPACK_PREFIX:?set SLURM_SPACK_PREFIX (output of: source /opt/spack/share/spack/setup-env.sh; spack location -i slurm@26-05-1-1 target=x86_64_v2)}"
+
+# Prune any stale Spack Slurm build a PREVIOUS run of this script copied in under a
+# different resolved SLURM_SPACK_PREFIX (e.g. before the target=/+cgroup split existed,
+# or after a later variant/target change bumped the hash). The persistent/incremental
+# chroot (see script header) never cleans these up on its own -- confirmed live,
+# 2026-09-01: THREE separate ~455MB copies had silently accumulated here over time, one
+# of them literally the HEAD's own x86_64_v3 build (which should never be in a compute
+# image at all -- that one only ever backs slurmctld/slurmdbd, running on the head
+# itself). Bloated the compiled image (4.7G chroot, 1.4G of it stale Spack Slurm copies)
+# enough to hit a boot-time "Requested memory not available" failure on node-9's legacy
+# BIOS/PXE boot path -- confirmed unrelated to the node's actual installed RAM (245GB).
+if [ "${DRY_RUN:-0}" = "1" ]; then
+  echo "prune stale Spack Slurm builds under ${CHROOT}/opt/spack/opt/spack (keep only ${SLURM_SPACK_PREFIX})"
+else
+  find "${CHROOT}/opt/spack/opt/spack" -mindepth 2 -maxdepth 2 -type d -name 'slurm-*' 2>/dev/null | while read -r d; do
+    [ "$d" = "${CHROOT}${SLURM_SPACK_PREFIX}" ] || rm -rf "$d"
+  done
+fi
+
 run mkdir -p "${CHROOT}/usr/sbin" "${CHROOT}${SLURM_SPACK_PREFIX}/lib"
 run cp "${SLURM_SPACK_PREFIX}/sbin/slurmd" "${CHROOT}/usr/sbin/slurmd"
 run cp -r "${SLURM_SPACK_PREFIX}/lib/." "${CHROOT}${SLURM_SPACK_PREFIX}/lib/"

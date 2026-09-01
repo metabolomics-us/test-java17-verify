@@ -84,6 +84,17 @@ else echo "  ok: missing HEAD_IP errors out"; fi
 # lookup that used to work when only one Spack Slurm spec existed).
 check_not "no longer installs slurm-slurmd-ohpc from dnf" \
   'dnf --installroot=[^ ]*rocky9/rootfs .*slurm-slurmd-ohpc' "$OUT"
+# Live boot failure, 2026-09-01: the persistent/incremental chroot (see script header)
+# never cleans up a Spack Slurm build copied in by a PREVIOUS run under a different
+# resolved SLURM_SPACK_PREFIX. THREE separate ~455MB copies had silently accumulated --
+# one of them literally the HEAD's own x86_64_v3 build, which should never be in a
+# compute image at all. Bloated the compiled image (4.7G chroot, 1.4G of it stale) enough
+# to hit a boot-time "Requested memory not available" failure on node-9's legacy
+# BIOS/PXE boot path -- confirmed unrelated to the node's actual installed RAM (245GB).
+check "prunes stale Spack Slurm builds from a previous run before copying in the current one" \
+  'prune stale Spack Slurm builds under .*rocky9/rootfs/opt/spack/opt/spack' "$OUT"
+check "prune logic keeps only the current SLURM_SPACK_PREFIX, discards everything else" \
+  '\[ "\$d" = "\$\{CHROOT\}\$\{SLURM_SPACK_PREFIX\}" \] \|\| rm -rf "\$d"' "$DIR/ww-build-image.sh"
 check "copies the Spack-built slurmd binary into the image at a fixed path" \
   'cp .*/sbin/slurmd.*rootfs/usr/sbin/slurmd' "$OUT"
 check "mirrors the Spack-built slurmd's lib tree at its own absolute prefix path" \
