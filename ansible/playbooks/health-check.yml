@@ -6,11 +6,16 @@
 - name: Cluster health check + safe auto-remediation
   hosts: head
   gather_facts: false
+  environment:
+    SLURM_CONF: /etc/slurm/slurm.conf
   vars:
     repo: "{{ cluster_repo_dir | default('/root/cluster') }}"
   tasks:
+    - name: Resolve the current Slurm client tools
+      ansible.builtin.import_tasks: _resolve-slurm-client.yml
+
     - name: Snapshot node states (node, state, reason)
-      ansible.builtin.command: "sinfo -N -h -o '%N|%T|%E'"
+      ansible.builtin.command: "{{ slurm_spack_prefix }}/bin/sinfo -N -h -o '%N|%T|%E'"
       register: states
       changed_when: false
 
@@ -27,7 +32,7 @@
       changed_when: false
 
     - name: Resume nodes flagged safe-to-resume
-      ansible.builtin.command: "scontrol update nodename={{ item.split(' ')[0] }} state=resume reason=health-check"
+      ansible.builtin.command: "{{ slurm_spack_prefix }}/bin/scontrol update nodename={{ item.split(' ')[0] }} state=resume reason=health-check"
       loop: "{{ actions.stdout_lines | select('search', ' resume$') | list }}"
       loop_control: { label: "{{ item }}" }
       changed_when: true

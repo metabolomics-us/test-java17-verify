@@ -1,0 +1,29 @@
+# Importable helper. Sets slurm_spack_prefix to the currently active,
+# head-native Spack Slurm build so playbooks can call the client tools
+# (sinfo/scontrol/squeue) at their real path instead of a bare command name.
+#
+# Bare names resolve via PATH to /usr/bin/{sinfo,scontrol,squeue}, which are
+# owned by the slurm-ohpc RPM (never removed by the Spack cutover) and are
+# stuck at the pre-cutover version -- see docs in kvm-node-12-slow-ssh memory
+# / roles/head/tasks/slurm.yml's zzz-hpc-modules-autoload.sh interactive
+# guard: the module-autoload PATH-prepend that used to paper over this only
+# ran (accidentally) on every non-interactive SSH command, and no longer
+# does. Still works today (Slurm tolerates one version of skew), but a
+# future version bump could silently break it.
+#
+# Same disambiguated lookup as playbooks/cutover-slurm-spack.yml (target=
+# pins this to the head-native build, not the separate portable-target
+# build also staged for compute nodes -- an unconstrained lookup errors out
+# with "matches multiple packages" once both exist).
+- name: Locate the Spack-built Slurm prefix (head-native build)
+  ansible.builtin.shell: |
+    source /opt/spack/share/spack/setup-env.sh
+    spack location -i slurm@{{ slurm_spack_version }} target=$(spack arch --target)
+  args:
+    executable: /bin/bash
+  register: slurm_spack_prefix_lookup
+  changed_when: false
+
+- name: Set slurm_spack_prefix fact
+  ansible.builtin.set_fact:
+    slurm_spack_prefix: "{{ slurm_spack_prefix_lookup.stdout | trim }}"
