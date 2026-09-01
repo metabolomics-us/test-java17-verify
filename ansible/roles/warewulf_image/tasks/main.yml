@@ -25,10 +25,20 @@
 # by slurmctld/slurmdbd) -- an unconstrained lookup here would match both installed
 # specs and error out ("matches multiple packages") once both exist, instead of
 # resolving to the compute-specific build this image actually needs to copy in.
+#
+# +cgroup fix (found live, 2026-09-01): target= alone stopped being unique the moment
+# PR #126 added +cgroup to the compute build's own install spec, since Spack keeps the
+# original cgroup-less compute build installed too (same version, same target,
+# different variant) rather than replacing it -- `spack location -i` errored with
+# "matches multiple packages" again, same class of ambiguity as the target= fix above.
+# KNOWN FRAGILITY, not a one-time fix (matches the marker-naming comment in
+# slurm-spack-stage.yml): this lookup needs to grow another qualifier any time the
+# compute build's install spec changes in a way that leaves an old, differently-varianted
+# install behind.
 - name: Locate the Spack-built Slurm prefix for the compute image
   ansible.builtin.shell: |
     source /opt/spack/share/spack/setup-env.sh
-    spack location -i slurm@{{ slurm_spack_version }} target={{ slurm_spack_compute_target }}
+    spack location -i slurm@{{ slurm_spack_version }} target={{ slurm_spack_compute_target }} +cgroup
   register: image_slurm_spack_prefix
   changed_when: false
   tags: [image]
