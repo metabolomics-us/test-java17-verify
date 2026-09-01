@@ -78,7 +78,8 @@ if DRY_RUN=1 DNS=1.2.3.4 HEAD_IP= "$DIR/ww-build-image.sh" >/dev/null 2>&1; then
 else echo "  ok: missing HEAD_IP errors out"; fi
 
 # Spack-built slurmd baked directly into the image (replaces slurm-slurmd-ohpc; restores
-# PR #115/#119's design after PR #121's temporary revert, now pointed at the separate,
+# PR #115's design (as refined by PR #121's own configless fix, before that same PR's
+# temporary revert), now pointed at the separate,
 # portable-target compute build from PR #122/#123 instead of the single ambiguous
 # lookup that used to work when only one Spack Slurm spec existed).
 check_not "no longer installs slurm-slurmd-ohpc from dnf" \
@@ -89,14 +90,14 @@ check "mirrors the Spack-built slurmd's lib tree at its own absolute prefix path
   'cp -r .*slurm_spack_prefix/lib/\..*rootfs.*slurm_spack_prefix/lib' "$OUT"
 check "writes a slurmd systemd unit invoking --systemd (etc/slurmd.service.in upstream flag, not -D)" \
   'ExecStart=/usr/sbin/slurmd --systemd' "$OUT"
-# PR #119 fixed a live bug where an earlier revision mistakenly uncommented this line,
+# PR #121 fixed a live bug where an earlier revision mistakenly uncommented this line,
 # making slurmd unconditionally refuse to start (this cluster runs slurmd configless --
 # /etc/slurm/slurm.conf never exists on a compute node by design). The ORIGINAL version
 # of this check only grep -q'd for the substring, which would have passed whether the
 # line was commented out or not -- anchored here so it actually enforces the fix.
-check "slurmd unit's ConditionPathExists stays commented out (configless -- PR #119)" \
+check "slurmd unit's ConditionPathExists stays commented out (configless -- PR #121)" \
   '^#ConditionPathExists=/etc/slurm/slurm\.conf' "$OUT"
-check_not "slurmd unit's ConditionPathExists is never left uncommented (the exact bug PR #119 fixed)" \
+check_not "slurmd unit's ConditionPathExists is never left uncommented (the exact bug PR #121 fixed)" \
   '^ConditionPathExists=/etc/slurm/slurm\.conf' "$OUT"
 check "slurmd unit sets RuntimeDirectory (upstream etc/slurmd.service.in)" \
   'RuntimeDirectory=slurm' "$OUT"

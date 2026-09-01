@@ -171,7 +171,7 @@ run cp -r "${SLURM_SPACK_PREFIX}/lib/." "${CHROOT}${SLURM_SPACK_PREFIX}/lib/"
 # /etc/slurm/slurm.conf never exists locally on a compute node by design --
 # uncommenting this, as an earlier revision of this script mistakenly did by
 # analogy with the head's slurmctld unit, makes slurmd unconditionally refuse
-# to start on every boot (PR #119 fixed a live recurrence of exactly this).
+# to start on every boot (PR #121 fixed a live recurrence of exactly this).
 write /etc/systemd/system/slurmd.service <<'EOF'
 [Unit]
 Description=Slurm node daemon
