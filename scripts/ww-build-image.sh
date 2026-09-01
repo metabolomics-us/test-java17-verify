@@ -160,6 +160,13 @@ run mkdir -p "${CHROOT}/usr/sbin" "${CHROOT}${SLURM_SPACK_PREFIX}/lib"
 run cp "${SLURM_SPACK_PREFIX}/sbin/slurmd" "${CHROOT}/usr/sbin/slurmd"
 run cp -r "${SLURM_SPACK_PREFIX}/lib/." "${CHROOT}${SLURM_SPACK_PREFIX}/lib/"
 
+# The old slurm-slurmd-ohpc RPM implicitly owned/created this directory as part of
+# package installation. Nothing does that for a Spack binary baked in directly --
+# without it, slurmd fails immediately: "_log_init: Unable to open logfile
+# /var/log/slurm/slurmd.log: No such file or directory" (found live on node-9's first
+# real canary reboot, 2026-09-01).
+run mkdir -p "${CHROOT}/var/log/slurm"
+
 # etc/slurmd.service.in (verbatim upstream content captured in
 # docs/runbooks/slurm-spack-build-notes.md), with the same @sbindir@ ->
 # /usr/sbin/slurmd (the fixed path above, not the Spack prefix -- this image

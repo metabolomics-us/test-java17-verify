@@ -104,6 +104,13 @@ check "slurmd unit sets RuntimeDirectory (upstream etc/slurmd.service.in)" \
 check "slurmd unit sets TasksMax=infinity (@SYSTEMD_TASKSMAX_OPTION@ substitution)" \
   'TasksMax=infinity' "$OUT"
 check "still enables slurmd at boot" 'systemctl enable .*slurmd' "$OUT"
+# Live node-9 canary reboot (2026-09-01): slurmd failed to even open its own logfile --
+# "_log_init: Unable to open logfile /var/log/slurm/slurmd.log: No such file or
+# directory". The old slurm-slurmd-ohpc RPM implicitly owned/created this directory as
+# part of package installation; nothing recreates it now that we bake in the Spack
+# binary directly instead.
+check "creates /var/log/slurm (the old RPM implicitly owned this dir; nothing else creates it for the Spack-baked binary)" \
+  'mkdir -p [^ ]*rocky9/rootfs/var/log/slurm' "$OUT"
 
 # SLURM_SPACK_PREFIX is mandatory
 if DRY_RUN=1 HEAD_IP=192.168.5.31 DNS=1.2.3.4 SLURM_SPACK_PREFIX= "$DIR/ww-build-image.sh" >/dev/null 2>&1; then
