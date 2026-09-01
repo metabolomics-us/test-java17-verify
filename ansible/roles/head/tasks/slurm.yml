@@ -144,14 +144,22 @@
 # pointed at the LOCAL fiehnlab modules. Filename sorts after zz-cvmfs-modules.sh
 # (zzz > zz-) so MODULEPATH is fully set up (local dirs first, CVMFS appended) before
 # this runs. Skips root and skips inside Slurm job steps (SLURM_NODELIST set), same
-# guard hive's own modules.sh uses.
-- name: Modules autoload for non-root logins (profile.d — hive-style UX)
+# guard hive's own modules.sh uses. Also skips non-interactive shells: with no Lmod
+# spider cache built on this host, each `module is-avail`/`load` call costs ~3.8s
+# (fresh Lua/Lmod process re-walking MODULEPATH incl. CVMFS), and without this guard
+# it ran on EVERY scripted/Ansible SSH command too, not just real logins — 6 calls
+# (is-avail+load x3 modules) stacked into a ~21s tax per SSH connection to the head.
+- name: Modules autoload for interactive non-root logins (profile.d — hive-style UX)
   ansible.builtin.copy:
     content: |
       # Auto-load the local Slurm + OpenMPI modules on login, matching hive's UX.
       # Guarded so this always resolves the local fiehnlab modules first — see
       # zz-cvmfs-modules.sh (CVMFS is appended, not prepended, to MODULEPATH) and
       # roles/head/tasks/slurm.yml (local slurm modulefile).
+      case $- in
+        *i*) ;;
+        *) return 2>/dev/null || exit 0 ;;
+      esac
       if [ -n "${SLURM_NODELIST:-}" ] || [ -n "${PBS_NODEFILE:-}" ]; then
         return 2>/dev/null || exit 0
       fi
