@@ -95,6 +95,8 @@ check "prunes stale Spack Slurm builds from a previous run before copying in the
   'prune stale Spack Slurm builds under .*rocky9/rootfs/opt/spack/opt/spack' "$OUT"
 check "prune logic keeps only the current SLURM_SPACK_PREFIX, discards everything else" \
   '\[ "\$d" = "\$\{CHROOT\}\$\{SLURM_SPACK_PREFIX\}" \] \|\| rm -rf "\$d"' "$DIR/ww-build-image.sh"
+check "prune guards the find with a directory-exists check (not a bare '|| true') so it survives a chroot that has no Spack tree yet without silently swallowing a real rm failure" \
+  'elif \[ -d "\$\{CHROOT\}/opt/spack/opt/spack" \]' "$DIR/ww-build-image.sh"
 check "copies the Spack-built slurmd binary into the image at a fixed path" \
   'cp .*/sbin/slurmd.*rootfs/usr/sbin/slurmd' "$OUT"
 check "mirrors the Spack-built slurmd's lib tree at its own absolute prefix path" \

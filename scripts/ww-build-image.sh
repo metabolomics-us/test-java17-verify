@@ -169,8 +169,13 @@ inchroot "chmod 0400 /etc/beegfs/connauthfile"
 # BIOS/PXE boot path -- confirmed unrelated to the node's actual installed RAM (245GB).
 if [ "${DRY_RUN:-0}" = "1" ]; then
   echo "prune stale Spack Slurm builds under ${CHROOT}/opt/spack/opt/spack (keep only ${SLURM_SPACK_PREFIX})"
-else
-  find "${CHROOT}/opt/spack/opt/spack" -mindepth 2 -maxdepth 2 -type d -name 'slurm-*' 2>/dev/null | while read -r d; do
+elif [ -d "${CHROOT}/opt/spack/opt/spack" ]; then
+  # `find` on a path that turns out not to exist returns non-zero; under this script's
+  # `set -euo pipefail`, that would abort the whole build (verified: `find /nope | while
+  # read; do :; done` exits 1 under pipefail even though the loop body itself is a
+  # no-op) -- guarded above with the `[ -d ... ]` check instead of a bare `|| true` so a
+  # genuine failure inside the loop (e.g. a permissions error on `rm -rf`) still surfaces.
+  find "${CHROOT}/opt/spack/opt/spack" -mindepth 2 -maxdepth 2 -type d -name 'slurm-*' | while read -r d; do
     [ "$d" = "${CHROOT}${SLURM_SPACK_PREFIX}" ] || rm -rf "$d"
   done
 fi
