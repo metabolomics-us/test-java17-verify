@@ -20,6 +20,19 @@
     state: present
   tags: [image]
 
+# target={{ slurm_spack_compute_target }} disambiguates against the SEPARATE head-native
+# Spack Slurm build (roles/head/tasks/slurm-spack-stage.yml, unconstrained target, used
+# by slurmctld/slurmdbd) -- an unconstrained lookup here would match both installed
+# specs and error out ("matches multiple packages") once both exist, instead of
+# resolving to the compute-specific build this image actually needs to copy in.
+- name: Locate the Spack-built Slurm prefix for the compute image
+  ansible.builtin.shell: |
+    source /opt/spack/share/spack/setup-env.sh
+    spack location -i slurm@{{ slurm_spack_version }} target={{ slurm_spack_compute_target }}
+  register: image_slurm_spack_prefix
+  changed_when: false
+  tags: [image]
+
 - name: Build the golden compute image
   ansible.builtin.command:
     cmd: ./scripts/ww-build-image.sh
@@ -28,6 +41,7 @@
     HEAD_IP: "{{ head_ip }}"
     DNS: "{{ cluster_dns | join(' ') }}"
     IMAGE: "{{ warewulf_image_name }}"
+    SLURM_SPACK_PREFIX: "{{ image_slurm_spack_prefix.stdout | trim }}"
   register: build
   changed_when: build.rc == 0
   tags: [image]

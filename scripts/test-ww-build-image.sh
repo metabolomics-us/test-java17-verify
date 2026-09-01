@@ -17,7 +17,8 @@ check(){ if grep -qE -- "$2" "$3"; then echo "  ok: $1"
 check_not(){ if grep -qE -- "$2" "$3"; then echo "  FAIL: $1 — pattern '$2' should be absent in $3"; fail=1
   else echo "  ok: $1"; fi; }
 
-DRY_RUN=1 HEAD_IP=192.168.5.31 DNS="1.2.3.4" "$DIR/ww-build-image.sh" > "$TMP/out.txt" 2>&1 \
+DRY_RUN=1 HEAD_IP=192.168.5.31 DNS="1.2.3.4" SLURM_SPACK_PREFIX=/opt/spack/fake/slurm_spack_prefix \
+  "$DIR/ww-build-image.sh" > "$TMP/out.txt" 2>&1 \
   || { echo "FAIL: exited non-zero"; cat "$TMP/out.txt"; exit 1; }
 OUT="$TMP/out.txt"
 
@@ -38,7 +39,6 @@ check "explicitly skips re-import when the chroot already exists, so a genuine i
   '\[ "\$\{DRY_RUN:-0\}" = "1" \] \|\| \[ ! -d "\$CHROOT" \]' "$DIR/ww-build-image.sh"
 check "installs into rootfs via installroot" 'dnf --installroot=[^ ]*rocky9/rootfs .* install' "$OUT"
 check "points dnf at the head's reposdir"    'dnf --installroot=[^ ]*rocky9/rootfs .*--setopt=reposdir=/etc/yum.repos.d' "$OUT"
-check "installs the slurmd daemon"           'slurm-slurmd-ohpc' "$OUT"
 check "installs base hwloc-libs (unshadowed slurmd lib)" 'hwloc-libs' "$OUT"
 check "installs apptainer"                   'apptainer' "$OUT"
 check "installs vim-enhanced"                'vim-enhanced' "$OUT"
@@ -76,5 +76,37 @@ check "compute image autoload script loads the local slurm module" \
 if DRY_RUN=1 DNS=1.2.3.4 HEAD_IP= "$DIR/ww-build-image.sh" >/dev/null 2>&1; then
   echo "  FAIL: missing HEAD_IP did not error"; fail=1
 else echo "  ok: missing HEAD_IP errors out"; fi
+
+# Spack-built slurmd baked directly into the image (replaces slurm-slurmd-ohpc; restores
+# PR #115/#119's design after PR #121's temporary revert, now pointed at the separate,
+# portable-target compute build from PR #122/#123 instead of the single ambiguous
+# lookup that used to work when only one Spack Slurm spec existed).
+check_not "no longer installs slurm-slurmd-ohpc from dnf" \
+  'dnf --installroot=[^ ]*rocky9/rootfs .*slurm-slurmd-ohpc' "$OUT"
+check "copies the Spack-built slurmd binary into the image at a fixed path" \
+  'cp .*/sbin/slurmd.*rootfs/usr/sbin/slurmd' "$OUT"
+check "mirrors the Spack-built slurmd's lib tree at its own absolute prefix path" \
+  'cp -r .*slurm_spack_prefix/lib/\..*rootfs.*slurm_spack_prefix/lib' "$OUT"
+check "writes a slurmd systemd unit invoking --systemd (etc/slurmd.service.in upstream flag, not -D)" \
+  'ExecStart=/usr/sbin/slurmd --systemd' "$OUT"
+# PR #119 fixed a live bug where an earlier revision mistakenly uncommented this line,
+# making slurmd unconditionally refuse to start (this cluster runs slurmd configless --
+# /etc/slurm/slurm.conf never exists on a compute node by design). The ORIGINAL version
+# of this check only grep -q'd for the substring, which would have passed whether the
+# line was commented out or not -- anchored here so it actually enforces the fix.
+check "slurmd unit's ConditionPathExists stays commented out (configless -- PR #119)" \
+  '^#ConditionPathExists=/etc/slurm/slurm\.conf' "$OUT"
+check_not "slurmd unit's ConditionPathExists is never left uncommented (the exact bug PR #119 fixed)" \
+  '^ConditionPathExists=/etc/slurm/slurm\.conf' "$OUT"
+check "slurmd unit sets RuntimeDirectory (upstream etc/slurmd.service.in)" \
+  'RuntimeDirectory=slurm' "$OUT"
+check "slurmd unit sets TasksMax=infinity (@SYSTEMD_TASKSMAX_OPTION@ substitution)" \
+  'TasksMax=infinity' "$OUT"
+check "still enables slurmd at boot" 'systemctl enable .*slurmd' "$OUT"
+
+# SLURM_SPACK_PREFIX is mandatory
+if DRY_RUN=1 HEAD_IP=192.168.5.31 DNS=1.2.3.4 SLURM_SPACK_PREFIX= "$DIR/ww-build-image.sh" >/dev/null 2>&1; then
+  echo "  FAIL: missing SLURM_SPACK_PREFIX did not error"; fail=1
+else echo "  ok: missing SLURM_SPACK_PREFIX errors out"; fi
 
 [ $fail -eq 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

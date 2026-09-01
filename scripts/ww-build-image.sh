@@ -65,8 +65,9 @@ fi
 # 2. Packages installed from the head's repos straight into the rootfs.
 #    reposdir=/etc/yum.repos.d is REQUIRED: dnf --installroot otherwise reads repos
 #    from INSIDE the rootfs (only the OCI Rocky repos), missing OpenHPC/EPEL — so
-#    ohpc-base-compute/slurm-slurmd-ohpc/lmod-ohpc/apptainer would be "no match".
-#    slurm-slurmd-ohpc = the slurmd daemon (NOT ohpc-slurm-client, submission-only).
+#    ohpc-base-compute/lmod-ohpc/apptainer would be "no match".
+#    The slurmd daemon itself is NOT installed here — see "3b" below, which bakes in
+#    the Spack-built binary instead of the ohpc-slurm-slurmd-ohpc RPM.
 #    MPI toolchain (gnu13/openmpi5/ucx) is NOT baked in — it arrives via the shared
 #    /opt/ohpc/pub (BeeGFS), same tree the head installs. Lmod in the image reads it.
 mount_chroot
@@ -75,7 +76,7 @@ mount_chroot
 # Without it the "Ignition warewulf (disks)" step is silently skipped
 # (ConditionPathExists=/usr/lib/dracut/modules.d/30ignition/ignition unmet).
 run dnf --installroot="$CHROOT" --setopt=reposdir=/etc/yum.repos.d --releasever=9 -y install \
-  kernel ohpc-base-compute slurm-slurmd-ohpc hwloc-libs munge lmod-ohpc chrony \
+  kernel ohpc-base-compute hwloc-libs munge lmod-ohpc chrony \
   apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make ignition \
   vim-enhanced cvmfs
 
@@ -85,6 +86,122 @@ run cp /etc/munge/munge.key "${CHROOT}/etc/munge/munge.key"
 inchroot "chown munge:munge /etc/munge/munge.key && chmod 0400 /etc/munge/munge.key"
 run cp /etc/beegfs/connauthfile "${CHROOT}/etc/beegfs/connauthfile"
 inchroot "chmod 0400 /etc/beegfs/connauthfile"
+
+# 3b. Spack-built slurmd (26-05-1-1, matches hive -- see docs/superpowers/sdd/
+#     2026-08-19-slurm-spack-version-parity/ and docs/runbooks/
+#     slurm-spack-build-notes.md). Baked directly into the image, same as
+#     every other binary here -- NOT BeeGFS-shared, for the same
+#     boot-ordering reason documented in memory
+#     slurmd-deps-on-beegfs-opt-ohpc.md (a BeeGFS-dependent slurmd fails if
+#     the mount isn't up yet at boot).
+#
+# The binary itself is copied to the fixed /usr/sbin/slurmd path so the
+# systemd unit's ExecStart doesn't need to know the current Spack build
+# hash. Its lib/ tree (libslurmfull.so + every lib/slurm/*.so plugin) is
+# instead MIRRORED at its own original absolute Spack prefix path inside
+# the chroot -- not flattened into e.g. /usr/lib64 -- because slurmd's ELF
+# RPATH *and* its compiled-in default PluginDir (see `man slurm.conf`:
+# "PluginDir ... The default value is the prefix given at configure time +
+# '/lib/slurm'") are both baked in as literal absolute paths at build time;
+# copying the executable elsewhere does not change what path it looks for
+# internally. Mirroring the prefix path is what makes both resolve
+# correctly with zero slurm.conf or ld.so.conf changes -- confirmed via
+# `readelf`/`strings` against the real built binary on kvm-node-12
+# (2026-08-20; see task-5-report.md). Unaffected by which Spack target this
+# prefix was built for (2026-08-31 rewire, PR #122/#123's compute-targeted
+# build) -- RPATH/PluginDir are about the install PREFIX path, not -march.
+#
+# Runtime dependency-closure investigation (2026-08-20, see task-5-report.md
+# for full detail): `ldd` against slurmd itself and every lib/slurm/*.so on
+# kvm-node-12 shows slurmd needs libhwloc.so.15 (this cluster's slurm.conf
+# sets MpiDefault=pmix, so mpi_pmix_v4.so/mpi_pmix.so load too, pulling in
+# libhwloc.so.15/libxml2.so.2/liblzma.so.5 the same way) plus libmunge.so.2
+# and libjson-c.so.5 -- all from SEPARATE Spack package prefixes, not under
+# slurm's own lib/. hwloc-libs and munge are already in the dnf install
+# list above (hwloc-libs is the exact fix from slurmd-deps-on-beegfs-opt-
+# ohpc.md), and libxml2/xz-libs(liblzma)/json-c are already pulled into
+# this image as base-OS dependencies of packages already installed
+# (apptainer, autofs, systemd/rpm, fontconfig, etc.) -- confirmed via
+# `dnf repoquery --whatrequires` against the actual built image rootfs,
+# independent of slurm-slurmd-ohpc's removal.
+#
+# IMPORTANT, revised 2026-08-20 (review round 1 -- see task-5-fix-round-1-
+# report.md): those packages being *present* in /usr/lib64 is necessary but
+# NOT sufficient. `readelf -d` on the real slurmd/mpi_pmix_v4.so shows an
+# old-style DT_RPATH (not DT_RUNPATH), and per glibc's documented dynamic-
+# linker search order, DT_RPATH is consulted BEFORE /etc/ld.so.cache, not
+# after -- it is not a fallback. That RPATH's own entry list includes
+# `/opt/ohpc/pub/libs/hwloc/lib`, which is the exact BeeGFS-automount path
+# memory slurmd-deps-on-beegfs-opt-ohpc.md / PR #22 already fixed this
+# dependency away from once, for the old RPM-built slurmd (which did not
+# carry an embedded Spack-style RPATH). Whether the dynamic linker's
+# per-entry miss/hit behavior against a down-but-automount-configured
+# BeeGFS mount at that RPATH entry resolves quickly and falls through to
+# the /usr/lib64 hwloc-libs copy, or stalls/errors slurmd startup, is NOT
+# verified here -- it requires a live boot test, out of scope for this
+# task. TODO (Task 7 rollout): before/during the controller cutover
+# rollout, repeat the original node-9 "BeeGFS down" boot verification
+# (slurmd-deps-on-beegfs-opt-ohpc.md) specifically against this Spack-built
+# slurmd binary, to confirm libhwloc.so.15/libxml2.so.2/liblzma.so.5
+# resolution doesn't hang or fail when the BeeGFS automount is down at
+# boot. Treat this as an open risk until that test is run, not a closed
+# one. ALSO STILL OPEN (2026-08-31, PR #122's TODO): pmix/hwloc/ucx below
+# are buildable:false externals -- target= never constrained their codegen,
+# only Slurm's/munge's own. Spot-check before treating either risk closed.
+#
+# Two plugins' deps are deliberately NOT added here regardless: accounting_
+# storage_mysql.so/jobcomp_mysql.so need mariadb/openssl, but those run in
+# slurmdbd/slurmctld (head-side), never in slurmd; compress_lz4.so needs
+# liblz4, which genuinely is NOT in this image, but CompressType isn't
+# configured (default compress/none) so that plugin is never loaded -- add
+# the `lz4` package here first if that ever changes.
+: "${SLURM_SPACK_PREFIX:?set SLURM_SPACK_PREFIX (output of: source /opt/spack/share/spack/setup-env.sh; spack location -i slurm@26-05-1-1 target=x86_64_v2)}"
+run mkdir -p "${CHROOT}/usr/sbin" "${CHROOT}${SLURM_SPACK_PREFIX}/lib"
+run cp "${SLURM_SPACK_PREFIX}/sbin/slurmd" "${CHROOT}/usr/sbin/slurmd"
+run cp -r "${SLURM_SPACK_PREFIX}/lib/." "${CHROOT}${SLURM_SPACK_PREFIX}/lib/"
+
+# etc/slurmd.service.in (verbatim upstream content captured in
+# docs/runbooks/slurm-spack-build-notes.md), with the same @sbindir@ ->
+# /usr/sbin/slurmd (the fixed path above, not the Spack prefix -- this image
+# bakes a standalone binary+libs, unlike the head which runs slurmctld in
+# place from its Spack prefix) and @SYSTEMD_TASKSMAX_OPTION@ -> TasksMax=infinity
+# substitutions Task 2 applied to slurmctld.service.j2. UNLIKE slurmctld.service.j2,
+# ConditionPathExists is left commented out (upstream's own default): this
+# image runs slurmd configless (see SLURMD_OPTIONS="--conf-server" below) so
+# /etc/slurm/slurm.conf never exists locally on a compute node by design --
+# uncommenting this, as an earlier revision of this script mistakenly did by
+# analogy with the head's slurmctld unit, makes slurmd unconditionally refuse
+# to start on every boot (PR #119 fixed a live recurrence of exactly this).
+write /etc/systemd/system/slurmd.service <<'EOF'
+[Unit]
+Description=Slurm node daemon
+After=munge.service network-online.target remote-fs.target sssd.service
+Wants=network-online.target
+#ConditionPathExists=/etc/slurm/slurm.conf
+
+[Service]
+Type=notify
+EnvironmentFile=-/etc/sysconfig/slurmd
+EnvironmentFile=-/etc/default/slurmd
+RuntimeDirectory=slurm
+RuntimeDirectoryMode=0755
+ExecStart=/usr/sbin/slurmd --systemd $SLURMD_OPTIONS
+ExecReload=/bin/kill -HUP $MAINPID
+KillMode=process
+LimitNOFILE=131072
+LimitMEMLOCK=infinity
+LimitSTACK=infinity
+Delegate=yes
+TasksMax=infinity
+
+# Uncomment the following lines to disable logging through journald.
+# NOTE: It may be preferable to set these through an override file instead.
+#StandardOutput=null
+#StandardError=null
+
+[Install]
+WantedBy=multi-user.target
+EOF
 
 # 4. Configless slurmd -> head
 write /etc/sysconfig/slurmd <<EOF
