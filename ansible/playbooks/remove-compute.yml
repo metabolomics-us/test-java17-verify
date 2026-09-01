@@ -13,14 +13,19 @@
 - name: Drain + deregister (head)
   hosts: head
   gather_facts: false
+  environment:
+    SLURM_CONF: /etc/slurm/slurm.conf
   tasks:
+    - name: Resolve the current Slurm client tools
+      ansible.builtin.import_tasks: _resolve-slurm-client.yml
+
     - name: Drain the node
       ansible.builtin.command: >-
-        scontrol update nodename={{ node }} state=drain reason="remove-compute {{ node }}"
+        {{ slurm_spack_prefix }}/bin/scontrol update nodename={{ node }} state=drain reason="remove-compute {{ node }}"
       changed_when: true
 
     - name: Wait for running jobs to clear (best effort, 10 min)
-      ansible.builtin.shell: "squeue -h -w {{ node }} -t running | wc -l"
+      ansible.builtin.shell: "{{ slurm_spack_prefix }}/bin/squeue -h -w {{ node }} -t running | wc -l"
       register: jobs
       until: jobs.stdout | trim == '0'
       retries: 40

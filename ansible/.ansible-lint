@@ -11,6 +11,7 @@ exclude_paths:
 # underscore prefix but IS a real playbook (has hosts/gather_facts/tasks).
 kinds:
   - tasks: "**/playbooks/_confirm.yml"
+  - tasks: "**/playbooks/_resolve-slurm-client.yml"
 skip_list:
   - var-naming[no-role-prefix]   # shared cluster_* vars are intentionally global
   - command-instead-of-shell     # wwctl/ipmitool wrappers need shell semantics

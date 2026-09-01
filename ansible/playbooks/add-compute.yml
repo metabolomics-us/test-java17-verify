@@ -15,7 +15,12 @@
 - name: Register + schedule the node (head)
   hosts: head
   gather_facts: false
+  environment:
+    SLURM_CONF: /etc/slurm/slurm.conf
   tasks:
+    - name: Resolve the current Slurm client tools
+      ansible.builtin.import_tasks: _resolve-slurm-client.yml
+
     - name: Assert the node has a usable PXE MAC in macs.csv
       ansible.builtin.command:
         cmd: >-
@@ -42,12 +47,14 @@
           then 'scontrol reconfigure'. (Compute nodes 1,3-9 are already templated.)
 
     - name: Reconfigure slurm to pick up node state
-      ansible.builtin.command: scontrol reconfigure
+      ansible.builtin.command: "{{ slurm_spack_prefix }}/bin/scontrol reconfigure"
       changed_when: false
 
 - name: Power the node on (workstation IPMI)
   hosts: head
   gather_facts: false
+  environment:
+    SLURM_CONF: /etc/slurm/slurm.conf
   vars:
     n: "{{ node.split('-')[-1] }}"
     bmc: "192.168.40.{{ 19 + (node.split('-')[-1] | int) }}"
@@ -69,7 +76,7 @@
       changed_when: true
 
     - name: Wait for the node to register as idle in Slurm
-      ansible.builtin.shell: "sinfo -h -n {{ node }} -o '%T' | grep -qE 'idle|mixed|allocated'"
+      ansible.builtin.shell: "{{ slurm_spack_prefix }}/bin/sinfo -h -n {{ node }} -o '%T' | grep -qE 'idle|mixed|allocated'"
       register: joined
       until: joined.rc == 0
       retries: 60
