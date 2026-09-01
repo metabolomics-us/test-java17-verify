@@ -109,6 +109,15 @@ check "copies the Spack-built slurmd binary into the image at a fixed path" \
   'cp .*/sbin/slurmd.*rootfs/usr/sbin/slurmd' "$OUT"
 check "mirrors the Spack-built slurmd's lib tree at its own absolute prefix path" \
   'cp -r .*slurm_spack_prefix/lib/\..*rootfs.*slurm_spack_prefix/lib' "$OUT"
+# Live boot success, 2026-09-01 (first ever full boot of the Spack slurmd -- no SIGILL,
+# no cgroup error, no missing-logdir error): slurmd itself started but immediately
+# fatal'd with "Unable to find slurmstepd file at
+# .../slurm-26-05-1-1-.../sbin/slurmstepd" -- slurmd looks for its stepd helper at a
+# compile-time-baked absolute path under its own original Spack prefix (same class of
+# baked-in-absolute-path behavior already documented for the lib/ RPATH mirror above),
+# and this script never copied slurmstepd in at all.
+check "mirrors slurmstepd at its own absolute prefix path too (slurmd execs it via a compile-time-baked absolute path, same as the lib/ RPATH mirror above)" \
+  'cp .*slurm_spack_prefix/sbin/slurmstepd.*rootfs.*slurm_spack_prefix/sbin/slurmstepd' "$OUT"
 check "writes a slurmd systemd unit invoking --systemd (etc/slurmd.service.in upstream flag, not -D)" \
   'ExecStart=/usr/sbin/slurmd --systemd' "$OUT"
 # PR #121 fixed a live bug where an earlier revision mistakenly uncommented this line,
