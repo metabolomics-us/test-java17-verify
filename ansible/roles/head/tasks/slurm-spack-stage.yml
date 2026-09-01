@@ -36,6 +36,15 @@
       - mariadb-connector-c-devel  # only the runtime .so.3 was present; Slurm's mysql plugins need mysql.h + headers
     state: present
 
+# dbus-libs (system dbus-1.12.20, already active on every node) is present but dbus-devel
+# is NOT -- confirmed live on kvm-node-12, 2026-09-01, while root-causing why the
+# compute-targeted build's cgroup/v2 plugin never got built (see the +cgroup variant
+# below). Needed for Spack to link against the system dbus rather than building its own.
+- name: Prerequisite dbus-devel for the compute-targeted Slurm build's cgroup/v2 plugin
+  ansible.builtin.dnf:
+    name: dbus-devel
+    state: present
+
 - name: Check for an existing Spack checkout
   ansible.builtin.stat:
     path: /opt/spack/.git
@@ -146,6 +155,24 @@
             # notes §4 "Where mariadb@10.5.29 in packages.yaml actually comes from".
             - spec: mariadb@10.5.29
               prefix: /usr
+        # Only needed by the compute-targeted build's +cgroup variant (below) -- system
+        # dbus-1.12.20 is already active on every node (confirmed live, 2026-09-01), so
+        # there's no reason for Spack to build its own and no need to ship extra libs
+        # into the compute image: the compute image already has the real system dbus.
+        #
+        # Version tag is 1.12.8, NOT the real installed 1.12.20 (an EL-patched string
+        # Spack's own dbus package.py doesn't declare) -- concretization of the external
+        # itself failed with the real version ("Cannot satisfy 'dbus@1.12.20'" / a
+        # build_system variant conflict tied to Spack's own declared 1.15 cutover),
+        # confirmed live with a dry-run `spack spec`. Same "most defensible tag
+        # available" precedent as mariadb@10.5.29 above -- 1.12.8 is Spack's closest
+        # declared version in the same 1.12.x line (`spack versions dbus`), and dbus's
+        # API has been stable across these patch releases regardless.
+        dbus:
+          buildable: false
+          externals:
+            - spec: dbus@1.12.8
+              prefix: /usr
         # ucc (pulled in incidentally by OpenMPI's default fabric selection during the
         # build) fails to compile against the external ucx@1.20.1 — a real, deterministic
         # API mismatch (ucc@1.3.0 was written against an older UCX API), not a
@@ -219,15 +246,28 @@
 # baking in a compile-time target) but unverified -- spot-check with e.g. `objdump -d
 # libpmix.so.2 libhwloc.so.15 | grep -E 'vzeroupper|ymm'` on the compute image before
 # treating the SIGILL class as fully closed, not just Slurm's own object code.
-- name: "Build Slurm via Spack for compute nodes (portable target, external pmix/hwloc/ucx/mariadb; own munge): {{ slurm_spack_version }}"
+#
+# +cgroup fix (found live during the first real canary reboot, 2026-09-01): without it,
+# Spack's slurm package.py never builds cgroup_v2.so at all (only cgroup_v1.so) --
+# confirmed via `find .../lib/slurm -iname '*cgroup*'` against the actual build -- and
+# slurmd failed immediately with "cannot create cgroup context for cgroup/v2" /
+# "Unable to initialize cgroup plugin" on node-9, whose cgroup2 mount (confirmed live,
+# same as every other node here) has no cgroup/v1 fallback. Compared directly against
+# node-1 (still on the old OpenHPC RPM, still working): identical systemd unit content
+# and identical cgroup2 mount, so the plugin gap -- not the unit or the OS -- was the
+# actual difference. `+cgroup` pulls in a `dbus` dependency (Slurm's cgroup/v2 plugin
+# uses D-Bus to talk to systemd for scope/delegation management), pinned as another
+# external above since system dbus is already active on every node. Deliberately only on
+# THIS build, not the head-native one above: slurmctld/slurmdbd never manage job cgroups.
+- name: "Build Slurm via Spack for compute nodes (portable target, external pmix/hwloc/ucx/mariadb/dbus; own munge): {{ slurm_spack_version }}"
   ansible.builtin.shell: |
     set -e
     source /opt/spack/share/spack/setup-env.sh
     spack install -y slurm@{{ slurm_spack_version }}%gcc@13.2.0 target={{ slurm_spack_compute_target }} \
-      +hwloc+pmix+mariadb ^pmix@4.2.9 ^hwloc@2.13.0 ^ucx@1.20.1 ^mariadb@10.5.29
+      +hwloc+pmix+mariadb+cgroup ^pmix@4.2.9 ^hwloc@2.13.0 ^ucx@1.20.1 ^mariadb@10.5.29 ^dbus@1.12.8
   args:
     executable: /bin/bash
-    creates: "/opt/spack/.slurm-{{ slurm_spack_version }}-{{ slurm_spack_compute_target }}-installed"
+    creates: "/opt/spack/.slurm-{{ slurm_spack_version }}-{{ slurm_spack_compute_target }}-cgroup-installed"
   environment:
     # Same rationale as the head build's task above (external hwloc's hwloc.pc not
     # resolving inside Spack's build sandbox otherwise).
@@ -239,9 +279,17 @@
 # its earlier, still-valid completion. Reusing that same marker name here would make
 # Ansible's `creates:` guard see it as already-satisfied and skip this task forever,
 # silently no-op'ing the whole fix.
+#
+# The "-cgroup" suffix (added 2026-09-01 alongside the +cgroup variant fix above) is the
+# SAME class of problem recurring: a marker keyed only on version+target, not the full
+# spec, silently no-ops a real spec change the next time the spec changes but the
+# variant/dep set isn't reflected in the filename. This is a real, known fragility, not
+# a one-time fix -- bump this filename again (and manually clear the stale marker on the
+# live head) any time this task's install spec changes in a way its own hash would
+# differ, or add real hash-based markers if this keeps recurring.
 - name: "Mark the compute build complete (creates: guard for idempotent re-runs)"
   ansible.builtin.file:
-    path: "/opt/spack/.slurm-{{ slurm_spack_version }}-{{ slurm_spack_compute_target }}-installed"
+    path: "/opt/spack/.slurm-{{ slurm_spack_version }}-{{ slurm_spack_compute_target }}-cgroup-installed"
     state: touch
     mode: "0644"
   when: slurm_spack_compute_build is changed

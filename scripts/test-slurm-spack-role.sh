@@ -130,9 +130,29 @@ check "builds a SEPARATE, compute-targeted Slurm install (does not touch the hea
 check "compute build spec carries the same mandatory +hwloc+pmix+mariadb variant flags as the head build" \
   '\+hwloc\+pmix\+mariadb' "$STAGE"
 check "the compute build's idempotency marker is target-aware (a distinct filename from the head build's marker -- otherwise Ansible would see the pre-existing head-build marker and skip this task entirely, silently no-op'ing the fix)" \
-  'creates: "/opt/spack/\.slurm-\{\{ slurm_spack_version \}\}-\{\{ slurm_spack_compute_target \}\}-installed"' "$STAGE"
+  'creates: "/opt/spack/\.slurm-\{\{ slurm_spack_version \}\}-\{\{ slurm_spack_compute_target \}\}-cgroup-installed"' "$STAGE"
 check "the head-native build keeps its original, version-only idempotency marker unchanged (already satisfied on the live head -- renaming it would make Ansible re-run that already-completed build)" \
   'creates: "/opt/spack/\.slurm-\{\{ slurm_spack_version \}\}-installed"' "$STAGE"
+
+# ---- cgroup/v2 plugin fix: live node-9 canary reboot (2026-09-01) showed slurmd
+# starting but immediately failing with "cannot create cgroup context for cgroup/v2" /
+# "Unable to initialize cgroup plugin". Root cause: Spack's own slurm package.py gates
+# the cgroup plugin behind a `cgroup` variant that defaults to False (`depends_on("dbus",
+# when="+cgroup")`) -- our install spec never requested it, so only cgroup_v1.so got
+# built, never cgroup_v2.so, and this cluster's compute nodes mount cgroup2 exclusively
+# (confirmed live: `mount | grep cgroup` on node-9). ONLY the compute build needs this --
+# slurmctld/slurmdbd (the head-native build) never manage job cgroups, so it's left
+# alone, matching the target= split above.
+check_in_block "compute build spec adds +cgroup (builds cgroup_v2.so -- this cluster's compute nodes mount cgroup2 exclusively, confirmed live on node-9)" \
+  '(?s)Build Slurm via Spack for compute nodes.*?register: slurm_spack_compute_build' \
+  '\+cgroup' "$STAGE"
+check_not_block "the head-native build spec does NOT add +cgroup (slurmctld/slurmdbd never manage job cgroups -- unnecessary dbus dependency for a build that's already live)" \
+  '(?s)Build Slurm via Spack \(external.*?register: slurm_spack_build' \
+  '\+cgroup' "$STAGE"
+check "declares dbus as external (system dbus-1.12.20 is already active on every node -- confirmed live on both kvm-node-12 and node-9 -- no need for Spack to build its own or ship extra libs into the image)" \
+  'dbus:' "$STAGE"
+check "installs dbus-devel on the head (dbus-libs alone lacks the pkgconfig/headers Spack's build needs; dbus-devel was NOT already present, confirmed live)" \
+  'dbus-devel' "$STAGE"
 
 # ---- Cutover playbook (Task 4) ----
 CUTOVER="$ROOT/ansible/playbooks/cutover-slurm-spack.yml"
