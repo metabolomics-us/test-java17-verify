@@ -59,3 +59,18 @@ NodeName=kvm-node-9 Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=24500
 PartitionName=compute Nodes=kvm-node-[1,3-8],kvm-node-9 Default=YES MaxTime=30-00:00:00 State=UP
 PartitionName=mpi Nodes=kvm-node-[1,3-8] OverSubscribe=EXCLUSIVE MaxTime=30-00:00:00 State=UP
 PartitionName=bigmem Nodes=kvm-node-9 MaxTime=30-00:00:00 State=UP
+
+# ---- Production name-compatibility partitions ----
+# hive, the production cluster, schedules onto `high` (its default) and `low`.
+# configs/stages/dev.yaml in go-modules is derived from prod.yaml, so a job or
+# config that names a production partition lands here unchanged instead of
+# failing to submit.
+#
+# These are ALIASES over the same nodes, not capacity equivalents. hive's `high`
+# is 151 nodes at 256GB+; this is 7 nodes at 57GB plus one at 245GB. A workload
+# sized for production will not fit. `compute` stays the default so nothing
+# submitted without -p changes behaviour.
+#
+# MaxTime mirrors hive: 30 days on high, 7 days on low.
+PartitionName=high Nodes=kvm-node-[1,3-8],kvm-node-9 MaxTime=30-00:00:00 State=UP
+PartitionName=low Nodes=kvm-node-[1,3-8],kvm-node-9 MaxTime=7-00:00:00 State=UP

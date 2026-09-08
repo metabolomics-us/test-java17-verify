@@ -186,7 +186,8 @@ flowchart TB
 ## 5. Scheduling & control plane (Slurm)
 
 `slurmctld` schedules; `slurmdbd` + MariaDB record accounting from day one; `munge`
-authenticates every RPC. Three overlapping partitions target different hardware.
+authenticates every RPC. Three overlapping partitions target different hardware, and
+two further partitions exist only to carry production's partition names.
 
 ```mermaid
 flowchart TB
@@ -206,6 +207,7 @@ flowchart TB
     pc["<b>compute</b> (default)<br/>all 8 nodes · MaxTime=30d · array/pipeline jobs"]
     pm["<b>mpi</b><br/>7 identical G7 · --exclusive · MaxTime=30d · tightly-coupled"]
     pb["<b>bigmem</b><br/>kvm-node-9 only · 252GB RAM jobs"]
+    pn["<b>high</b> / <b>low</b><br/>name-compatibility with hive · same nodes<br/>aliases, not capacity equivalents"]
   end
 
   nodes["slurmd on each compute node<br/>cgroups (cores/mem) · PMIx launch · job_container/tmpfs"]
