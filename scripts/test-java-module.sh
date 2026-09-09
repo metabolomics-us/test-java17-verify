@@ -28,7 +28,17 @@ check(){ if grep -qE -- "$2" "$3"; then echo "  ok: $1"
 
 check "java.yml is imported by the head role" 'import_tasks: java\.yml' "$MAIN"
 check "installs under the shared /opt/ohpc/pub tree" '/opt/ohpc/pub/apps/openjdk' "$TASKS"
+check "download goes through get_url"               'ansible.builtin.get_url' "$TASKS"
 check "download is checksum-verified"              'checksum: "sha256:' "$TASKS"
+
+# unarchive has no checksum parameter and errors if handed one, so the verification
+# must sit on the get_url task. Guard the shape, not just the presence of a string.
+if awk '/ansible.builtin.unarchive:/{u=1} u&&/checksum:/{print "hit"; exit}' "$TASKS" | grep -q hit; then
+  echo "  FAIL: checksum passed to unarchive; that parameter belongs to get_url"
+  fail=1
+else
+  echo "  ok: checksum is not passed to unarchive"
+fi
 check "install is idempotent via creates"          'creates: "\{\{ java_home \}\}/bin/java"' "$TASKS"
 check "exports JAVA_HOME"                          'setenv JAVA_HOME' "$TASKS"
 check "puts the jdk on PATH"                       'prepend-path PATH' "$TASKS"
