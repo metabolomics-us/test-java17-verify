@@ -1,0 +1,93 @@
+---
+# Java 21 for the JAR pipeline (carrot, aggregator, steac, bincompute, coelution).
+#
+# This cluster had no JDK at all. The local OpenHPC stack ships cmake, gnu13, hwloc,
+# libfabric, os, pmix, prun, slurm and ucx; there is no /usr/lib/jvm and no java RPM.
+# The only JDKs on MODULEPATH come from CVMFS, and zz-cvmfs-modules.sh already records
+# why those are unusable here: the spack builds need glibc 2.35 and this cluster is
+# Rocky 9 at 2.34. Confirmed empirically -- `module load jdk`, `openjdk/17` and
+# `openjdk/11` inside a batch job all leave no java on PATH.
+#
+# Installed under /opt/ohpc/pub, which is BeeGFS-shared, so one install reaches every
+# compute node without rebuilding the Warewulf image. Same reasoning as the local
+# slurm modulefile in slurm.yml.
+#
+# Both module names are created because the deployed job scripts use both:
+# go-run-compute-node does `module load jdk`, the service scripts `module load openjdk`.
+# hive resolves `jdk` to 23 from CVMFS; we pin 21 here because that is what the
+# codebase targets.
+
+- name: Java install facts
+  ansible.builtin.set_fact:
+    java_module_version: "21.0.12.1_1"
+    java_home: /opt/ohpc/pub/apps/openjdk/21.0.12.1_1
+    java_url: >-
+      https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12.1%2B1/OpenJDK21U-jdk_x64_linux_hotspot_21.0.12.1_1.tar.gz
+    java_sha256: ce79869e1307ed8ee1e2baa86a412b1eb5b75d10a01006d788a6f968bcfaee94
+  tags: [head, java]
+
+- name: Shared application dir for the JDK
+  ansible.builtin.file:
+    path: "{{ java_home }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [head, java]
+
+# Checksummed so a truncated or substituted download fails here rather than at the
+# first job that tries to run java.
+- name: Install Eclipse Temurin OpenJDK 21
+  ansible.builtin.unarchive:
+    src: "{{ java_url }}"
+    dest: "{{ java_home }}"
+    remote_src: true
+    extra_opts: [--strip-components=1]
+    checksum: "sha256:{{ java_sha256 }}"
+    owner: root
+    group: root
+    creates: "{{ java_home }}/bin/java"
+  tags: [head, java]
+
+- name: Modulefile dirs
+  ansible.builtin.file:
+    path: "/opt/ohpc/pub/modulefiles/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [openjdk, jdk]
+  tags: [head, java]
+
+- name: Modulefiles for openjdk and jdk
+  ansible.builtin.copy:
+    content: |
+      #%Module1.0
+      proc ModulesHelp { } {
+        puts stderr "Eclipse Temurin OpenJDK 21 ({{ java_module_version }}), installed locally."
+        puts stderr "CVMFS's spack JDKs are built against glibc 2.35 and do not run on"
+        puts stderr "this Rocky 9 cluster; this build is shared over BeeGFS from"
+        puts stderr "{{ java_home }} and reaches every compute node."
+      }
+      module-whatis "Eclipse Temurin OpenJDK 21 ({{ java_module_version }}) — local build, shared via /opt/ohpc/pub"
+      setenv JAVA_HOME {{ java_home }}
+      prepend-path PATH {{ java_home }}/bin
+      prepend-path MANPATH {{ java_home }}/man
+    dest: "/opt/ohpc/pub/modulefiles/{{ item }}/{{ java_module_version }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [openjdk, jdk]
+  tags: [head, java]
+
+- name: Pin 21 as the Lmod default for both names
+  ansible.builtin.copy:
+    content: |
+      #%Module1.0
+      set ModulesVersion "{{ java_module_version }}"
+    dest: "/opt/ohpc/pub/modulefiles/{{ item }}/.version"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [openjdk, jdk]
+  tags: [head, java]
