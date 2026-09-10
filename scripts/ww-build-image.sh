@@ -84,7 +84,22 @@ mount_chroot
 run dnf --installroot="$CHROOT" --setopt=reposdir=/etc/yum.repos.d --releasever=9 -y install \
   kernel ohpc-base-compute hwloc-libs munge lmod-ohpc chrony \
   apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make ignition \
-  vim-enhanced cvmfs git
+  vim-enhanced cvmfs git python3.11
+
+# Rocky 9 ships Python 3.9 as /usr/bin/python3, and the metabolomics
+# requirements.txt pins numpy>=2.1.1, which has no build for 3.9 at all: the
+# aggregator's venv build dies with "No matching distribution found for
+# numpy>=2.1.1" and the JVM then fails Spring startup on a missing
+# 'lcbextension'. The Scala side runs a bare `python3 -m venv`
+# (ResourceUtils.scala), so the interpreter is whatever PATH resolves -- there
+# is no property to point it elsewhere.
+#
+# hive satisfies this by accident of its base OS: Ubuntu gives it python3.10 as
+# the default python3. Repointing the symlink gives Rocky 9 the same property.
+# /usr/bin/python3 here is a plain symlink, not alternatives-managed, and RHEL
+# system tooling (dnf and friends) uses /usr/libexec/platform-python rather than
+# /usr/bin/python3, so this does not disturb the OS. 3.9 stays installed.
+run ln -sf /usr/bin/python3.11 "$CHROOT/usr/bin/python3"
 
 # 3. Cluster auth + identity
 run mkdir -p "${CHROOT}/etc/munge" "${CHROOT}/etc/beegfs"
