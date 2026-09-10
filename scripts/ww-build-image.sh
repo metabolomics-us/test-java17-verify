@@ -75,10 +75,16 @@ mount_chroot
 # provisioning (swap/scratch partitions per the node's registered layout) runs.
 # Without it the "Ignition warewulf (disks)" step is silently skipped
 # (ConditionPathExists=/usr/lib/dracut/modules.d/30ignition/ignition unmet).
+# git is required at RUN time, not build time: the aggregator builds a Python
+# venv on the compute node and pip-installs masscube straight from its GitHub
+# URL, so pip shells out to git. Without it every Java job dies in Spring
+# startup with "Failed to install packages" -> "Cannot find command 'git'",
+# which reads like an application bug rather than a missing compute package.
+# hive's compute nodes carry /usr/bin/git; this keeps the image at parity.
 run dnf --installroot="$CHROOT" --setopt=reposdir=/etc/yum.repos.d --releasever=9 -y install \
   kernel ohpc-base-compute hwloc-libs munge lmod-ohpc chrony \
   apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make ignition \
-  vim-enhanced cvmfs
+  vim-enhanced cvmfs git
 
 # 3. Cluster auth + identity
 run mkdir -p "${CHROOT}/etc/munge" "${CHROOT}/etc/beegfs"
