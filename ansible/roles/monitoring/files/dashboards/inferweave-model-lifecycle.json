@@ -1,0 +1,295 @@
+{
+  "id": null,
+  "uid": "inferweave-model-lifecycle",
+  "title": "InferWeave Model Lifecycle",
+  "description": "How models load, unload and move across GPUs. Answers: which models are up, what is churning, and where each model's cards currently are. Capacity and user-facing health live in LLM Overview (d/llm-overview).",
+  "tags": ["inferweave", "lifecycle", "placement"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": { "from": "now-12h", "to": "now" },
+  "editable": false,
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": { "text": "prometheus", "value": "prometheus" },
+        "hide": 0,
+        "refresh": 1
+      },
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "query": "label_values(iw_slurm_model_workers, model)",
+        "includeAll": true,
+        "multi": true,
+        "current": { "text": "All", "value": "$__all" },
+        "refresh": 2,
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "state-timeline",
+      "title": "Model availability",
+      "description": "iw_model_available. A gap is a model with no serving worker - the thing users see as 'no worker for model'. Read this first: everything below explains gaps here.",
+      "id": 1,
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "max by (model) (iw_model_available{model=~\"$model\"})",
+          "legendFormat": "{{model}}",
+          "range": true
+        }
+      ],
+      "options": {
+        "mergeValues": true,
+        "showValue": "never",
+        "alignValue": "left",
+        "rowHeight": 0.9,
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "lineWidth": 0, "fillOpacity": 90 },
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "unavailable", "color": "red", "index": 0 } } },
+            { "type": "value", "options": { "1": { "text": "serving", "color": "green", "index": 1 } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null } ] }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "GPUs per model, per node",
+      "description": "iw_slurm_model_node_gpus, stacked. This is the rebalancing view: a model's cards moving between nodes shows up as one band shrinking while another grows. Total height is that model's GPU footprint.",
+      "id": 2,
+      "gridPos": { "h": 11, "w": 14, "x": 0, "y": 7 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (model, node) (iw_slurm_model_node_gpus{model=~\"$model\"})",
+          "legendFormat": "{{model}} @ {{node}}",
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": { "displayMode": "table", "placement": "right", "showLegend": true, "calcs": ["lastNotNull", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 45,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": { "mode": "normal", "group": "A" }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Workers per model",
+      "description": "Running (iw_slurm_model_workers) and queued (iw_slurm_model_workers_pending). Queued climbing while running is flat means the scheduler is not giving us cards, not that the fleet is scaling.",
+      "id": 3,
+      "gridPos": { "h": 11, "w": 10, "x": 14, "y": 7 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (model) (iw_slurm_model_workers{model=~\"$model\"})",
+          "legendFormat": "{{model}} running",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (model) (iw_slurm_model_workers_pending{model=~\"$model\"})",
+          "legendFormat": "{{model}} queued",
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": true }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byRegexp", "options": ".*queued" },
+            "properties": [
+              { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [6, 6] } },
+              { "id": "custom.fillOpacity", "value": 10 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Worker churn · registrations vs deregistrations",
+      "description": "rate of iw_worker_registrations_total (a model loading on a new worker) and iw_worker_deregistrations_total (a worker draining out). Sustained churn with a flat worker count means workers are being replaced, not added - preemption or rotation. NOTE: deregistrations carry no model label, so that series is fleet-wide.",
+      "id": 4,
+      "gridPos": { "h": 10, "w": 14, "x": 0, "y": 18 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "60 * sum by (model) (rate(iw_worker_registrations_total{model=~\"$model\"}[10m]))",
+          "legendFormat": "load · {{model}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "-60 * sum(rate(iw_worker_deregistrations_total[10m]))",
+          "legendFormat": "unload · fleet-wide",
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 2,
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 18, "showPoints": "never", "spanNulls": true, "axisSoftMin": 0 }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "unload · fleet-wide" },
+            "properties": [ { "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } } ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Weights resident on GPU, by model",
+      "description": "sum of iw_gpu_memory_used_bytes. A step up is a model finishing its load onto a card; a step down to near zero is it leaving. Memory residency is not the same as the GPU being busy.",
+      "id": 5,
+      "gridPos": { "h": 10, "w": 10, "x": 14, "y": 18 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (model) (iw_gpu_memory_used_bytes{model=~\"$model\"})",
+          "legendFormat": "{{model}}",
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 22, "showPoints": "never", "spanNulls": true, "stacking": { "mode": "normal", "group": "A" } }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Workers draining",
+      "description": "iw_model_draining_workers - a worker that has stopped taking new requests and is finishing what it has. Non-zero during a planned rotation; persistently non-zero means something is stuck draining.",
+      "id": 6,
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 28 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (model) (iw_model_draining_workers{model=~\"$model\"})",
+          "legendFormat": "{{model}}",
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 25, "showPoints": "never", "spanNulls": true }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Placement violations",
+      "description": "iw_slurm_placement_violations by kind and reason - a worker that landed somewhere the policy says it should not have. Should sit flat at zero; anything else means placement constraints are not doing what they claim.",
+      "id": 7,
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 28 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (kind, reason) (iw_slurm_placement_violations)",
+          "legendFormat": "{{kind}} · {{reason}}",
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 15, "showPoints": "never", "spanNulls": true },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "text",
+      "title": "",
+      "id": 8,
+      "gridPos": { "h": 3, "w": 24, "x": 0, "y": 36 },
+      "options": {
+        "mode": "markdown",
+        "content": "**Reading a rebalance.** A model moving cards shows as a band shrinking on one node and growing on another in *GPUs per model, per node*, a matching pair of spikes in *Worker churn*, and a dip then recovery in *Weights resident*. If availability drops during that, the replacement was not up before the old worker left. Detail: [LLM Overview](/d/llm-overview/llm-overview) · [Workers & Scaling](/d/llm-workers-scaling/llm-workers-scaling) · [Wall](/d/llm-wall/llm-wall)"
+      }
+    }
+  ]
+}
