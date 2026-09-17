@@ -31,6 +31,9 @@ SACCT_INTERVAL = int(os.environ.get("LCB_SACCT_INTERVAL", "120"))
 SACCT_WINDOW_MIN = int(os.environ.get("LCB_SACCT_WINDOW_MIN", "120"))
 # QOS ceilings change about never, so they are re-read on a slow timer.
 QOS_INTERVAL = int(os.environ.get("LCB_QOS_INTERVAL", "600"))
+# Where the per-service schedulers live, so their guards can be read back.
+PROCESSING_ROOT = os.environ.get(
+    "LCB_PROCESSING_ROOT", "/quobyte/metabolomicsgrp/it/processing")
 
 # The gw account also runs InferWeave, TeamCity and one-off benchmarks on hive,
 # so scope is an explicit allowlist of the LC-BinBase job families. A new job
@@ -120,11 +123,50 @@ class State:
         self.by_qos = {}
         self.fam_qos = {}
         self.qos_limits = {}
+        self.singleton_guards = {}
         self.terminal = {}          # (name, state) -> count since start
         self.seen = {}              # sacct job id -> first seen, for dedup
         self.errors = 0
         self.last_ok = 0.0
         self.duration = 0.0
+
+    def poll_singleton_guards(self):
+        """Whether each service's scheduler actually passes --dependency=singleton.
+
+        This is read back from the scheduler rather than hardcoded, because the
+        guard has been silently lost before: an sbatch command-line --dependency
+        REPLACES the #SBATCH one in job.sh, so a scheduler passing only
+        "after:<id>" disables the singleton cap without any error. On 2026-09-17
+        that put 104 copies of go-sync-server-prod on the cluster against a
+        target of 1. Reporting the real state makes a regression visible.
+        """
+        guards = {}
+        for job, _role, _count in EXPECTED:
+            svc, _, stage = job.rpartition("-")
+            if not svc or not stage:
+                continue
+            found = None
+            for fname in ("schedule.sh", "schedule-orchestrator.sh"):
+                path = os.path.join(PROCESSING_ROOT, "bin", stage, svc, fname)
+                try:
+                    with open(path) as fh:
+                        text = fh.read()
+                except OSError:
+                    continue
+                found = False
+                for line in text.splitlines():
+                    stripped = line.strip()
+                    if stripped.startswith("#") or "--dependency" not in stripped:
+                        continue
+                    if "singleton" in stripped:
+                        found = True
+                        break
+                break
+            # An unreadable scheduler reports nothing rather than a false 0.
+            if found is not None:
+                guards[job] = found
+        with self.lock:
+            self.singleton_guards = guards
 
     def poll_qos_limits(self):
         """The ceilings our jobs are charged against, from the QOS GrpTRES."""
@@ -251,6 +293,7 @@ class State:
             by_qos = dict(self.by_qos)
             fam_qos = dict(self.fam_qos)
             qos_limits = dict(self.qos_limits)
+            guards = dict(self.singleton_guards)
             terminal = dict(self.terminal)
             errors, last_ok, duration = self.errors, self.last_ok, self.duration
 
@@ -267,6 +310,14 @@ class State:
             a('lcb_service_expected{job_name="%s",role="%s"} %d' % (esc(job), esc(role), count))
 
         roles = {job: role for job, role, _ in EXPECTED}
+
+        metric("lcb_service_singleton_guard", "gauge",
+               "1 when this service's scheduler passes --dependency=singleton, so Slurm "
+               "caps it at one running copy; 0 when it does not. Read from the scheduler, "
+               "not assumed.")
+        for job in sorted(guards):
+            a('lcb_service_singleton_guard{job_name="%s",role="%s"} %d'
+              % (esc(job), esc(roles.get(job, "")), 1 if guards[job] else 0))
 
         for metric_name, key, help_text in (
             ("lcb_jobs_running", "running", "LC-BinBase jobs running, by job name."),
@@ -345,6 +396,7 @@ class State:
             try:
                 if started - last_qos >= QOS_INTERVAL:
                     self.poll_qos_limits()
+                    self.poll_singleton_guards()
                     last_qos = started
                 self.poll_squeue()
                 if started - last_sacct >= SACCT_INTERVAL:

@@ -293,7 +293,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Every daemon carrot-health expects in prod, with what is actually running and queued. Missing is required minus running; a service that is entirely gone still reports here rather than dropping out.",
+      "description": "Every daemon carrot-health expects in prod, with what is actually running and queued. Missing is required minus running; a service that is entirely gone still reports here rather than dropping out. Singleton is read back from each scheduler: capped means it passes --dependency=singleton, so Slurm allows one running copy. A service meant to run several copies correctly shows uncapped -- read it against Required, not as a pass or fail.",
       "gridPos": {
         "x": 0,
         "y": 5,
@@ -344,6 +344,17 @@
           "instant": true,
           "range": false,
           "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "lcb_service_singleton_guard",
+          "refId": "E",
+          "instant": true,
+          "range": false,
+          "format": "table"
         }
       ],
       "transformations": [
@@ -363,25 +374,29 @@
               "Time 2": true,
               "Time 3": true,
               "Time 4": true,
+              "Time 5": true,
               "role": true,
               "role 1": true,
               "role 2": true,
               "role 3": true,
-              "role 4": true
+              "role 4": true,
+              "role 5": true
             },
             "renameByName": {
               "job_name": "Service",
               "Value #A": "Required",
               "Value #B": "Running",
               "Value #C": "Queued",
-              "Value #D": "Missing"
+              "Value #D": "Missing",
+              "Value #E": "Singleton"
             },
             "indexByName": {
               "job_name": 0,
               "Value #A": 1,
               "Value #B": 2,
               "Value #C": 3,
-              "Value #D": 4
+              "Value #D": 4,
+              "Value #E": 5
             }
           }
         }
@@ -429,6 +444,54 @@
                     },
                     {
                       "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Singleton"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "capped",
+                        "index": 0
+                      },
+                      "0": {
+                        "text": "uncapped",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "orange",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
                       "value": 1
                     }
                   ]
@@ -1309,7 +1372,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "**Source.** `lcb-slurm-exporter` on hive polls `squeue` and `sacct` and serves `127.0.0.1:29898`. It is started by `$L/monitoring/bin/prometheus.sbatch`, so it shares the fate of the hive fleet Prometheus job. Those metrics reach this server through the existing hive federation via fry.\n\n**Expected daemons** come from `carrot-health`'s `DefaultProductionInventory` and are kept in step by hand: `go-run-orchestrator-prod` 1, `go-sync-server-prod` 1, `go-prioritize-prod` 1, `go-up-prod` 16, `go-assistant-worker-prod` 2. A daemon with no jobs at all still reports 0 rather than dropping out of the graph, which is how a fully-down service would otherwise hide.\n\n**Scope** is the `go-`, `orchestrator-` and `provenance-` job families. InferWeave (`iw-`) and TeamCity jobs are charted elsewhere. `lcb_jobs_terminal_total` counts from exporter start, so it resets when the hive Prometheus job is requeued.\n\n**Allocation.** The `lcb_qos_*` series count *every* job charged to a ceiling we submit to, whoever owns it, because `GrpTRES` is a group limit \u2014 that is the number that decides whether our work runs. `publicgrp-low-qos` has no ceiling configured, so it reports usage but no limit rather than a misleading zero."
+        "content": "**Source.** `lcb-slurm-exporter` on hive polls `squeue` and `sacct` and serves `127.0.0.1:29898`. It is started by `$L/monitoring/bin/prometheus.sbatch`, so it shares the fate of the hive fleet Prometheus job. Those metrics reach this server through the existing hive federation via fry.\n\n**Expected daemons** come from `carrot-health`'s `DefaultProductionInventory` and are kept in step by hand: `go-run-orchestrator-prod` 1, `go-sync-server-prod` 1, `go-prioritize-prod` 1, `go-up-prod` 16, `go-assistant-worker-prod` 2. A daemon with no jobs at all still reports 0 rather than dropping out of the graph, which is how a fully-down service would otherwise hide.\n\n**Scope** is the `go-`, `orchestrator-` and `provenance-` job families. InferWeave (`iw-`) and TeamCity jobs are charted elsewhere. `lcb_jobs_terminal_total` counts from exporter start, so it resets when the hive Prometheus job is requeued.\n\n**Singleton.** `lcb_service_singleton_guard` is read out of each service's scheduler, not assumed, because the guard has been lost silently before: an sbatch command-line `--dependency` *replaces* the `#SBATCH` one in `job.sh`, so a scheduler passing only `after:<id>` disables the cap with no error. That put 104 copies of `go-sync-server-prod` on the cluster against a target of 1 on 2026-09-17. Read the column against Required: `go-assistant-worker-prod` wants 2 and `go-up-prod` is an array, so uncapped is correct for those.\n\n**Allocation.** The `lcb_qos_*` series count *every* job charged to a ceiling we submit to, whoever owns it, because `GrpTRES` is a group limit \u2014 that is the number that decides whether our work runs. `publicgrp-low-qos` has no ceiling configured, so it reports usage but no limit rather than a misleading zero."
       }
     }
   ]
