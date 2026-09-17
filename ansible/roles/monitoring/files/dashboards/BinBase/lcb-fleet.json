@@ -287,18 +287,18 @@
       }
     },
     {
-      "type": "bargauge",
-      "title": "Missing daemons by service",
+      "type": "table",
+      "title": "Required daemons",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Expected minus running, per daemon. Anything above zero is a prod gap.",
+      "description": "Every daemon carrot-health expects in prod, with what is actually running and queued. Missing is required minus running; a service that is entirely gone still reports here rather than dropping out.",
       "gridPos": {
         "x": 0,
         "y": 5,
-        "w": 8,
-        "h": 9
+        "w": 11,
+        "h": 8
       },
       "targets": [
         {
@@ -306,30 +306,235 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "lcb_service_expected - on(job_name, role) lcb_jobs_running",
+          "expr": "lcb_service_expected",
           "refId": "A",
-          "legendFormat": "{{job_name}}",
           "instant": true,
           "range": false,
-          "format": "time_series"
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "lcb_jobs_running{role!=\"\"}",
+          "refId": "B",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "lcb_jobs_pending{role!=\"\"}",
+          "refId": "C",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "lcb_service_expected - on(job_name, role) lcb_jobs_running",
+          "refId": "D",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "job_name",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Time 1": true,
+              "Time 2": true,
+              "Time 3": true,
+              "Time 4": true,
+              "role": true,
+              "role 1": true,
+              "role 2": true,
+              "role 3": true,
+              "role 4": true
+            },
+            "renameByName": {
+              "job_name": "Service",
+              "Value #A": "Required",
+              "Value #B": "Running",
+              "Value #C": "Queued",
+              "Value #D": "Missing"
+            },
+            "indexByName": {
+              "job_name": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "Value #C": 3,
+              "Value #D": 4
+            }
+          }
         }
       ],
       "options": {
-        "displayMode": "gradient",
-        "orientation": "horizontal",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "showUnfilled": true
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Missing",
+            "desc": true
+          }
+        ]
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "min": 0,
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Missing"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Queued"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "state-timeline",
+      "title": "Daemon state",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Alive = required count is met. Queued = short, but replacements are waiting in the Slurm queue. Missing = short with nothing queued, so nothing is coming back on its own.",
+      "gridPos": {
+        "x": 11,
+        "y": 5,
+        "w": 13,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "(lcb_service_expected - on(job_name, role) lcb_jobs_running > bool 0) * on(job_name, role) (1 + (lcb_jobs_pending{role!=\"\"} == bool 0))",
+          "refId": "A",
+          "legendFormat": "{{job_name}}"
+        }
+      ],
+      "options": {
+        "mergeValues": true,
+        "showValue": "never",
+        "rowHeight": 0.9,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Alive",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "Queued",
+                  "color": "yellow",
+                  "index": 1
+                },
+                "2": {
+                  "text": "Missing",
+                  "color": "red",
+                  "index": 2
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -338,8 +543,12 @@
                 "value": null
               },
               {
-                "color": "red",
+                "color": "yellow",
                 "value": 1
+              },
+              {
+                "color": "red",
+                "value": 2
               }
             ]
           }
@@ -356,10 +565,10 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 8,
-        "y": 5,
-        "w": 16,
-        "h": 9
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 8
       },
       "targets": [
         {
@@ -429,7 +638,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 21,
         "w": 12,
         "h": 8
       },
@@ -492,7 +701,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 14,
+        "y": 21,
         "w": 12,
         "h": 8
       },
@@ -555,7 +764,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 29,
         "w": 12,
         "h": 8
       },
@@ -618,7 +827,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 22,
+        "y": 29,
         "w": 12,
         "h": 8
       },
@@ -677,7 +886,7 @@
       "datasource": null,
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 37,
         "w": 24,
         "h": 5
       },
