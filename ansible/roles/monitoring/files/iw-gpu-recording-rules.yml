@@ -1,0 +1,13 @@
+groups:
+  - name: inferweave-gpu-efficiency
+    interval: 1m
+    rules:
+      # Gauge ratio is only present with observations; never fill missing with 0.
+      - record: iw:gpu_utilization_ratio:by_card
+        expr: |
+          sum by (job, instance, card) (iw_gpu_busy_equivalent)
+          / (sum by (job, instance, card) (iw_gpu_observed_count) > 0)
+      - record: iw:gpu_memory_occupancy_ratio:by_card
+        expr: |
+          sum by (job, instance, card) (iw_gpu_memory_used_bytes and iw_gpu_memory_total_bytes)
+          / (sum by (job, instance, card) (iw_gpu_memory_total_bytes and iw_gpu_memory_used_bytes) > 0)
