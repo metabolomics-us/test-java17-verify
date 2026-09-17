@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""LC-BinBase Slurm exporter.
+
+Publishes the state of the LC-BinBase jobs on hive as Prometheus metrics on
+127.0.0.1:29898, to be scraped by the hive fleet Prometheus and federated out
+to grafana.metabolomics.us.
+
+It is a sibling of iw-slurm-exporter and is started the same way, from
+$L/monitoring/bin/prometheus.sbatch, so it lives and dies with that job.
+
+Slurm is polled on a timer and the rendered text is cached: a scrape never
+shells out, so Prometheus scrape latency is independent of how loaded the
+controller is, and the poll rate is ours to control rather than Prometheus's.
+"""
+
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+USER = os.environ.get("LCB_SLURM_USER", "gw")
+ADDR = os.environ.get("LCB_EXPORTER_ADDR", "127.0.0.1")
+PORT = int(os.environ.get("LCB_EXPORTER_PORT", "29898"))
+SQUEUE_INTERVAL = int(os.environ.get("LCB_SQUEUE_INTERVAL", "30"))
+# sacct is markedly more expensive than squeue, so it runs on its own slower
+# timer rather than on every squeue pass.
+SACCT_INTERVAL = int(os.environ.get("LCB_SACCT_INTERVAL", "120"))
+SACCT_WINDOW_MIN = int(os.environ.get("LCB_SACCT_WINDOW_MIN", "120"))
+
+# The gw account also runs InferWeave, TeamCity and one-off benchmarks on hive,
+# so scope is an explicit allowlist of the LC-BinBase job families. A new job
+# name outside these prefixes is invisible here by design; widen the list when
+# a new family appears.
+INCLUDE_PREFIXES = tuple(
+    p for p in os.environ.get(
+        "LCB_INCLUDE_PREFIXES", "go-,orchestrator-,provenance-"
+    ).split(",") if p
+)
+
+# carrot-health's DefaultProductionInventory, which is the authority on what
+# prod is supposed to be running. Kept in sync by hand; a mismatch shows up as
+# lcb_service_expected disagreeing with reality rather than as a silent gap.
+EXPECTED = [
+    ("go-run-orchestrator-prod", "orchestrator", 1),
+    ("go-sync-server-prod", "sync-server", 1),
+    ("go-prioritize-prod", "prioritize", 1),
+    ("go-up-prod", "up", 16),
+    ("go-assistant-worker-prod", "assistant-worker", 2),
+]
+
+TERMINAL_STATES = {
+    "COMPLETED", "FAILED", "TIMEOUT", "CANCELLED",
+    "PREEMPTED", "NODE_FAIL", "OUT_OF_MEMORY",
+}
+
+# Job names carry a content hash: orchestrator-carrot-metadata.fc27de84...
+# Strip it so the series is per service, not per invocation.
+HASH_SUFFIX = re.compile(r"\.[A-Za-z0-9]{6,}$")
+MEM_RE = re.compile(r"^(\d+(?:\.\d+)?)([KMGT]?)([cn]?)$")
+MEM_MULT = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
+
+
+def base_name(name):
+    return HASH_SUFFIX.sub("", name.strip())
+
+
+def in_scope(name):
+    return bool(name) and name.startswith(INCLUDE_PREFIXES)
+
+
+def parse_mem(raw, cpus, nodes):
+    """Slurm reports a request per cpu (512Mc) or per node (4Gn)."""
+    m = MEM_RE.match(raw.strip())
+    if not m:
+        return 0
+    value, unit, per = m.groups()
+    total = float(value) * MEM_MULT.get(unit, 1)
+    return int(total * (cpus if per == "c" else nodes))
+
+
+def run(cmd, timeout):
+    return subprocess.run(
+        cmd, capture_output=True, text=True, timeout=timeout, check=True
+    ).stdout
+
+
+def esc(v):
+    return v.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+
+
+class State:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.text = ""
+        self.squeue = {}
+        self.terminal = {}          # (name, state) -> count since start
+        self.seen = {}              # sacct job id -> first seen, for dedup
+        self.errors = 0
+        self.last_ok = 0.0
+        self.duration = 0.0
+
+    def poll_squeue(self):
+        out = run(
+            ["squeue", "-u", USER, "-h", "-O",
+             "JobID:|,Name:200|,StateCompact:|,NumCPUs:|,MinMemory:|,NumNodes:|,PendingTime:|"],
+            timeout=45,
+        )
+        agg = {}
+        for line in out.splitlines():
+            parts = [p.strip() for p in line.split("|")]
+            if len(parts) < 7:
+                continue
+            _, raw_name, st, cpus_s, mem_s, nodes_s, pend_s = parts[:7]
+            name = base_name(raw_name)
+            if not in_scope(name):
+                continue
+            try:
+                cpus, nodes = int(cpus_s or 0), int(nodes_s or 0)
+                pend = int(pend_s or 0)
+            except ValueError:
+                continue
+            e = agg.setdefault(name, {
+                "running": 0, "pending": 0, "other": 0,
+                "cpus": 0, "nodes": 0, "mem": 0, "oldest_pending": 0,
+            })
+            if st == "R":
+                e["running"] += 1
+                # Only running jobs actually hold resources.
+                e["cpus"] += cpus
+                e["nodes"] += nodes
+                e["mem"] += parse_mem(mem_s, cpus, nodes)
+            elif st == "PD":
+                e["pending"] += 1
+                e["oldest_pending"] = max(e["oldest_pending"], pend)
+            else:
+                e["other"] += 1
+        # Emit a zero row for every expected daemon, so a service that is
+        # entirely gone reads as 0 rather than disappearing from the graph.
+        for job, _role, _count in EXPECTED:
+            agg.setdefault(job, {
+                "running": 0, "pending": 0, "other": 0,
+                "cpus": 0, "nodes": 0, "mem": 0, "oldest_pending": 0,
+            })
+        with self.lock:
+            self.squeue = agg
+
+    def poll_sacct(self):
+        out = run(
+            ["sacct", "-u", USER, "-X", "-n", "-P", "-S",
+             "now-%dminutes" % SACCT_WINDOW_MIN,
+             "-o", "JobID,JobName,State"],
+            timeout=90,
+        )
+        now = time.time()
+        with self.lock:
+            for line in out.splitlines():
+                parts = line.split("|")
+                if len(parts) < 3:
+                    continue
+                jid, raw_name, state = parts[0], parts[1], parts[2].split()[0]
+                name = base_name(raw_name)
+                if state not in TERMINAL_STATES or not in_scope(name):
+                    continue
+                # The full job id (array element included) is the dedup key, so
+                # array elements are counted individually and a job is never
+                # counted twice across overlapping windows.
+                if jid in self.seen:
+                    continue
+                self.seen[jid] = now
+                key = (name, state)
+                self.terminal[key] = self.terminal.get(key, 0) + 1
+            cutoff = now - (SACCT_WINDOW_MIN * 60 * 1.5)
+            self.seen = {k: v for k, v in self.seen.items() if v >= cutoff}
+
+    def render(self):
+        with self.lock:
+            squeue = dict(self.squeue)
+            terminal = dict(self.terminal)
+            errors, last_ok, duration = self.errors, self.last_ok, self.duration
+
+        o = []
+        a = o.append
+
+        def metric(name, kind, help_text):
+            a("# HELP %s %s" % (name, help_text))
+            a("# TYPE %s %s" % (name, kind))
+
+        metric("lcb_service_expected", "gauge",
+               "Daemons prod is expected to run, from carrot-health's inventory.")
+        for job, role, count in EXPECTED:
+            a('lcb_service_expected{job_name="%s",role="%s"} %d' % (esc(job), esc(role), count))
+
+        roles = {job: role for job, role, _ in EXPECTED}
+
+        for metric_name, key, help_text in (
+            ("lcb_jobs_running", "running", "LC-BinBase jobs running, by job name."),
+            ("lcb_jobs_pending", "pending", "LC-BinBase jobs pending, by job name."),
+            ("lcb_jobs_other_state", "other",
+             "LC-BinBase jobs in neither running nor pending, by job name."),
+            ("lcb_job_cpus_allocated", "cpus", "CPUs held by running LC-BinBase jobs."),
+            ("lcb_job_nodes_allocated", "nodes", "Nodes held by running LC-BinBase jobs."),
+            ("lcb_job_memory_requested_bytes", "mem",
+             "Memory requested by running LC-BinBase jobs."),
+            ("lcb_job_oldest_pending_seconds", "oldest_pending",
+             "Age of the longest-waiting pending job, by job name."),
+        ):
+            metric(metric_name, "gauge", help_text)
+            for name in sorted(squeue):
+                role = roles.get(name, "")
+                a('%s{job_name="%s",role="%s"} %d'
+                  % (metric_name, esc(name), esc(role), squeue[name][key]))
+
+        metric("lcb_jobs_terminal_total", "counter",
+               "LC-BinBase jobs that reached a terminal state since exporter start.")
+        for (name, state) in sorted(terminal):
+            a('lcb_jobs_terminal_total{job_name="%s",role="%s",state="%s"} %d'
+              % (esc(name), esc(roles.get(name, "")), esc(state), terminal[(name, state)]))
+
+        metric("lcb_exporter_last_success_timestamp_seconds", "gauge",
+               "Unix time of the last successful Slurm poll; alert on staleness.")
+        a("lcb_exporter_last_success_timestamp_seconds %.0f" % last_ok)
+        metric("lcb_exporter_poll_duration_seconds", "gauge",
+               "Duration of the last Slurm poll.")
+        a("lcb_exporter_poll_duration_seconds %.3f" % duration)
+        metric("lcb_exporter_poll_errors_total", "counter",
+               "Slurm polls that failed.")
+        a("lcb_exporter_poll_errors_total %d" % errors)
+        return "\n".join(o) + "\n"
+
+    def loop(self):
+        last_sacct = 0.0
+        while True:
+            started = time.time()
+            try:
+                self.poll_squeue()
+                if started - last_sacct >= SACCT_INTERVAL:
+                    self.poll_sacct()
+                    last_sacct = started
+                with self.lock:
+                    self.last_ok = time.time()
+                    self.duration = self.last_ok - started
+            except Exception as exc:  # keep serving the last good scrape
+                with self.lock:
+                    self.errors += 1
+                print("poll failed: %s" % exc, file=sys.stderr, flush=True)
+            text = self.render()
+            with self.lock:
+                self.text = text
+            time.sleep(max(1, SQUEUE_INTERVAL - (time.time() - started)))
+
+
+STATE = State()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.split("?")[0] not in ("/metrics", "/"):
+            self.send_error(404)
+            return
+        with STATE.lock:
+            body = STATE.text.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def main():
+    threading.Thread(target=STATE.loop, daemon=True).start()
+    # Serve only once there is something to serve, so the first scrape after a
+    # requeue is real data rather than an empty body.
+    for _ in range(60):
+        with STATE.lock:
+            if STATE.text:
+                break
+        time.sleep(1)
+    ThreadingHTTPServer((ADDR, PORT), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

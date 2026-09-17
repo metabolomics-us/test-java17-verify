@@ -84,7 +84,7 @@ scrape_configs:
       insecure_skip_verify: true
     params:
       match[]:
-      - '{job=~"iw-gateway|iw-workers|iw-slurm",__name__=~"iw_.*|inferweave_admission_.*|llamacpp:.*|up"}'
+      - '{job=~"iw-gateway|iw-workers|iw-slurm|lcb-slurm",__name__=~"iw_.*|lcb_.*|inferweave_admission_.*|llamacpp:.*|up"}'
     static_configs:
     - targets:
       - fry.fiehnlab.ucdavis.edu:443
