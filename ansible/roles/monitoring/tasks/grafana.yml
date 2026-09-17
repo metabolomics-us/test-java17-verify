@@ -35,10 +35,19 @@
     - { src: grafana-dashboards.yml.j2, dest: /etc/grafana/provisioning/dashboards/cluster.yml }
   notify: Restart grafana
 
+- name: Grafana dashboard folders
+  ansible.builtin.file:
+    path: "/var/lib/grafana/dashboards/{{ item }}"
+    state: directory
+    owner: grafana
+    group: grafana
+    mode: "0755"
+  loop: [Wall, LLM, Infrastructure]
+
 - name: Bundled BeeGFS dashboard
   ansible.builtin.copy:
     src: beegfs-dashboard.json
-    dest: /var/lib/grafana/dashboards/beegfs-dashboard.json
+    dest: /var/lib/grafana/dashboards/Infrastructure/beegfs-dashboard.json
     mode: "0644"
   notify: Restart grafana
 
@@ -47,9 +56,13 @@
 # managed that directory would have removed them -- and the failure mode is a
 # blank wall display with no obvious cause.
 #
-# A glob rather than an explicit list: the set of dashboards changes far more
-# often than this role does, so adding one is dropping a file in
-# files/dashboards/, not editing a task.
+# The whole files/dashboards/ tree is copied rather than listed file by file:
+# the set of dashboards changes far more often than this role does, so adding
+# one is dropping a file in the right subdirectory, not editing a task. The
+# subdirectory IS the Grafana folder (see foldersFromFilesStructure in the
+# provider template), so where the file goes decides where it shows up.
+# (with_fileglob cannot glob into subdirectories -- it silently matches
+# nothing -- which is why this is a recursive directory copy.)
 #
 # NOTE: this copies, it does not prune. Deleting a dashboard from the repo leaves
 # the file on the host, and Grafana keeps serving it. To retire one, delete it
@@ -59,18 +72,18 @@
 # above, which are not in files/dashboards/ and must not be swept away.
 - name: Cluster dashboards
   ansible.builtin.copy:
-    src: "{{ item }}"
-    dest: "/var/lib/grafana/dashboards/{{ item | basename }}"
+    src: dashboards/
+    dest: /var/lib/grafana/dashboards/
     owner: grafana
     group: grafana
     mode: "0644"
-  with_fileglob: dashboards/*.json
+    directory_mode: "0755"
   notify: Restart grafana
 
 - name: Best-effort fetch community dashboards (Node Exporter Full 1860, Slurm 4323)
   ansible.builtin.get_url:
     url: "https://grafana.com/api/dashboards/{{ item }}/revisions/latest/download"
-    dest: "/var/lib/grafana/dashboards/grafana-{{ item }}.json"
+    dest: "/var/lib/grafana/dashboards/Infrastructure/grafana-{{ item }}.json"
     mode: "0644"
     force: false   # fetch once; avoids re-download → spurious grafana restart on every run
   loop: [1860, 4323]
@@ -79,7 +92,7 @@
 
 - name: Point fetched dashboards at the provisioned datasource
   ansible.builtin.replace:
-    path: "/var/lib/grafana/dashboards/grafana-{{ item }}.json"
+    path: "/var/lib/grafana/dashboards/Infrastructure/grafana-{{ item }}.json"
     regexp: '\$\{DS_PROMETHEUS\}'
     replace: 'prometheus'
   loop: [1860, 4323]

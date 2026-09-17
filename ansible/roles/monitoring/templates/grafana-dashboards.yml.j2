@@ -2,7 +2,12 @@
 apiVersion: 1
 providers:
   - name: cluster
-    folder: Cluster
     type: file
+    # Folders come from the directory layout under path/, so a dashboard lands
+    # in the folder its file sits in (Wall/, LLM/, Infrastructure/). With this
+    # set, a top-level `folder:` key is ignored -- anything left loose at the
+    # root of path/ falls into General, which is why every task that writes a
+    # dashboard writes it into a subdirectory.
     options:
       path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: true
