@@ -557,6 +557,423 @@
       }
     },
     {
+      "type": "bargauge",
+      "title": "Allocation used",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "CPUs held against each QOS ceiling we submit to. The ceiling is a group limit, so it counts every job charged to it, not only ours.",
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * lcb_qos_cpus_used / lcb_qos_cpus_limit",
+          "refId": "A",
+          "legendFormat": "{{qos}}",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showUnfilled": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 70
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "CPUs against ceiling",
+      "description": "Held versus the group ceiling. A used line riding its dashed ceiling means work is queueing behind the limit, not behind the cluster being full.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 13,
+        "w": 9,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "lcb_qos_cpus_used",
+          "refId": "A",
+          "legendFormat": "{{qos}} used"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "lcb_qos_cpus_limit",
+          "refId": "B",
+          "legendFormat": "{{qos}} ceiling"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisLabel": "",
+            "gradientMode": "none"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*ceiling.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Memory against ceiling",
+      "description": "Held versus the group ceiling. A used line riding its dashed ceiling means work is queueing behind the limit, not behind the cluster being full.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 13,
+        "w": 9,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "lcb_qos_memory_used_bytes",
+          "refId": "A",
+          "legendFormat": "{{qos}} used"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "lcb_qos_memory_limit_bytes",
+          "refId": "B",
+          "legendFormat": "{{qos}} ceiling"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisLabel": "",
+            "gradientMode": "none"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*ceiling.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "table",
+      "title": "Work queued by pool",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Non-daemon jobs waiting, by family and the QOS they are charged to. Work queued against a saturated pool while another of our pools sits idle is a submission problem, not a capacity one.",
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 10,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "expr": "lcb_job_qos_pending{job_name!~\".+-prod\"} > 0"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            },
+            "renameByName": {
+              "job_name": "Family",
+              "qos": "Pool",
+              "Value": "Waiting"
+            },
+            "indexByName": {
+              "job_name": 0,
+              "qos": 1,
+              "Value": 2
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Waiting",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Waiting"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 25
+                    },
+                    {
+                      "color": "orange",
+                      "value": 100
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Work running by pool",
+      "description": "Non-daemon jobs running, by family and pool. This is the orchestrator's actual throughput on the cluster.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 21,
+        "w": 14,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "lcb_job_qos_running{job_name!~\".+-prod\"} > 0",
+          "refId": "A",
+          "legendFormat": "{{job_name}} \u00b7 {{qos}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 25,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "axisLabel": "",
+            "gradientMode": "none"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
       "type": "timeseries",
       "title": "Job failures",
       "description": "Terminal failures per hour, by job name. A service that keeps dying shows up here as a flat non-zero line rather than as silence.",
@@ -566,7 +983,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 13,
+        "y": 29,
         "w": 24,
         "h": 8
       },
@@ -638,7 +1055,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 37,
         "w": 12,
         "h": 8
       },
@@ -701,7 +1118,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 21,
+        "y": 37,
         "w": 12,
         "h": 8
       },
@@ -756,78 +1173,15 @@
     },
     {
       "type": "timeseries",
-      "title": "Jobs running",
-      "description": "Running jobs by name.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 29,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "lcb_jobs_running > 0",
-          "refId": "A",
-          "legendFormat": "{{job_name}}"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "showLegend": true,
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 25,
-            "showPoints": "never",
-            "spanNulls": true,
-            "stacking": {
-              "mode": "normal",
-              "group": "A"
-            },
-            "axisLabel": "",
-            "gradientMode": "none"
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "CPUs held",
+      "title": "CPUs held by family",
       "description": "CPUs held by running LC-BinBase jobs, by job name.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 12,
-        "y": 29,
+        "x": 0,
+        "y": 45,
         "w": 12,
         "h": 8
       },
@@ -881,18 +1235,81 @@
       }
     },
     {
+      "type": "timeseries",
+      "title": "Memory held by family",
+      "description": "Memory held by running LC-BinBase jobs, by job name.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 45,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "lcb_job_memory_allocated_bytes > 0",
+          "refId": "A",
+          "legendFormat": "{{job_name}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 25,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "axisLabel": "",
+            "gradientMode": "none"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
       "type": "text",
       "title": "About",
       "datasource": null,
       "gridPos": {
         "x": 0,
-        "y": 37,
+        "y": 53,
         "w": 24,
         "h": 5
       },
       "options": {
         "mode": "markdown",
-        "content": "**Source.** `lcb-slurm-exporter` on hive polls `squeue` and `sacct` and serves `127.0.0.1:29898`. It is started by `$L/monitoring/bin/prometheus.sbatch`, so it shares the fate of the hive fleet Prometheus job. Those metrics reach this server through the existing hive federation via fry.\n\n**Expected daemons** come from `carrot-health`'s `DefaultProductionInventory` and are kept in step by hand: `go-run-orchestrator-prod` 1, `go-sync-server-prod` 1, `go-prioritize-prod` 1, `go-up-prod` 16, `go-assistant-worker-prod` 2. A daemon with no jobs at all still reports 0 rather than dropping out of the graph, which is how a fully-down service would otherwise hide.\n\n**Scope** is the `go-`, `orchestrator-` and `provenance-` job families. InferWeave (`iw-`) and TeamCity jobs are charted elsewhere. `lcb_jobs_terminal_total` counts from exporter start, so it resets when the hive Prometheus job is requeued."
+        "content": "**Source.** `lcb-slurm-exporter` on hive polls `squeue` and `sacct` and serves `127.0.0.1:29898`. It is started by `$L/monitoring/bin/prometheus.sbatch`, so it shares the fate of the hive fleet Prometheus job. Those metrics reach this server through the existing hive federation via fry.\n\n**Expected daemons** come from `carrot-health`'s `DefaultProductionInventory` and are kept in step by hand: `go-run-orchestrator-prod` 1, `go-sync-server-prod` 1, `go-prioritize-prod` 1, `go-up-prod` 16, `go-assistant-worker-prod` 2. A daemon with no jobs at all still reports 0 rather than dropping out of the graph, which is how a fully-down service would otherwise hide.\n\n**Scope** is the `go-`, `orchestrator-` and `provenance-` job families. InferWeave (`iw-`) and TeamCity jobs are charted elsewhere. `lcb_jobs_terminal_total` counts from exporter start, so it resets when the hive Prometheus job is requeued.\n\n**Allocation.** The `lcb_qos_*` series count *every* job charged to a ceiling we submit to, whoever owns it, because `GrpTRES` is a group limit \u2014 that is the number that decides whether our work runs. `publicgrp-low-qos` has no ceiling configured, so it reports usage but no limit rather than a misleading zero."
       }
     }
   ]

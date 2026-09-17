@@ -29,6 +29,8 @@ SQUEUE_INTERVAL = int(os.environ.get("LCB_SQUEUE_INTERVAL", "30"))
 # timer rather than on every squeue pass.
 SACCT_INTERVAL = int(os.environ.get("LCB_SACCT_INTERVAL", "120"))
 SACCT_WINDOW_MIN = int(os.environ.get("LCB_SACCT_WINDOW_MIN", "120"))
+# QOS ceilings change about never, so they are re-read on a slow timer.
+QOS_INTERVAL = int(os.environ.get("LCB_QOS_INTERVAL", "600"))
 
 # The gw account also runs InferWeave, TeamCity and one-off benchmarks on hive,
 # so scope is an explicit allowlist of the LC-BinBase job families. A new job
@@ -61,6 +63,25 @@ TERMINAL_STATES = {
 HASH_SUFFIX = re.compile(r"\.[A-Za-z0-9]{6,}$")
 MEM_RE = re.compile(r"^(\d+(?:\.\d+)?)([KMGT]?)([cn]?)$")
 MEM_MULT = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
+TRES_MEM_RE = re.compile(r"^(\d+(?:\.\d+)?)([KMGT]?)$")
+
+
+def parse_tres(raw):
+    """squeue tres-alloc, e.g. 'cpu=4,mem=67.50G,node=1,billing=4'."""
+    out = {"cpu": 0.0, "mem": 0.0, "node": 0.0, "billing": 0.0}
+    for part in raw.strip().split(","):
+        key, _, value = part.partition("=")
+        key = key.strip()
+        if key == "mem":
+            m = TRES_MEM_RE.match(value.strip())
+            if m:
+                out["mem"] = float(m.group(1)) * MEM_MULT.get(m.group(2), 1)
+        elif key in ("cpu", "node", "billing"):
+            try:
+                out[key] = float(value)
+            except ValueError:
+                pass
+    return out
 
 
 def base_name(name):
@@ -96,44 +117,91 @@ class State:
         self.lock = threading.Lock()
         self.text = ""
         self.squeue = {}
+        self.by_qos = {}
+        self.fam_qos = {}
+        self.qos_limits = {}
         self.terminal = {}          # (name, state) -> count since start
         self.seen = {}              # sacct job id -> first seen, for dedup
         self.errors = 0
         self.last_ok = 0.0
         self.duration = 0.0
 
+    def poll_qos_limits(self):
+        """The ceilings our jobs are charged against, from the QOS GrpTRES."""
+        assoc = run(["sacctmgr", "-nP", "show", "assoc", "user=" + USER,
+                     "format=QOS"], timeout=45)
+        ours = set()
+        for line in assoc.splitlines():
+            for q in line.strip().split(","):
+                if q.strip():
+                    ours.add(q.strip())
+        limits = {}
+        out = run(["sacctmgr", "-nP", "show", "qos", "format=Name,GrpTRES"], timeout=45)
+        for line in out.splitlines():
+            name, _, grptres = line.partition("|")
+            name = name.strip()
+            if name not in ours:
+                continue
+            # An empty GrpTRES means no ceiling; record the QOS with no limit
+            # series rather than pretending the limit is zero.
+            limits[name] = parse_tres(grptres) if grptres.strip() else None
+        with self.lock:
+            self.qos_limits = limits
+
     def poll_squeue(self):
+        with self.lock:
+            tracked = set(self.qos_limits)
+        # One cluster-wide call feeds both views: the LC-BinBase families (our
+        # jobs only) and the QOS totals (every job charged to a ceiling we
+        # share, whoever submitted it -- that is what the limit actually counts).
         out = run(
-            ["squeue", "-u", USER, "-h", "-O",
-             "JobID:|,Name:200|,StateCompact:|,NumCPUs:|,MinMemory:|,NumNodes:|,PendingTime:|"],
-            timeout=45,
+            ["squeue", "-a", "-h", "-O",
+             "JobID:|,UserName:64|,Name:200|,StateCompact:|,PendingTime:|,QOS:64|,tres-alloc:128|"],
+            timeout=60,
         )
         agg = {}
+        by_qos = {}
+        fam_qos = {}
         for line in out.splitlines():
             parts = [p.strip() for p in line.split("|")]
             if len(parts) < 7:
                 continue
-            _, raw_name, st, cpus_s, mem_s, nodes_s, pend_s = parts[:7]
-            name = base_name(raw_name)
-            if not in_scope(name):
-                continue
+            _, user, raw_name, st, pend_s, qos, tres_s = parts[:7]
+            tres = parse_tres(tres_s)
             try:
-                cpus, nodes = int(cpus_s or 0), int(nodes_s or 0)
                 pend = int(pend_s or 0)
             except ValueError:
+                pend = 0
+
+            if qos in tracked:
+                q = by_qos.setdefault(qos, {
+                    "running": 0, "pending": 0, "cpus": 0.0, "mem": 0.0, "nodes": 0.0})
+                if st == "R":
+                    q["running"] += 1
+                    q["cpus"] += tres["cpu"]
+                    q["mem"] += tres["mem"]
+                    q["nodes"] += tres["node"]
+                elif st == "PD":
+                    q["pending"] += 1
+
+            name = base_name(raw_name)
+            if user != USER or not in_scope(name):
                 continue
             e = agg.setdefault(name, {
                 "running": 0, "pending": 0, "other": 0,
                 "cpus": 0, "nodes": 0, "mem": 0, "oldest_pending": 0,
             })
+            fq = fam_qos.setdefault((name, qos), {"running": 0, "pending": 0})
             if st == "R":
                 e["running"] += 1
+                fq["running"] += 1
                 # Only running jobs actually hold resources.
-                e["cpus"] += cpus
-                e["nodes"] += nodes
-                e["mem"] += parse_mem(mem_s, cpus, nodes)
+                e["cpus"] += tres["cpu"]
+                e["nodes"] += tres["node"]
+                e["mem"] += tres["mem"]
             elif st == "PD":
                 e["pending"] += 1
+                fq["pending"] += 1
                 e["oldest_pending"] = max(e["oldest_pending"], pend)
             else:
                 e["other"] += 1
@@ -146,6 +214,8 @@ class State:
             })
         with self.lock:
             self.squeue = agg
+            self.by_qos = by_qos
+            self.fam_qos = fam_qos
 
     def poll_sacct(self):
         out = run(
@@ -178,6 +248,9 @@ class State:
     def render(self):
         with self.lock:
             squeue = dict(self.squeue)
+            by_qos = dict(self.by_qos)
+            fam_qos = dict(self.fam_qos)
+            qos_limits = dict(self.qos_limits)
             terminal = dict(self.terminal)
             errors, last_ok, duration = self.errors, self.last_ok, self.duration
 
@@ -202,8 +275,8 @@ class State:
              "LC-BinBase jobs in neither running nor pending, by job name."),
             ("lcb_job_cpus_allocated", "cpus", "CPUs held by running LC-BinBase jobs."),
             ("lcb_job_nodes_allocated", "nodes", "Nodes held by running LC-BinBase jobs."),
-            ("lcb_job_memory_requested_bytes", "mem",
-             "Memory requested by running LC-BinBase jobs."),
+            ("lcb_job_memory_allocated_bytes", "mem",
+             "Memory held by running LC-BinBase jobs."),
             ("lcb_job_oldest_pending_seconds", "oldest_pending",
              "Age of the longest-waiting pending job, by job name."),
         ):
@@ -219,6 +292,40 @@ class State:
             a('lcb_jobs_terminal_total{job_name="%s",role="%s",state="%s"} %d'
               % (esc(name), esc(roles.get(name, "")), esc(state), terminal[(name, state)]))
 
+        metric("lcb_qos_cpus_limit", "gauge",
+               "CPU ceiling of a QOS we submit to (GrpTRES), shared by every job in it.")
+        metric("lcb_qos_memory_limit_bytes", "gauge", "Memory ceiling of that QOS.")
+        for qos in sorted(qos_limits):
+            lim = qos_limits[qos]
+            if not lim:
+                continue  # no ceiling configured; emitting 0 would read as full
+            if lim["cpu"]:
+                a('lcb_qos_cpus_limit{qos="%s"} %g' % (esc(qos), lim["cpu"]))
+            if lim["mem"]:
+                a('lcb_qos_memory_limit_bytes{qos="%s"} %g' % (esc(qos), lim["mem"]))
+
+        for metric_name, key, help_text in (
+            ("lcb_qos_cpus_used", "cpus", "CPUs held by all running jobs charged to this QOS."),
+            ("lcb_qos_memory_used_bytes", "mem", "Memory held by all running jobs in this QOS."),
+            ("lcb_qos_nodes_used", "nodes", "Nodes held by all running jobs in this QOS."),
+            ("lcb_qos_jobs_running", "running", "Running jobs in this QOS, all users."),
+            ("lcb_qos_jobs_pending", "pending", "Pending jobs in this QOS, all users."),
+        ):
+            metric(metric_name, "gauge", help_text)
+            for qos in sorted(qos_limits):
+                v = by_qos.get(qos, {}).get(key, 0)
+                a('%s{qos="%s"} %g' % (metric_name, esc(qos), v))
+
+        metric("lcb_job_qos_running", "gauge",
+               "Running LC-BinBase jobs by family and the QOS they are charged to.")
+        metric("lcb_job_qos_pending", "gauge", "Pending LC-BinBase jobs by family and QOS.")
+        for (name, qos) in sorted(fam_qos):
+            v = fam_qos[(name, qos)]
+            a('lcb_job_qos_running{job_name="%s",qos="%s"} %d'
+              % (esc(name), esc(qos), v["running"]))
+            a('lcb_job_qos_pending{job_name="%s",qos="%s"} %d'
+              % (esc(name), esc(qos), v["pending"]))
+
         metric("lcb_exporter_last_success_timestamp_seconds", "gauge",
                "Unix time of the last successful Slurm poll; alert on staleness.")
         a("lcb_exporter_last_success_timestamp_seconds %.0f" % last_ok)
@@ -232,9 +339,13 @@ class State:
 
     def loop(self):
         last_sacct = 0.0
+        last_qos = 0.0
         while True:
             started = time.time()
             try:
+                if started - last_qos >= QOS_INTERVAL:
+                    self.poll_qos_limits()
+                    last_qos = started
                 self.poll_squeue()
                 if started - last_sacct >= SACCT_INTERVAL:
                     self.poll_sacct()
