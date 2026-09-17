@@ -1,0 +1,1009 @@
+{
+  "id": null,
+  "uid": "inferweave-admission",
+  "title": "InferWeave Admission",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "tags": [
+    "inferweave",
+    "admission"
+  ],
+  "description": "Hierarchical active/queue admission, waiting, capacity and fair-share borrowing. One gateway job+instance per view; never sum hierarchy scopes or gateway hops. Caller details remain operator-only.",
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "selected": true,
+          "text": "prometheus",
+          "value": "prometheus"
+        },
+        "hide": 0
+      },
+      {
+        "name": "job",
+        "label": "Job",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(inferweave_admission_active_requests{scope=\"global\"}, job)",
+          "refId": "job"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false,
+        "current": {
+          "selected": true,
+          "text": "inferweave-gateway",
+          "value": "inferweave-gateway"
+        }
+      },
+      {
+        "name": "instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(inferweave_admission_active_requests{job=\"$job\",scope=\"global\"}, instance)",
+          "refId": "instance"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false,
+        "current": {
+          "selected": true,
+          "text": "inferweave-gateway-fry",
+          "value": "inferweave-gateway-fry"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Active seats",
+      "type": "stat",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "Global active inference seats only; queued and selecting requests are excluded.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum ((inferweave_admission_active_requests{job=\"$job\",instance=\"$instance\",scope=\"global\"} and (time()-timestamp(inferweave_admission_active_requests{job=\"$job\",instance=\"$instance\",scope=\"global\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Active",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value",
+        "colorMode": "value",
+        "text": {
+          "valueSize": 42
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Queued requests",
+      "type": "stat",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "Global waiting requests, counted once; do not sum hierarchy scopes.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum ((inferweave_admission_queued_requests{job=\"$job\",instance=\"$instance\",scope=\"global\"} and (time()-timestamp(inferweave_admission_queued_requests{job=\"$job\",instance=\"$instance\",scope=\"global\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Queued",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value",
+        "colorMode": "value",
+        "text": {
+          "valueSize": 42
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Oldest queue wait",
+      "type": "stat",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum ((inferweave_admission_oldest_wait_seconds{job=\"$job\",instance=\"$instance\",scope=\"global\"} and (time()-timestamp(inferweave_admission_oldest_wait_seconds{job=\"$job\",instance=\"$instance\",scope=\"global\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Oldest",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value",
+        "colorMode": "value",
+        "text": {
+          "valueSize": 42
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Queue wait p95 \u00b7 5m",
+      "type": "stat",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "Queue departure histogram, including cancellations and refusals. No observed departures \u2192 UNKNOWN.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(inferweave_admission_queue_wait_seconds_bucket{job=\"$job\",instance=\"$instance\"}[5m]) and (inferweave_admission_queue_wait_seconds_bucket{job=\"$job\",instance=\"$instance\"} and (time()-timestamp(inferweave_admission_queue_wait_seconds_bucket{job=\"$job\",instance=\"$instance\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90)))))",
+          "legendFormat": "p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value",
+        "colorMode": "value",
+        "text": {
+          "valueSize": 42
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Admitted / sec",
+      "type": "stat",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum (rate(inferweave_admission_admitted_total{job=\"$job\",instance=\"$instance\"}[5m]) and (inferweave_admission_admitted_total{job=\"$job\",instance=\"$instance\"} and (time()-timestamp(inferweave_admission_admitted_total{job=\"$job\",instance=\"$instance\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Admitted",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value",
+        "colorMode": "value",
+        "text": {
+          "valueSize": 42
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "Rejected decisions \u00b7 5m",
+      "type": "stat",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "Rejected / (admitted + rejected) admission decisions. Sparse absent refusal classes count zero only with observed admitted counters; no traffic \u2192 UNKNOWN. No minimum denominator floor.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum (rate(inferweave_admission_rejected_total{job=\"$job\",instance=\"$instance\"}[5m]) and (inferweave_admission_rejected_total{job=\"$job\",instance=\"$instance\"} and (time()-timestamp(inferweave_admission_rejected_total{job=\"$job\",instance=\"$instance\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90)))) or (sum (rate(inferweave_admission_admitted_total{job=\"$job\",instance=\"$instance\"}[5m]) and (inferweave_admission_admitted_total{job=\"$job\",instance=\"$instance\"} and (time()-timestamp(inferweave_admission_admitted_total{job=\"$job\",instance=\"$instance\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90)))) * 0)) / ((sum (rate(inferweave_admission_admitted_total{job=\"$job\",instance=\"$instance\"}[5m]) and (inferweave_admission_admitted_total{job=\"$job\",instance=\"$instance\"} and (time()-timestamp(inferweave_admission_admitted_total{job=\"$job\",instance=\"$instance\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90)))) + (sum (rate(inferweave_admission_rejected_total{job=\"$job\",instance=\"$instance\"}[5m]) and (inferweave_admission_rejected_total{job=\"$job\",instance=\"$instance\"} and (time()-timestamp(inferweave_admission_rejected_total{job=\"$job\",instance=\"$instance\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90)))) or (sum (rate(inferweave_admission_admitted_total{job=\"$job\",instance=\"$instance\"}[5m]) and (inferweave_admission_admitted_total{job=\"$job\",instance=\"$instance\"} and (time()-timestamp(inferweave_admission_admitted_total{job=\"$job\",instance=\"$instance\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90)))) * 0))) > 0)",
+          "legendFormat": "Rejected",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value",
+        "colorMode": "value",
+        "text": {
+          "valueSize": 42
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "Active vs queued \u00b7 one gateway",
+      "type": "timeseries",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 7
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum ((inferweave_admission_active_requests{job=\"$job\",instance=\"$instance\",scope=\"global\"} and (time()-timestamp(inferweave_admission_active_requests{job=\"$job\",instance=\"$instance\",scope=\"global\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Active",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "sum ((inferweave_admission_queued_requests{job=\"$job\",instance=\"$instance\",scope=\"global\"} and (time()-timestamp(inferweave_admission_queued_requests{job=\"$job\",instance=\"$instance\",scope=\"global\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Queued",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "sum ((inferweave_admission_selecting_requests{job=\"$job\",instance=\"$instance\"} and (time()-timestamp(inferweave_admission_selecting_requests{job=\"$job\",instance=\"$instance\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Selecting",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Queue wait \u00b7 observed departures",
+      "type": "timeseries",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 7
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(inferweave_admission_queue_wait_seconds_bucket{job=\"$job\",instance=\"$instance\"}[5m]) and (inferweave_admission_queue_wait_seconds_bucket{job=\"$job\",instance=\"$instance\"} and (time()-timestamp(inferweave_admission_queue_wait_seconds_bucket{job=\"$job\",instance=\"$instance\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90)))))",
+          "legendFormat": "p50",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(inferweave_admission_queue_wait_seconds_bucket{job=\"$job\",instance=\"$instance\"}[5m]) and (inferweave_admission_queue_wait_seconds_bucket{job=\"$job\",instance=\"$instance\"} and (time()-timestamp(inferweave_admission_queue_wait_seconds_bucket{job=\"$job\",instance=\"$instance\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90)))))",
+          "legendFormat": "p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Models",
+      "type": "table",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 24,
+        "h": 7
+      },
+      "description": "Operational scope counts; absent/stale capacity observations are UNKNOWN. Policy ceilings intersect with caller and runtime limits. Overflow labels aggregate bounded operational series; no user/session/agent identifiers.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (model) ((inferweave_admission_active_requests{job=\"$job\",instance=\"$instance\",scope=\"model\"} and (time()-timestamp(inferweave_admission_active_requests{job=\"$job\",instance=\"$instance\",scope=\"model\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Active",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (model) ((inferweave_admission_queued_requests{job=\"$job\",instance=\"$instance\",scope=\"model\"} and (time()-timestamp(inferweave_admission_queued_requests{job=\"$job\",instance=\"$instance\",scope=\"model\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Queued",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (model) ((inferweave_admission_active_limit{job=\"$job\",instance=\"$instance\",scope=\"model\"} and (time()-timestamp(inferweave_admission_active_limit{job=\"$job\",instance=\"$instance\",scope=\"model\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Active ceiling",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "expr": "sum by (model) ((inferweave_admission_queue_limit{job=\"$job\",instance=\"$instance\",scope=\"model\"} and (time()-timestamp(inferweave_admission_queue_limit{job=\"$job\",instance=\"$instance\",scope=\"model\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Queue ceiling",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "E",
+          "expr": "sum by (model) ((inferweave_admission_oldest_wait_seconds{job=\"$job\",instance=\"$instance\",scope=\"model\"} and (time()-timestamp(inferweave_admission_oldest_wait_seconds{job=\"$job\",instance=\"$instance\",scope=\"model\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Oldest wait (s)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "F",
+          "expr": "sum by (model) ((inferweave_admission_capacity_seats{job=\"$job\",instance=\"$instance\",scope=\"model\"} and (time()-timestamp(inferweave_admission_capacity_seats{job=\"$job\",instance=\"$instance\",scope=\"model\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Capacity",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "G",
+          "expr": "sum by (model) ((inferweave_admission_available_seats{job=\"$job\",instance=\"$instance\",scope=\"model\"} and (time()-timestamp(inferweave_admission_available_seats{job=\"$job\",instance=\"$instance\",scope=\"model\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Available",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "H",
+          "expr": "sum by (model) ((inferweave_admission_capacity_known{job=\"$job\",instance=\"$instance\",scope=\"model\"} and (time()-timestamp(inferweave_admission_capacity_known{job=\"$job\",instance=\"$instance\",scope=\"model\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Capacity known",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "lg"
+      },
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "model",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            },
+            "renameByName": {
+              "Value #A": "Active",
+              "Value #B": "Queued",
+              "Value #C": "Active ceiling",
+              "Value #D": "Queue ceiling",
+              "Value #E": "Oldest wait (s)",
+              "Value #F": "Capacity",
+              "Value #G": "Available",
+              "Value #H": "Capacity known"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Runtimes",
+      "type": "table",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 7
+      },
+      "description": "Operational scope counts; absent/stale capacity observations are UNKNOWN. Policy ceilings intersect with caller and runtime limits. Overflow labels aggregate bounded operational series; no user/session/agent identifiers.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (runtime) ((inferweave_admission_active_requests{job=\"$job\",instance=\"$instance\",scope=\"runtime\"} and (time()-timestamp(inferweave_admission_active_requests{job=\"$job\",instance=\"$instance\",scope=\"runtime\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Active",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (runtime) ((inferweave_admission_queued_requests{job=\"$job\",instance=\"$instance\",scope=\"runtime\"} and (time()-timestamp(inferweave_admission_queued_requests{job=\"$job\",instance=\"$instance\",scope=\"runtime\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Queued",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (runtime) ((inferweave_admission_active_limit{job=\"$job\",instance=\"$instance\",scope=\"runtime\"} and (time()-timestamp(inferweave_admission_active_limit{job=\"$job\",instance=\"$instance\",scope=\"runtime\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Active ceiling",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "expr": "sum by (runtime) ((inferweave_admission_queue_limit{job=\"$job\",instance=\"$instance\",scope=\"runtime\"} and (time()-timestamp(inferweave_admission_queue_limit{job=\"$job\",instance=\"$instance\",scope=\"runtime\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Queue ceiling",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "E",
+          "expr": "sum by (runtime) ((inferweave_admission_oldest_wait_seconds{job=\"$job\",instance=\"$instance\",scope=\"runtime\"} and (time()-timestamp(inferweave_admission_oldest_wait_seconds{job=\"$job\",instance=\"$instance\",scope=\"runtime\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Oldest wait (s)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "F",
+          "expr": "sum by (runtime) ((inferweave_admission_capacity_seats{job=\"$job\",instance=\"$instance\",scope=\"runtime\"} and (time()-timestamp(inferweave_admission_capacity_seats{job=\"$job\",instance=\"$instance\",scope=\"runtime\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Capacity",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "G",
+          "expr": "sum by (runtime) ((inferweave_admission_available_seats{job=\"$job\",instance=\"$instance\",scope=\"runtime\"} and (time()-timestamp(inferweave_admission_available_seats{job=\"$job\",instance=\"$instance\",scope=\"runtime\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Available",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "H",
+          "expr": "sum by (runtime) ((inferweave_admission_capacity_known{job=\"$job\",instance=\"$instance\",scope=\"runtime\"} and (time()-timestamp(inferweave_admission_capacity_known{job=\"$job\",instance=\"$instance\",scope=\"runtime\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Capacity known",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "lg"
+      },
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "runtime",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            },
+            "renameByName": {
+              "Value #A": "Active",
+              "Value #B": "Queued",
+              "Value #C": "Active ceiling",
+              "Value #D": "Queue ceiling",
+              "Value #E": "Oldest wait (s)",
+              "Value #F": "Capacity",
+              "Value #G": "Available",
+              "Value #H": "Capacity known"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Priority demand / borrowing",
+      "type": "table",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 12,
+        "h": 7
+      },
+      "description": "Borrowed seats are active seats above the priority guarantee, not physically reserved GPUs. Unused guarantees remain borrowable.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (priority) ((inferweave_admission_active_requests{job=\"$job\",instance=\"$instance\",scope=\"priority\"} and (time()-timestamp(inferweave_admission_active_requests{job=\"$job\",instance=\"$instance\",scope=\"priority\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Active",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (priority) ((inferweave_admission_queued_requests{job=\"$job\",instance=\"$instance\",scope=\"priority\"} and (time()-timestamp(inferweave_admission_queued_requests{job=\"$job\",instance=\"$instance\",scope=\"priority\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Queued",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (priority) ((inferweave_admission_active_limit{job=\"$job\",instance=\"$instance\",scope=\"priority\"} and (time()-timestamp(inferweave_admission_active_limit{job=\"$job\",instance=\"$instance\",scope=\"priority\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Ceiling",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "expr": "sum by (priority) ((inferweave_admission_borrowed_seats{job=\"$job\",instance=\"$instance\",scope=\"priority\"} and (time()-timestamp(inferweave_admission_borrowed_seats{job=\"$job\",instance=\"$instance\",scope=\"priority\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "Borrowed seats",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "lg"
+      },
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "priority",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            },
+            "renameByName": {
+              "Value #A": "Active",
+              "Value #B": "Queued",
+              "Value #C": "Ceiling",
+              "Value #D": "Borrowed seats"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Refusals and blocking scopes / sec",
+      "type": "timeseries",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 25,
+        "w": 12,
+        "h": 7
+      },
+      "description": "A blocking scope can queue successfully and is not itself a refusal. All labels are fixed reasons/scopes; caller identities live only on the operator API.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (reason) (rate(inferweave_admission_rejected_total{job=\"$job\",instance=\"$instance\"}[5m]) and (inferweave_admission_rejected_total{job=\"$job\",instance=\"$instance\"} and (time()-timestamp(inferweave_admission_rejected_total{job=\"$job\",instance=\"$instance\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "refused {{reason}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (scope) (rate(inferweave_admission_limit_hits_total{job=\"$job\",instance=\"$instance\"}[5m]) and (inferweave_admission_limit_hits_total{job=\"$job\",instance=\"$instance\"} and (time()-timestamp(inferweave_admission_limit_hits_total{job=\"$job\",instance=\"$instance\"}) < 90) and on(job,instance) (up{job=\"$job\",instance=\"$instance\"} == 1 and (time()-timestamp(up{job=\"$job\",instance=\"$instance\"}) < 90))))",
+          "legendFormat": "blocked {{scope}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    }
+  ],
+  "annotations": {
+    "list": []
+  }
+}

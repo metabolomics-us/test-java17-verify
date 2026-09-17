@@ -1,0 +1,2416 @@
+{
+  "id": null,
+  "uid": "llm-overview",
+  "title": "LLM Overview",
+  "description": "Single-screen 30-inch operational overview. Separate edge user experience from physical Hive capacity; missing evidence is unavailable. See deploy/grafana/overviewREADME.md.",
+  "tags": [
+    "inferweave",
+    "overview",
+    "wall-display"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "15s",
+      "30s",
+      "1m",
+      "5m"
+    ]
+  },
+  "editable": true,
+  "graphTooltip": 0,
+  "annotations": {
+    "list": [
+      {
+        "name": "Deployments / restarts / preemptions",
+        "type": "dashboard",
+        "builtIn": 0,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "rgba(255, 159, 67, 1)",
+        "target": {
+          "type": "tags",
+          "tags": [
+            "inferweave-change"
+          ],
+          "matchAny": false,
+          "limit": 100
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "Workers, queues & scaling",
+      "url": "/d/llm-workers-scaling/llm-workers-scaling",
+      "type": "link",
+      "keepTime": true
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "text": "Prometheus",
+          "value": "prometheus"
+        },
+        "hide": 2
+      },
+      {
+        "name": "edge_job",
+        "type": "constant",
+        "query": "inferweave-gateway",
+        "current": {
+          "text": "inferweave-gateway",
+          "value": "inferweave-gateway"
+        },
+        "hide": 2
+      },
+      {
+        "name": "edge_instance",
+        "type": "constant",
+        "query": "inferweave-gateway-fry",
+        "current": {
+          "text": "inferweave-gateway-fry",
+          "value": "inferweave-gateway-fry"
+        },
+        "hide": 2
+      },
+      {
+        "name": "hive_job",
+        "type": "constant",
+        "query": "iw-gateway",
+        "current": {
+          "text": "iw-gateway",
+          "value": "iw-gateway"
+        },
+        "hide": 2
+      },
+      {
+        "name": "hive_instance",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "query_result(topk(1, timestamp(up{job=\"$hive_job\"})))",
+          "refId": "hive_instance"
+        },
+        "regex": "/instance=\"([^\"]+)\"/",
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false,
+        "current": {
+          "text": "hive-gateway",
+          "value": "hive-gateway"
+        },
+        "hide": 2
+      },
+      {
+        "name": "worker_job",
+        "type": "constant",
+        "query": "iw-workers",
+        "current": {
+          "text": "iw-workers",
+          "value": "iw-workers"
+        },
+        "hide": 2
+      },
+      {
+        "name": "worker_instance",
+        "type": "constant",
+        "query": ".*",
+        "current": {
+          "text": ".*",
+          "value": ".*"
+        },
+        "hide": 2
+      },
+      {
+        "name": "scheduler_job",
+        "type": "constant",
+        "query": "iw-slurm",
+        "current": {
+          "text": "iw-slurm",
+          "value": "iw-slurm"
+        },
+        "hide": 2
+      },
+      {
+        "name": "scheduler_instance",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "query_result(topk(1, timestamp(up{job=\"$scheduler_job\"})))",
+          "refId": "scheduler_instance"
+        },
+        "regex": "/instance=\"([^\"]+)\"/",
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false,
+        "current": {
+          "text": "127.0.0.1:29899",
+          "value": "127.0.0.1:29899"
+        },
+        "hide": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Sources online · / 3",
+      "type": "stat",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Edge, physical Hive gateway and scheduler scrape status. A scrape is not an inference probe. Missing or >90s stale source → unavailable. All three online still does not establish model health.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "blue",
+                "value": 3
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90))) + sum((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90))) + sum((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"}) < 90)))",
+          "legendFormat": "Sources online · / 3",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "titleSize": 20,
+          "valueSize": 48
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Models need attention",
+      "type": "stat",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Distinct models with suspected stalls, queues without routable workers, or >5% failed completed requests over 5m. No minimum request-rate floor. A zero counts only these detected conditions, not unavailable instrumentation.",
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 3
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(count(((sum by (model) ((((sum by (model,job_id) ((iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0) and (sum by (model,job_id) ((llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) > 0) and (sum by (model,job_id) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 1)) and (count_over_time((((sum by (model,job_id) ((iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0) and (sum by (model,job_id) ((llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) > 0) and (sum by (model,job_id) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 1)))[5m30s:30s]) == scalar(count_over_time(vector(1)[5m30s:30s]))) and ((sum by (model,job_id) (rate(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[5m]) and (llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) == 0) and (count_over_time((sum by (model,job_id) ((llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))))[5m30s:30s]) == scalar(count_over_time(vector(1)[5m30s:30s]))) and (sum by (model,job_id) (resets(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[5m])) == 0)) and ((sum by (model,job_id) (rate(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[5m]) and (llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) == 0) and (count_over_time((sum by (model,job_id) ((llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))))[5m30s:30s]) == scalar(count_over_time(vector(1)[5m30s:30s]))) and (sum by (model,job_id) (resets(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[5m])) == 0)))) and (sum by (model) ((iw_inflight_age_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_inflight_age_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 300) and (sum by (model) ((iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0) and ((sum by (model) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) / (sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0)) == 1) and ((sum by (model) ((iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) and (sum by (model) ((iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > time() - 90)) == 1) and (count by (model) (((sum by (model,job_id) (rate(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) + sum by (model,job_id) (rate(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1)))) and (sum by (model,job_id) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 1) and (sum by (model,job_id) ((llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) >= 0))) == sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1)))))) or ((sum by (model) ((iw_gateway_queue_depth{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_gateway_queue_depth{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0) and ((sum by (model) ((iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) and (sum by (model) ((iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > time() - 90)) == 0)) or ((sum by (model) (rate(iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\",outcome=~\"no_worker|upstream_error|error|timeout|overloaded\"}[5m]) and (iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\",outcome=~\"no_worker|upstream_error|error|timeout|overloaded\"} and (time() - timestamp(iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\",outcome=~\"no_worker|upstream_error|error|timeout|overloaded\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) / (sum by (model) (rate(iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0)) > 0.05))) or (count(((sum by (model) ((iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) and (sum by (model) ((iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > time() - 90)) == 1)) * 0)",
+          "legendFormat": "Models need attention",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "titleSize": 20,
+          "valueSize": 48
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Hive waiting",
+      "type": "stat",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Two distinct wait queues: inference requests at the selected resource gateway, and fleet-wide Slurm worker jobs awaiting allocation. Do not add these counts; expand the scaling section for reasons and progress.",
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(sum by (model) ((iw_gateway_queue_depth{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_gateway_queue_depth{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))))",
+          "legendFormat": "Hive waiting",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "SLURM",
+          "expr": "sum(((iw_slurm_model_pending_total{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} and (time() - timestamp(iw_slurm_model_pending_total{job=\"$scheduler_job\",instance=\"$scheduler_instance\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"}) < 90))) and on(job,instance) ((iw_slurm_job_details_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} and (time() - timestamp(iw_slurm_job_details_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"}) < 90))) == 1)) or (((iw_slurm_model_workers_pending{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} and (time() - timestamp(iw_slurm_model_workers_pending{job=\"$scheduler_job\",instance=\"$scheduler_instance\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"}) < 90))) and on(job,instance) ((iw_slurm_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} and (time() - timestamp(iw_slurm_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"}) < 90))) == 1)) unless on(job,instance) (iw_slurm_job_details_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} and (time() - timestamp(iw_slurm_job_details_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"}) < 90)))))",
+          "legendFormat": "Slurm worker jobs",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "titleSize": 20,
+          "valueSize": 48
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Worst TTFT p95 · edge",
+      "type": "stat",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "First generated content, including reasoning/tools, observed at the edge. Worst per-model p95 over 5m; no observations → unavailable.",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 30
+              },
+              {
+                "color": "red",
+                "value": 120
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(histogram_quantile(0.95, sum by (model,le) (rate(iw_request_phase_duration_seconds_bucket{job=\"$edge_job\",instance=\"$edge_instance\",phase=\"ttft\"}[5m]) and (iw_request_phase_duration_seconds_bucket{job=\"$edge_job\",instance=\"$edge_instance\",phase=\"ttft\"} and (time() - timestamp(iw_request_phase_duration_seconds_bucket{job=\"$edge_job\",instance=\"$edge_instance\",phase=\"ttft\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1)))))",
+          "legendFormat": "Worst TTFT p95 · edge",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "titleSize": 20,
+          "valueSize": 48
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Oldest request · edge",
+      "type": "stat",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Oldest in-flight edge inference request, including time spent waiting. Long age alone does not establish a stall.",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 300
+              },
+              {
+                "color": "red",
+                "value": 1200
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(sum by (model) ((iw_inflight_age_seconds{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_inflight_age_seconds{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))))",
+          "legendFormat": "Oldest request · edge",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "titleSize": 20,
+          "valueSize": 48
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "Successful completions · 5m",
+      "type": "stat",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Success / all completed edge requests including cancellation; no traffic or missing counters → unavailable. Capacity availability and its sample coverage are shown separately below.",
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.95
+              },
+              {
+                "color": "green",
+                "value": 0.99
+              }
+            ]
+          },
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(sum by (model) (rate(iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\",outcome=\"ok\"}[5m]) and (iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\",outcome=\"ok\"} and (time() - timestamp(iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\",outcome=\"ok\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1)))) or (sum(sum by (model) (rate(iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1)))) * 0)) / (sum(sum by (model) (rate(iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1)))) > 0)",
+          "legendFormat": "Successful completions · 5m",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "titleSize": 20,
+          "valueSize": 48
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "Models · live capacity and user experience",
+      "type": "table",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "State priority: SUSPECTED STALL → DRAINING → BUSY → WORKING → IDLE → COLD → unavailable. WORKING requires positive prefill/decode progress; BUSY additionally requires every measured slot occupied. Suspected stall is evaluated per worker/job_id before reducing by model: occupied slots and processing requests must be observed throughout 5m with both token counters covered and showing zero progress. All live worker identities need current coverage, and Hive request age must exceed 300s. A healthy replica cannot mask a stalled replica; newly busy/registered workers do not inherit another request’s age. Prefill can legitimately be long. IDLE is observed inactivity, not proof of inference health. Missing metrics stay unavailable. Availability/uptime are gateway-observed routable capacity, not process uptime; Avail is conditional on Seen coverage.",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 16
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "align": "left",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false,
+            "filterable": false,
+            "minWidth": 65
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Workers"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Effective slots"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 115
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Busy slots"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Hive queue"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TTFT p95"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "End-to-end p95"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Oldest"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Capacity uptime"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "custom.width",
+                "value": 135
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Avail"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Seen"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Slots seen"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tokens/s"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "model"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 260
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "—",
+                        "color": "gray",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "COLD",
+                        "color": "purple",
+                        "index": 1
+                      },
+                      "2": {
+                        "text": "IDLE",
+                        "color": "blue",
+                        "index": 2
+                      },
+                      "3": {
+                        "text": "WORKING",
+                        "color": "green",
+                        "index": 3
+                      },
+                      "4": {
+                        "text": "BUSY",
+                        "color": "orange",
+                        "index": 4
+                      },
+                      "5": {
+                        "text": "SUSPECTED STALL",
+                        "color": "red",
+                        "index": 5
+                      },
+                      "6": {
+                        "text": "DRAINING",
+                        "color": "orange",
+                        "index": 6
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Slot utilization"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "blue",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 0.8
+                    },
+                    {
+                      "color": "red",
+                      "value": 0.95
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(((sum by (model) ((((sum by (model,job_id) ((iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0) and (sum by (model,job_id) ((llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) > 0) and (sum by (model,job_id) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 1)) and (count_over_time((((sum by (model,job_id) ((iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0) and (sum by (model,job_id) ((llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) > 0) and (sum by (model,job_id) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 1)))[5m30s:30s]) == scalar(count_over_time(vector(1)[5m30s:30s]))) and ((sum by (model,job_id) (rate(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[5m]) and (llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) == 0) and (count_over_time((sum by (model,job_id) ((llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))))[5m30s:30s]) == scalar(count_over_time(vector(1)[5m30s:30s]))) and (sum by (model,job_id) (resets(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[5m])) == 0)) and ((sum by (model,job_id) (rate(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[5m]) and (llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) == 0) and (count_over_time((sum by (model,job_id) ((llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))))[5m30s:30s]) == scalar(count_over_time(vector(1)[5m30s:30s]))) and (sum by (model,job_id) (resets(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[5m])) == 0)))) and (sum by (model) ((iw_inflight_age_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_inflight_age_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 300) and (sum by (model) ((iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0) and ((sum by (model) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) / (sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0)) == 1) and ((sum by (model) ((iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) and (sum by (model) ((iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > time() - 90)) == 1) and (count by (model) (((sum by (model,job_id) (rate(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) + sum by (model,job_id) (rate(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1)))) and (sum by (model,job_id) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 1) and (sum by (model,job_id) ((llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) >= 0))) == sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1)))))) * 0 + 5) or (((sum by (model) ((iw_model_draining_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_draining_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0)) * 0 + 6) or (((((sum by (model) ((iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0) and ((sum by (model) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) / (sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0)) == 1) and ((sum by (model) ((iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) and (sum by (model) ((iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > time() - 90)) == 1) and ((sum by (model) (((sum by (model,job_id) (rate(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) + sum by (model,job_id) (rate(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1)))) and (sum by (model,job_id) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 1) and (sum by (model,job_id) ((llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) >= 0))) and (count by (model) (((sum by (model,job_id) (rate(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) + sum by (model,job_id) (rate(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1)))) and (sum by (model,job_id) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 1) and (sum by (model,job_id) ((llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) >= 0))) == sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))))) > 0)) and (sum by (model) ((iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) >= sum by (model) ((iw_slots_total{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_total{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1)))))) * 0 + 4) or ((((sum by (model) ((iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0) and ((sum by (model) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) / (sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0)) == 1) and ((sum by (model) ((iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) and (sum by (model) ((iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > time() - 90)) == 1) and ((sum by (model) (((sum by (model,job_id) (rate(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) + sum by (model,job_id) (rate(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1)))) and (sum by (model,job_id) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 1) and (sum by (model,job_id) ((llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) >= 0))) and (count by (model) (((sum by (model,job_id) (rate(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) + sum by (model,job_id) (rate(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1)))) and (sum by (model,job_id) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 1) and (sum by (model,job_id) ((llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) >= 0))) == sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))))) > 0))) * 0 + 3) or (((sum by (model) ((iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 0) and ((sum by (model) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) / (sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0)) == 1) and ((sum by (model) ((iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) and (sum by (model) ((iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > time() - 90)) == 1) and (sum by (model) ((iw_model_draining_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_draining_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 0)) * 0 + 2) or ((((sum by (model) ((iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) and (sum by (model) ((iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > time() - 90)) == 0) and (sum by (model) ((iw_model_draining_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_draining_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 0)) * 0 + 1) or (((((sum by (model) ((iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) and (sum by (model) ((iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > time() - 90))) or (sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1)))) or (sum by (model) ((iw_model_inflight{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_model_inflight{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1)))))) * 0)",
+          "legendFormat": "State",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1)))",
+          "legendFormat": "Workers",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "expr": "(sum by (model) ((iw_slots_total{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_total{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) and ((sum by (model) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) / (sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0)) == 1))",
+          "legendFormat": "Effective slots",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "expr": "sum by (model) ((iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1)))",
+          "legendFormat": "Busy slots",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "E",
+          "expr": "sum by (model) ((iw_gateway_queue_depth{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_gateway_queue_depth{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1)))",
+          "legendFormat": "Hive queue",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "F",
+          "expr": "histogram_quantile(0.95, sum by (model,le) (rate(iw_request_phase_duration_seconds_bucket{job=\"$edge_job\",instance=\"$edge_instance\",phase=\"ttft\"}[5m]) and (iw_request_phase_duration_seconds_bucket{job=\"$edge_job\",instance=\"$edge_instance\",phase=\"ttft\"} and (time() - timestamp(iw_request_phase_duration_seconds_bucket{job=\"$edge_job\",instance=\"$edge_instance\",phase=\"ttft\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))))",
+          "legendFormat": "TTFT p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "G",
+          "expr": "histogram_quantile(0.95, sum by (model,le) (rate(iw_request_duration_seconds_bucket{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_request_duration_seconds_bucket{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_request_duration_seconds_bucket{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))))",
+          "legendFormat": "End-to-end p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "H",
+          "expr": "sum by (model) ((iw_inflight_age_seconds{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_inflight_age_seconds{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1)))",
+          "legendFormat": "Oldest",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "I",
+          "expr": "((time() - sum by (model) ((iw_model_available_since_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_available_since_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1)))) and ((sum by (model) ((iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) and (sum by (model) ((iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > time() - 90)) == 1))",
+          "legendFormat": "Capacity uptime",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "J",
+          "expr": "avg_over_time(((sum by (model) ((iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) and (sum by (model) ((iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > time() - 90)))[$__range:1m])",
+          "legendFormat": "Avail",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "K",
+          "expr": "(count_over_time(((sum by (model) ((iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_available{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) and (sum by (model) ((iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_model_observation_timestamp_seconds{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > time() - 90)))[$__range:1m]) / scalar(count_over_time(vector(1)[$__range:1m])))",
+          "legendFormat": "Seen",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "L",
+          "expr": "(sum by (model) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) / (sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0))",
+          "legendFormat": "Slots seen",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "M",
+          "expr": "(sum by (model) (((sum by (model,job_id) (rate(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) + sum by (model,job_id) (rate(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1)))) and (sum by (model,job_id) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 1) and (sum by (model,job_id) ((llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) >= 0))) and (count by (model) (((sum by (model,job_id) (rate(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) + sum by (model,job_id) (rate(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}[2m]) and (llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:prompt_tokens_total{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1)))) and (sum by (model,job_id) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) == 1) and (sum by (model,job_id) ((llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"} and (time() - timestamp(llamacpp:requests_processing{job=\"$worker_job\",instance=~\"$worker_instance\",job_id!=\"\"}) < 90) and on(job,instance) ((up{job=\"$worker_job\",instance=~\"$worker_instance\"} and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\"}) < 90)) == 1))) >= 0))) == sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1)))))",
+          "legendFormat": "Tokens/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "N",
+          "expr": "(sum by (model) ((iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_busy{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1)))) / (((sum by (model) ((iw_slots_total{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_total{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) and ((sum by (model) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) / (sum by (model) ((iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_workers{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0)) == 1))) > 0)",
+          "legendFormat": "Slot utilization",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "lg",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "model",
+            "desc": false
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "model",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            },
+            "renameByName": {
+              "Value #A": "State",
+              "Value #B": "Workers",
+              "Value #C": "Effective slots",
+              "Value #D": "Busy slots",
+              "Value #E": "Hive queue",
+              "Value #F": "TTFT p95",
+              "Value #G": "End-to-end p95",
+              "Value #H": "Oldest",
+              "Value #I": "Capacity uptime",
+              "Value #J": "Avail",
+              "Value #K": "Seen",
+              "Value #L": "Slots seen",
+              "Value #M": "Tokens/s",
+              "Value #N": "Slot utilization"
+            },
+            "indexByName": {
+              "model": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "Value #C": 3,
+              "Value #D": 4,
+              "Value #E": 6,
+              "Value #F": 7,
+              "Value #G": 8,
+              "Value #H": 9,
+              "Value #I": 10,
+              "Value #J": 11,
+              "Value #K": 12,
+              "Value #L": 13,
+              "Value #M": 14,
+              "Value #N": 5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Top demand / cancellations · caller / key ID",
+      "type": "table",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Union of top 4 completed-outcome-rate contributors (including rejected/overloaded requests), top prompt-token contributor and top in-flight contributor (up to 6 rows). Edge scope only. These are contributors, not evidence of abuse or blame. Client labels are existing bounded opaque key IDs/subjects, shared or (other); no credentials, IPs or prompts. Error/cancel percentages use all completed caller outcomes with no traffic floor. unavailable optional metrics remain blank/unavailable.",
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 14,
+        "h": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "align": "left",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false,
+            "filterable": false,
+            "minWidth": 65
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requests/s"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "reqps"
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "In flight"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Errors"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Canceled"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Input tok/s"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Output tok/s"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "client"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 220
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum by (client) (rate(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1)))) and ((topk(4, sum by (client) (rate(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0) or topk(1, sum by (client) (rate(iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0) or topk(1, sum by (client) ((iw_client_inflight{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_inflight{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0)))",
+          "legendFormat": "Requests/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "expr": "(sum by (client) ((iw_client_inflight{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_inflight{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1)))) and ((topk(4, sum by (client) (rate(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0) or topk(1, sum by (client) (rate(iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0) or topk(1, sum by (client) ((iw_client_inflight{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_inflight{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0)))",
+          "legendFormat": "In flight",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "expr": "((sum by (client) (rate(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\",outcome=~\"no_worker|upstream_error|error|timeout|overloaded\"}[5m]) and (iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\",outcome=~\"no_worker|upstream_error|error|timeout|overloaded\"} and (time() - timestamp(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\",outcome=~\"no_worker|upstream_error|error|timeout|overloaded\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) or (sum by (client) (rate(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) * 0)) / (sum by (client) (rate(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0)) and ((topk(4, sum by (client) (rate(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0) or topk(1, sum by (client) (rate(iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0) or topk(1, sum by (client) ((iw_client_inflight{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_inflight{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0)))",
+          "legendFormat": "Errors",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "expr": "((sum by (client) (rate(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\",outcome=\"canceled\"}[5m]) and (iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\",outcome=\"canceled\"} and (time() - timestamp(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\",outcome=\"canceled\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) or (sum by (client) (rate(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) * 0)) / (sum by (client) (rate(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0)) and ((topk(4, sum by (client) (rate(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0) or topk(1, sum by (client) (rate(iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0) or topk(1, sum by (client) ((iw_client_inflight{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_inflight{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0)))",
+          "legendFormat": "Canceled",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "E",
+          "expr": "(sum by (client) (rate(iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1)))) and ((topk(4, sum by (client) (rate(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0) or topk(1, sum by (client) (rate(iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0) or topk(1, sum by (client) ((iw_client_inflight{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_inflight{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0)))",
+          "legendFormat": "Input tok/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "F",
+          "expr": "(sum by (client) (rate(iw_client_completion_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_completion_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_completion_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1)))) and ((topk(4, sum by (client) (rate(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_request_outcomes_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0) or topk(1, sum by (client) (rate(iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}[5m]) and (iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_prompt_tokens_total{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0) or topk(1, sum by (client) ((iw_client_inflight{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(iw_client_inflight{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90) and on(job,instance) ((up{job=\"$edge_job\",instance=\"$edge_instance\"} and (time() - timestamp(up{job=\"$edge_job\",instance=\"$edge_instance\"}) < 90)) == 1))) > 0)))",
+          "legendFormat": "Output tok/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "lg",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "Requests/s",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "client",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            },
+            "renameByName": {
+              "Value #A": "Requests/s",
+              "Value #B": "In flight",
+              "Value #C": "Errors",
+              "Value #D": "Canceled",
+              "Value #E": "Input tok/s",
+              "Value #F": "Output tok/s",
+              "client": "Caller / key ID"
+            },
+            "indexByName": {
+              "client": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "Value #C": 3,
+              "Value #D": 4,
+              "Value #E": 5,
+              "Value #F": 6
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "GPU use · physical Hive cards",
+      "type": "table",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "GPU utilization is kernel-active fraction averaged only across observed cards. Coverage explicitly includes held but unobserved GPUs. Missing coverage or utilization is unavailable, never a healthy idle zero. VRAM occupancy is residency, not GPU load. Physical Hive target only; edge aliases are excluded.",
+      "gridPos": {
+        "x": 14,
+        "y": 20,
+        "w": 10,
+        "h": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "align": "left",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false,
+            "filterable": false,
+            "minWidth": 65
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Held"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 65
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Seen"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "GPU busy"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "VRAM"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Output tok/s"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "card"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 180
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (card) ((iw_gpu_allocated_count{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_gpu_allocated_count{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1)))",
+          "legendFormat": "Held",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (card) ((iw_gpu_observed_count{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_gpu_observed_count{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) / (sum by (card) ((iw_gpu_allocated_count{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_gpu_allocated_count{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0)",
+          "legendFormat": "Seen",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (card) ((iw_gpu_busy_equivalent{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_gpu_busy_equivalent{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) / (sum by (card) ((iw_gpu_observed_count{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_gpu_observed_count{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0)",
+          "legendFormat": "GPU busy",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "expr": "sum by (card) ((iw_gpu_memory_used_bytes{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_gpu_memory_used_bytes{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1)) and (iw_gpu_memory_total_bytes{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_gpu_memory_total_bytes{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) / (sum by (card) ((iw_gpu_memory_total_bytes{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_gpu_memory_total_bytes{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1)) and (iw_gpu_memory_used_bytes{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_gpu_memory_used_bytes{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1))) > 0)",
+          "legendFormat": "VRAM",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "E",
+          "expr": "sum by (card) (rate(iw_gpu_successful_completion_tokens_total{job=\"$hive_job\",instance=\"$hive_instance\"}[5m]) and (iw_gpu_successful_completion_tokens_total{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(iw_gpu_successful_completion_tokens_total{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90) and on(job,instance) ((up{job=\"$hive_job\",instance=\"$hive_instance\"} and (time() - timestamp(up{job=\"$hive_job\",instance=\"$hive_instance\"}) < 90)) == 1)))",
+          "legendFormat": "Output tok/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "lg",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "card",
+            "desc": false
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "card",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            },
+            "renameByName": {
+              "Value #A": "Held",
+              "Value #B": "Seen",
+              "Value #C": "GPU busy",
+              "Value #D": "VRAM",
+              "Value #E": "Output tok/s"
+            },
+            "indexByName": {
+              "card": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "Value #C": 3,
+              "Value #D": 4,
+              "Value #E": 5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Read the gaps before the colors",
+      "type": "text",
+      "pluginVersion": "10.2.6",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 2
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [],
+      "options": {
+        "mode": "markdown",
+        "content": "**unavailable ≠ idle.** Availability is observed capacity; **Seen** is its history coverage. **Slots seen** and GPU **Seen** expose missing telemetry. **SUSPECTED STALL** needs the same worker busy 5m + long age + no prefill/decode progress. Latencies/callers: **edge** · capacity/GPU: **Hive** · rates: **5m**. Use kiosk view for the wall display."
+      }
+    },
+    {
+      "id": 900,
+      "title": "Workers, wait queues and scaling · expand for detail",
+      "type": "row",
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "title": "Requests waiting by gateway and model",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Inference admission queue, not Slurm allocation queue. Includes edge and resource gateways as separate series. Initial selection has its own panel.",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "label_replace(label_replace((sum by(job,instance,cluster,gateway_id,model) ((iw_gateway_queue_depth{job=~\"inferweave-gateway|iw-gateway\",instance=~\".*\",gateway_id=~\".*\"} and (time() - timestamp(iw_gateway_queue_depth{job=~\"inferweave-gateway|iw-gateway\",instance=~\".*\",gateway_id=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=~\"inferweave-gateway|iw-gateway\",instance=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=~\"inferweave-gateway|iw-gateway\",instance=~\".*\",gateway_id=~\".*\"}) < 90))))), \"gateway_id\", \"UNASSIGNED\", \"gateway_id\", \"^$\"), \"card\", \"Unclassified\", \"card\", \"^unknown$\")",
+              "legendFormat": "{{cluster}} / {{gateway_id}} / {{instance}} / {{model}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "instant": false,
+              "range": true,
+              "format": "time_series"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "—",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "spanNulls": false,
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 33,
+            "w": 12,
+            "h": 10
+          },
+          "id": 901
+        },
+        {
+          "title": "Slurm pending jobs by model",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Fleet-wide allocation backlog for the exporter account. Pending jobs do not yet have registered gateway ownership; never guess an owner from the model name.",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "((max by(cluster,model) ((iw_slurm_model_pending_total{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} and (time() - timestamp(iw_slurm_model_pending_total{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90))) and on(job,instance,cluster) ((iw_slurm_job_details_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} and (time() - timestamp(iw_slurm_job_details_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90))) == 1))) or (max by(cluster,model) (((iw_slurm_model_workers_pending{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} and (time() - timestamp(iw_slurm_model_workers_pending{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90))) and on(job,instance,cluster) ((iw_slurm_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} and (time() - timestamp(iw_slurm_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90))) == 1)) unless on(job,instance,cluster) (iw_slurm_job_details_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} and (time() - timestamp(iw_slurm_job_details_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90))))))",
+              "legendFormat": "{{cluster}} / {{model}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "instant": false,
+              "range": true,
+              "format": "time_series"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "—",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "spanNulls": false,
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 33,
+            "w": 12,
+            "h": 10
+          },
+          "id": 902
+        },
+        {
+          "title": "Scaling · running vs registered workers",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Compare worker units, not GPUs or request counts. Running can precede registration while weights load; the legacy running series also includes completing jobs. Registered workers are deduplicated by cluster/job_id across all visible resource gateways. Missing gateway observations make the comparison incomplete, not proof of failed scaling.",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by(cluster,model) ((iw_slurm_model_workers{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} and (time() - timestamp(iw_slurm_model_workers{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90))) and on(job,instance,cluster) ((iw_slurm_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} and (time() - timestamp(iw_slurm_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90))) == 1))",
+              "legendFormat": "{{model}} / running",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "instant": false,
+              "range": true,
+              "format": "time_series"
+            },
+            {
+              "refId": "B",
+              "expr": "count by(cluster,model) (group by(cluster,model,job_id) (group by (cluster,gateway_id,model,job_id,card) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\"}) < 90))))))",
+              "legendFormat": "{{model}} / registered",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "instant": false,
+              "range": true,
+              "format": "time_series"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "—",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "spanNulls": false,
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 43,
+            "w": 12,
+            "h": 10
+          },
+          "id": 903
+        },
+        {
+          "title": "Why Slurm is waiting",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Scheduler-stated reasons normalized to bounded classes. Priority/QoS can block launch despite physically free GPUs. Empty when no jobs wait.",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by(cluster,model,reason) ((iw_slurm_model_pending_jobs{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} and (time() - timestamp(iw_slurm_model_pending_jobs{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90))) and on(job,instance,cluster) ((iw_slurm_job_details_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} and (time() - timestamp(iw_slurm_job_details_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90))) == 1))",
+              "legendFormat": "{{model}} / {{reason}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "instant": false,
+              "range": true,
+              "format": "time_series"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "—",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "spanNulls": false,
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 43,
+            "w": 12,
+            "h": 10
+          },
+          "id": 904
+        },
+        {
+          "title": "Output token creation by worker",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Decode/output token counter rate per physical worker. Mirrored scrapes are deduplicated after rate calculation; conflicting owners are excluded.",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "label_replace(label_replace(((max by (cluster,gateway_id,model,job_id) ((rate(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",cluster=~\".*\",gateway_id=~\".*\"}[5m]) and (llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",cluster=~\".*\",gateway_id=~\".*\"} and (time() - timestamp(llamacpp:tokens_predicted_total{job=\"$worker_job\",instance=~\"$worker_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$worker_job\",instance=~\"$worker_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$worker_job\",instance=~\"$worker_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90))))) * on(cluster,gateway_id,model,job_id) group_left(card) (group by (cluster,gateway_id,model,job_id,card) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90)))) unless on(cluster,job_id) (count by (cluster,job_id) (group by (cluster,job_id,gateway_id,model,card) (group by (cluster,gateway_id,model,job_id,card) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\"}) < 90)))))) > 1)))), \"gateway_id\", \"UNASSIGNED\", \"gateway_id\", \"^$\"), \"card\", \"Unclassified\", \"card\", \"^unknown$\")",
+              "legendFormat": "{{cluster}} / {{gateway_id}} / {{model}} / {{job_id}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "instant": false,
+              "range": true,
+              "format": "time_series"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "suffix:tok/s",
+              "noValue": "—",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "spanNulls": false,
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 53,
+            "w": 12,
+            "h": 10
+          },
+          "id": 905
+        },
+        {
+          "title": "GPU utilization by worker",
+          "type": "state-timeline",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Reported allocation-mean GPU kernel activity. This is not GPU memory occupancy or proof a GPU is available to another allocation. Gaps stay gaps; legacy ambiguous multi-GPU samples require the coverage panels.",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "label_replace(label_replace((((max by (cluster,gateway_id,model,job_id,card) ((iw_gpu_utilization_ratio{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_gpu_utilization_ratio{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90)))) and on(cluster,gateway_id,model,job_id) (group by (cluster,gateway_id,model,job_id,card) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90)))) unless on(cluster,job_id) (count by (cluster,job_id) (group by (cluster,job_id,gateway_id,model,card) (group by (cluster,gateway_id,model,job_id,card) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\"}) < 90)))))) > 1)))) and on(cluster,gateway_id,model,card) ((sum by(cluster,gateway_id,model,card) ((iw_gpu_observed_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_gpu_observed_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90)))) == sum by(cluster,gateway_id,model,card) ((iw_gpu_allocated_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_gpu_allocated_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90))))) and (sum by(cluster,gateway_id,model,card) ((iw_gpu_allocated_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_gpu_allocated_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90)))) > 0))), \"gateway_id\", \"UNASSIGNED\", \"gateway_id\", \"^$\"), \"card\", \"Unclassified\", \"card\", \"^unknown$\")",
+              "legendFormat": "{{cluster}} / {{gateway_id}} / {{model}} / {{job_id}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "instant": false,
+              "range": true,
+              "format": "time_series"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "noValue": "—",
+              "color": {
+                "mode": "continuous-BlYlRd"
+              },
+              "custom": {
+                "spanNulls": false,
+                "lineWidth": 2
+              },
+              "min": 0,
+              "max": 1
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi"
+            },
+            "legend": {
+              "showLegend": false
+            },
+            "mergeValues": true,
+            "rowHeight": 0.8,
+            "showValue": "never",
+            "alignValue": "left"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 53,
+            "w": 12,
+            "h": 10
+          },
+          "id": 906
+        }
+      ]
+    },
+    {
+      "id": 920,
+      "title": "Rejections, allocation response and model movement · expand for detail",
+      "type": "row",
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "title": "Rejections by model · correlate with scaling",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Model-attributed no-worker/overload outcomes. Early ingress rejections may lack a model and appear in the separate reason panel. Overload can reflect policy limits; do not automatically add GPUs for user/session/agent quotas.",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "label_replace(label_replace(((sum by(job,instance,cluster,gateway_id,model,outcome) ((rate(iw_request_outcomes_total{job=~\"inferweave-gateway|iw-gateway\",instance=~\".*\",gateway_id=~\".*\",outcome=~\"no_worker|overloaded\",model!=\"(unrecognized)\"}[5m]) and (iw_request_outcomes_total{job=~\"inferweave-gateway|iw-gateway\",instance=~\".*\",gateway_id=~\".*\",outcome=~\"no_worker|overloaded\",model!=\"(unrecognized)\"} and (time() - timestamp(iw_request_outcomes_total{job=~\"inferweave-gateway|iw-gateway\",instance=~\".*\",gateway_id=~\".*\",outcome=~\"no_worker|overloaded\",model!=\"(unrecognized)\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=~\"inferweave-gateway|iw-gateway\",instance=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=~\"inferweave-gateway|iw-gateway\",instance=~\".*\",gateway_id=~\".*\"}) < 90)))))) or on(job,instance,cluster,gateway_id,model) label_replace((0 * sum by(job,instance,cluster,gateway_id,model) ((rate(iw_request_outcomes_total{job=~\"inferweave-gateway|iw-gateway\",instance=~\".*\",gateway_id=~\".*\",model!=\"(unrecognized)\"}[5m]) and (iw_request_outcomes_total{job=~\"inferweave-gateway|iw-gateway\",instance=~\".*\",gateway_id=~\".*\",model!=\"(unrecognized)\"} and (time() - timestamp(iw_request_outcomes_total{job=~\"inferweave-gateway|iw-gateway\",instance=~\".*\",gateway_id=~\".*\",model!=\"(unrecognized)\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=~\"inferweave-gateway|iw-gateway\",instance=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=~\"inferweave-gateway|iw-gateway\",instance=~\".*\",gateway_id=~\".*\"}) < 90)))))), \"outcome\", \"none\", \"model\", \".*\")), \"gateway_id\", \"UNASSIGNED\", \"gateway_id\", \"^$\"), \"card\", \"Unclassified\", \"card\", \"^unknown$\")",
+              "legendFormat": "{{cluster}} / {{gateway_id}} / {{instance}} / {{model}} / {{outcome}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "instant": false,
+              "range": true,
+              "format": "time_series"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "suffix:req/s",
+              "noValue": "—",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "spanNulls": false,
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 34,
+            "w": 12,
+            "h": 10
+          },
+          "id": 921
+        },
+        {
+          "title": "GPU allocations by model · scale response",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Actual Slurm allocations, not merely requested capacity. Compare with rejection and pending-job plots on the same time axis; registered slots show when new capacity becomes usable.",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by(cluster,model) ((iw_slurm_model_gpus{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} and (time() - timestamp(iw_slurm_model_gpus{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90))) and on(job,instance,cluster) ((iw_slurm_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} and (time() - timestamp(iw_slurm_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90))) == 1))",
+              "legendFormat": "{{cluster}} / {{model}} / allocated GPUs",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "instant": false,
+              "range": true,
+              "format": "time_series"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "—",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "spanNulls": false,
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 34,
+            "w": 12,
+            "h": 10
+          },
+          "id": 922
+        },
+        {
+          "title": "Model placement over time · nodes",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Allocated GPUs per model and node. Changes show where workers appear/disappear, including controlled movement. They do not establish why a move occurred; annotate deployments/restarts/preemptions.",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by(cluster,model,node) ((iw_slurm_model_node_gpus{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} and (time() - timestamp(iw_slurm_model_node_gpus{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90))) and on(job,instance,cluster) ((iw_slurm_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} and (time() - timestamp(iw_slurm_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\",cluster=~\".*\"}) < 90))) == 1))",
+              "legendFormat": "{{cluster}} / {{model}} / {{node}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "instant": false,
+              "range": true,
+              "format": "time_series"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "—",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "spanNulls": false,
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 44,
+            "w": 12,
+            "h": 10
+          },
+          "id": 923
+        },
+        {
+          "title": "Allocated workers with low observed GPU activity",
+          "type": "table",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Mean reported GPU activity below20% over15 minutes with at least90% observed minute coverage. Investigation candidates only: loaded weights/KV and active work can prevent sharing or moving these GPUs. This is not free unallocated supply.",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "label_replace(label_replace(((avg_over_time((((max by (cluster,gateway_id,model,job_id,card) ((iw_gpu_utilization_ratio{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_gpu_utilization_ratio{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90)))) and on(cluster,gateway_id,model,job_id) (group by (cluster,gateway_id,model,job_id,card) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90)))) unless on(cluster,job_id) (count by (cluster,job_id) (group by (cluster,job_id,gateway_id,model,card) (group by (cluster,gateway_id,model,job_id,card) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\"}) < 90)))))) > 1)))) and on(cluster,gateway_id,model,card) ((sum by(cluster,gateway_id,model,card) ((iw_gpu_observed_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_gpu_observed_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90)))) == sum by(cluster,gateway_id,model,card) ((iw_gpu_allocated_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_gpu_allocated_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90))))) and (sum by(cluster,gateway_id,model,card) ((iw_gpu_allocated_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_gpu_allocated_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90)))) > 0)))[15m:1m]) < 0.20) and ((count_over_time((((max by (cluster,gateway_id,model,job_id,card) ((iw_gpu_utilization_ratio{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_gpu_utilization_ratio{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90)))) and on(cluster,gateway_id,model,job_id) (group by (cluster,gateway_id,model,job_id,card) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90)))) unless on(cluster,job_id) (count by (cluster,job_id) (group by (cluster,job_id,gateway_id,model,card) (group by (cluster,gateway_id,model,job_id,card) ((iw_slots_sample_fresh{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_slots_sample_fresh{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\".*\",cluster=~\".*\"}) < 90)))))) > 1)))) and on(cluster,gateway_id,model,card) ((sum by(cluster,gateway_id,model,card) ((iw_gpu_observed_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_gpu_observed_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90)))) == sum by(cluster,gateway_id,model,card) ((iw_gpu_allocated_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_gpu_allocated_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90))))) and (sum by(cluster,gateway_id,model,card) ((iw_gpu_allocated_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"} and (time() - timestamp(iw_gpu_allocated_count{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\",card!=\"hive-gateway\"}) < 90) and on(job,instance,cluster,gateway_id) ((up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"} == 1) and (time() - timestamp(up{job=\"$hive_job\",instance=~\"$hive_instance\",cluster=~\".*\",gateway_id=~\".*\"}) < 90)))) > 0)))[15m:1m]) / scalar(count_over_time(vector(1)[15m:1m]))) >= 0.9)), \"gateway_id\", \"UNASSIGNED\", \"gateway_id\", \"^$\"), \"card\", \"Unclassified\", \"card\", \"^unknown$\")",
+              "legendFormat": "{{cluster}} / {{gateway_id}} / {{model}} / {{job_id}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "instant": true,
+              "range": false,
+              "format": "table"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "noValue": "—",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "spanNulls": false,
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 44,
+            "w": 12,
+            "h": 10
+          },
+          "id": 924
+        }
+      ]
+    }
+  ]
+}

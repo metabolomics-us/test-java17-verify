@@ -1,0 +1,971 @@
+{
+  "title": "InferWeave GPU efficiency by type",
+  "uid": "inferweave-gpu-efficiency",
+  "tags": [
+    "inferweave",
+    "gpu",
+    "capacity"
+  ],
+  "schemaVersion": 39,
+  "editable": true,
+  "refresh": "30s",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "text": "Prometheus",
+          "value": "prometheus"
+        }
+      },
+      {
+        "name": "job",
+        "label": "Gateway scrape job",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(iw_gpu_allocated_count, job)",
+          "refId": "job"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false,
+        "current": {
+          "text": "iw-gateway",
+          "value": "iw-gateway"
+        }
+      },
+      {
+        "name": "instance",
+        "label": "Gateway instance",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(iw_gpu_allocated_count{job=\"$job\"}, instance)",
+          "refId": "instance"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false,
+        "current": {
+          "text": "hive-gateway",
+          "value": "hive-gateway"
+        }
+      },
+      {
+        "name": "card",
+        "label": "GPU type",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(iw_gpu_allocated_count{job=\"$job\",instance=\"$instance\"}, card)",
+          "refId": "card"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "allValue": ".*"
+      },
+      {
+        "name": "scheduler_job",
+        "label": "Scheduler scrape job",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(iw_slurm_up, job)",
+          "refId": "scheduler_job"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false,
+        "current": {
+          "text": "iw-slurm",
+          "value": "iw-slurm"
+        }
+      },
+      {
+        "name": "scheduler_instance",
+        "label": "Scheduler instance",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(iw_slurm_up{job=\"$scheduler_job\"}, instance)",
+          "refId": "scheduler_instance"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false,
+        "current": {
+          "text": "127.0.0.1:29899",
+          "value": "127.0.0.1:29899"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 20,
+      "type": "text",
+      "title": "Read coverage before capacity estimates",
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "This dashboard needs the gateway GPU-accounting metrics and the GPU-type Slurm exporter. **Empty panels mean missing observations, not idle GPUs.** Select the physical worker gateway for GPU history and the edge gateway for client latency; do not add both hops. Read observation/query coverage beside every average or percentile. Scheduler eligibility is an observed opportunity, not a fairshare or reservation guarantee. Instrumentation and provisioning instructions: `deploy/grafana/README.md` and `docs/runbooks/gpu-efficiency-rollout.md`."
+      }
+    },
+    {
+      "id": 1,
+      "title": "Allocated GPU-hours",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Integrated known GPU allocations while this gateway accounts live workers. Not scheduler billing; unknown GPU counts and accounting gaps are separate.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (card) (increase(iw_gpu_allocated_seconds_total{job=\"$job\",instance=\"$instance\",card=~\"$card\"}[$__range]))/ 3600",
+          "instant": true,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Utilization-weighted observed GPU-hours",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Integral of kernel-active fraction \u00d7 observed GPUs. This measures observed work, not borrowable allocated capacity.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (card) (increase(iw_gpu_utilization_seconds_total{job=\"$job\",instance=\"$instance\",card=~\"$card\"}[$__range]))/ 3600",
+          "instant": true,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Observed allocation coverage",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Fraction of accounted allocation time with valid fresh utilization and a known GPU count. No samples do not mean idle.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (card) (increase(iw_gpu_observed_seconds_total{job=\"$job\",instance=\"$instance\",card=~\"$card\"}[$__range])) / (sum by (card) (increase(iw_gpu_allocated_seconds_total{job=\"$job\",instance=\"$instance\",card=~\"$card\"}[$__range])) > 0)",
+          "instant": true,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Unknown utilization GPU-hours",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 13,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Accounted allocated time without interpretable utilization. Does not include process/scrape outages or intervals the accounting loop skipped.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "clamp_min(sum by (card) (increase(iw_gpu_allocated_seconds_total{job=\"$job\",instance=\"$instance\",card=~\"$card\"}[$__range])) - sum by (card) (increase(iw_gpu_observed_seconds_total{job=\"$job\",instance=\"$instance\",card=~\"$card\"}[$__range])), 0) / 3600",
+          "instant": true,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Mean observed GPU utilization",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 12,
+        "h": 8
+      },
+      "description": "GPU-time-weighted mean over observed allocation time only. Read with coverage; missing time is excluded.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (card) (increase(iw_gpu_utilization_seconds_total{job=\"$job\",instance=\"$instance\",card=~\"$card\"}[$__range])) / (sum by (card) (increase(iw_gpu_observed_seconds_total{job=\"$job\",instance=\"$instance\",card=~\"$card\"}[$__range])) > 0)",
+          "instant": true,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "p95 observed fleet-mean utilization",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 21,
+        "w": 12,
+        "h": 8
+      },
+      "description": "95th percentile over one-minute fleet-mean utilization observations per card type; not a percentile of individual GPU samples. Requires recording rules.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "quantile_over_time(0.95, iw:gpu_utilization_ratio:by_card{job=\"$job\",instance=\"$instance\",card=~\"$card\"}[$__range])",
+          "instant": true,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Mean observed VRAM occupancy",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Used / total memory over fresh samples, averaged across recorded times. Memory occupancy is distinct from kernel activity; allocated memory cannot be borrowed safely.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "avg_over_time(iw:gpu_memory_occupancy_ratio:by_card{job=\"$job\",instance=\"$instance\",card=~\"$card\"}[$__range])",
+          "instant": true,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Successful completion tokens / allocated GPU-second",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 29,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Successful completion tokens attributed to the worker card divided by accounted GPU-seconds. Includes gateway requests only. Unknown GPU counts, token usage, or accounting gaps limit this estimate.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (card) (increase(iw_gpu_successful_completion_tokens_total{job=\"$job\",instance=\"$instance\",card=~\"$card\"}[$__range])) / (sum by (card) (increase(iw_gpu_allocated_seconds_total{job=\"$job\",instance=\"$instance\",card=~\"$card\"}[$__range])) > 0)",
+          "instant": true,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Allocated and observed GPUs",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 37,
+        "w": 12,
+        "h": 8
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (card) (iw_gpu_allocated_count{job=\"$job\",instance=\"$instance\",card=~\"$card\"})",
+          "instant": false,
+          "legendFormat": "{{card}} allocated"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (card) (iw_gpu_observed_count{job=\"$job\",instance=\"$instance\",card=~\"$card\"})",
+          "legendFormat": "{{card}} observed"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Low partition: eligible capacity versus our allocation",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 37,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Scheduler GRES card labels can differ from worker card labels; normalize them in scrape relabeling before comparisons. Eligible means known unallocated GPUs on usable nodes with idle CPUs; CPU, memory, constraints, QoS, fairshare and preemption can still prevent placement. Our allocated GPUs are not offered as available when idle.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (card) (iw_slurm_cluster_gpu_type_eligible{job=\"$scheduler_job\",instance=\"$scheduler_instance\",partition=\"low\"})",
+          "instant": false,
+          "legendFormat": "low {{card}} eligible"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (card) (iw_gpu_allocated_count{job=\"$job\",instance=\"$instance\",card=~\"$card\"})",
+          "legendFormat": "our {{card}} allocated"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Low partition: configured, allocated and free GPUs",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 45,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Counts physical cards once across partitions. Free includes unavailable node states; use eligible for a conservative starting point.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (card) (iw_slurm_cluster_gpu_type_total{job=\"$scheduler_job\",instance=\"$scheduler_instance\",partition=\"low\"})",
+          "instant": false,
+          "legendFormat": "{{card}} configured"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (card) (iw_slurm_cluster_gpu_type_allocated{job=\"$scheduler_job\",instance=\"$scheduler_instance\",partition=\"low\"})",
+          "legendFormat": "{{card}} allocated"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (card) (iw_slurm_cluster_gpu_type_free{job=\"$scheduler_job\",instance=\"$scheduler_instance\",partition=\"low\"})",
+          "legendFormat": "{{card}} free"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Scheduler allocation unknown",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 45,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Configured cards on nodes whose allocation query failed or could not be mapped safely to GPU types.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (card) (iw_slurm_cluster_gpu_type_unknown{job=\"$scheduler_job\",instance=\"$scheduler_instance\",partition=\"low\"})",
+          "instant": false,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Workers with unknown GPU counts",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 53,
+        "w": 12,
+        "h": 8
+      },
+      "description": "These workers cannot contribute to allocated GPU-seconds. Coverage alone cannot describe them.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(iw_gpu_unknown_count_workers{job=\"$job\",instance=\"$instance\"})",
+          "instant": false,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Accounting gaps (worker-seconds)",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 53,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Skipped integration intervals summed across live workers, in worker-seconds rather than GPU-seconds. Process downtime before restart is also unaccounted and must be read from scrape health.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(iw_gpu_accounting_gap_seconds_total{job=\"$job\",instance=\"$instance\"}[$__range]))",
+          "instant": true,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Gateway scrape availability",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 61,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Fraction of attempted scrapes succeeding. Does not detect periods when Prometheus itself was down. Missing series is unknown, never zero.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "avg_over_time(up{job=\"$job\",instance=\"$instance\"}[$__range])",
+          "instant": true,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "Scheduler query health",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 61,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Zero means a scheduler query failed or an allocation was ambiguous; missing means no scrape data.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "iw_slurm_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"}",
+          "instant": false,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "title": "Mean observed eligible low GPUs",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 69,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Mean eligible cards by raw scheduler GPU type over healthy one-minute observations. Unknown allocation and failed scrape intervals are excluded; read with query-health coverage. Observed opportunity, not a fairshare or reservation guarantee.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "avg_over_time((iw_slurm_cluster_gpu_type_eligible{job=\"$scheduler_job\",instance=\"$scheduler_instance\",partition=\"low\"} and on (job, instance) (iw_slurm_nodes_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} == 1) and on (job, instance) (up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} == 1))[$__range:1m])",
+          "instant": true,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "title": "p10 observed eligible low GPUs",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 69,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Lower time quantile for planning: healthy observations were at or above this count about 90% of the observed interval. Not a minimum or future guarantee. Unknown allocation and scrape gaps are excluded. Observed opportunity, not a fairshare or reservation guarantee.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "quantile_over_time(0.10, (iw_slurm_cluster_gpu_type_eligible{job=\"$scheduler_job\",instance=\"$scheduler_instance\",partition=\"low\"} and on (job, instance) (iw_slurm_nodes_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} == 1) and on (job, instance) (up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} == 1))[$__range:1m])",
+          "instant": true,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "title": "Historical scheduler opportunity coverage",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 77,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Per-card fraction of one-minute observed target states with a successful scrape, complete allocation query and eligible-capacity sample. Query failures and attempted scrape failures reduce coverage; no valid observations remain unknown. Removed targets and Prometheus outages cannot be reconstructed. Scheduler card labels are independent of the gateway card selector.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count_over_time((iw_slurm_cluster_gpu_type_eligible{job=\"$scheduler_job\",instance=\"$scheduler_instance\",partition=\"low\"} and on (job, instance) (iw_slurm_nodes_up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} == 1) and on (job, instance) (up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"} == 1))[$__range:1m]) / on (job, instance) group_left count_over_time(up{job=\"$scheduler_job\",instance=\"$scheduler_instance\"}[$__range:1m])",
+          "instant": true,
+          "legendFormat": "{{card}}"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "uid": "llm-tokens",
+  "title": "LLM Tokens & Fleet",
+  "tags": ["llm", "inferweave"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "time": { "from": "now-6h", "to": "now" },
+  "refresh": "1m",
+  "templating": { "list": [] },
+  "annotations": { "list": [] },
+  "panels": [
+    {
+      "id": 1, "type": "timeseries", "title": "Tokens generated /s (completion, by model)",
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "gridPos": {"h":8,"w":12,"x":0,"y":0},
+      "fieldConfig": {"defaults":{"unit":"tps","custom":{"drawStyle":"line","fillOpacity":15,"showPoints":"never"}},"overrides":[]},
+      "options": {"legend":{"displayMode":"table","placement":"bottom","calcs":["mean","max"]},"tooltip":{"mode":"multi"}},
+      "targets": [{"refId":"A","datasource":{"type":"prometheus","uid":"prometheus"},"expr":"sum by (model) (rate(iw_completion_tokens_total[5m]))","legendFormat":"{{model}}"}]
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "Prompt vs cached tokens /s (KV reuse)",
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "gridPos": {"h":8,"w":12,"x":12,"y":0},
+      "fieldConfig": {"defaults":{"unit":"tps","custom":{"drawStyle":"line","fillOpacity":15,"showPoints":"never"}},"overrides":[]},
+      "options": {"legend":{"displayMode":"table","placement":"bottom","calcs":["mean"]},"tooltip":{"mode":"multi"}},
+      "targets": [
+        {"refId":"A","datasource":{"type":"prometheus","uid":"prometheus"},"expr":"sum by (model) (rate(iw_prompt_tokens_total[5m]))","legendFormat":"prompt {{model}}"},
+        {"refId":"B","datasource":{"type":"prometheus","uid":"prometheus"},"expr":"sum by (model) (rate(iw_cached_tokens_total[5m]))","legendFormat":"cached {{model}}"}
+      ]
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "Cache hit % (cached / prompt tokens)",
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "gridPos": {"h":8,"w":12,"x":0,"y":8},
+      "fieldConfig": {"defaults":{"unit":"percent","min":0,"max":100,"custom":{"drawStyle":"line","fillOpacity":10,"showPoints":"never"}},"overrides":[]},
+      "options": {"legend":{"displayMode":"table","placement":"bottom","calcs":["mean"]},"tooltip":{"mode":"multi"}},
+      "targets": [{"refId":"A","datasource":{"type":"prometheus","uid":"prometheus"},"expr":"100 * sum by (model) (rate(iw_cached_tokens_total[5m])) / clamp_min(sum by (model) (rate(iw_prompt_tokens_total[5m])), 1)","legendFormat":"{{model}}"}]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "Decode throughput (tok/s, by model & card)",
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "gridPos": {"h":8,"w":12,"x":12,"y":8},
+      "fieldConfig": {"defaults":{"unit":"tps","custom":{"drawStyle":"line","fillOpacity":10,"showPoints":"never"}},"overrides":[]},
+      "options": {"legend":{"displayMode":"table","placement":"bottom","calcs":["mean","max"]},"tooltip":{"mode":"multi"}},
+      "targets": [{"refId":"A","datasource":{"type":"prometheus","uid":"prometheus"},"expr":"iw_decode_tps","legendFormat":"{{model}} @ {{card}}"}]
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "Requests /s and 503s (by model)",
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "gridPos": {"h":8,"w":12,"x":0,"y":16},
+      "fieldConfig": {"defaults":{"unit":"reqps","custom":{"drawStyle":"line","fillOpacity":10,"showPoints":"never"}},"overrides":[]},
+      "options": {"legend":{"displayMode":"table","placement":"bottom","calcs":["mean","max"]},"tooltip":{"mode":"multi"}},
+      "targets": [
+        {"refId":"A","datasource":{"type":"prometheus","uid":"prometheus"},"expr":"sum by (model) (rate(iw_model_requests_total[5m]))","legendFormat":"req {{model}}"},
+        {"refId":"B","datasource":{"type":"prometheus","uid":"prometheus"},"expr":"sum by (model) (rate(iw_model_served_503_total[5m]))","legendFormat":"503 {{model}}"}
+      ]
+    },
+    {
+      "id": 6, "type": "timeseries", "title": "Median latency p50 (ms, by model)",
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "gridPos": {"h":8,"w":12,"x":12,"y":16},
+      "fieldConfig": {"defaults":{"unit":"ms","custom":{"drawStyle":"line","fillOpacity":10,"showPoints":"never"}},"overrides":[]},
+      "options": {"legend":{"displayMode":"table","placement":"bottom","calcs":["mean","max"]},"tooltip":{"mode":"multi"}},
+      "targets": [{"refId":"A","datasource":{"type":"prometheus","uid":"prometheus"},"expr":"iw_model_p50_ms","legendFormat":"{{model}}"}]
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "Live workers by card (which GPU, over time)",
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "gridPos": {"h":8,"w":12,"x":0,"y":24},
+      "fieldConfig": {"defaults":{"unit":"short","custom":{"drawStyle":"line","fillOpacity":25,"showPoints":"never","stacking":{"mode":"normal"},"lineInterpolation":"stepAfter"}},"overrides":[]},
+      "options": {"legend":{"displayMode":"table","placement":"bottom","calcs":["mean","lastNotNull"]},"tooltip":{"mode":"multi"}},
+      "targets": [{"refId":"A","datasource":{"type":"prometheus","uid":"prometheus"},"expr":"sum by (card) (iw_workers)","legendFormat":"{{card}}"}]
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "Requests /s by card (which GPU, how often)",
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "gridPos": {"h":8,"w":12,"x":12,"y":24},
+      "fieldConfig": {"defaults":{"unit":"reqps","custom":{"drawStyle":"line","fillOpacity":25,"showPoints":"never","stacking":{"mode":"normal"}}},"overrides":[]},
+      "options": {"legend":{"displayMode":"table","placement":"bottom","calcs":["mean"]},"tooltip":{"mode":"multi"}},
+      "targets": [{"refId":"A","datasource":{"type":"prometheus","uid":"prometheus"},"expr":"sum by (card) (rate(iw_requests_total[5m]))","legendFormat":"{{card}}"}]
+    }
+  ]
+}

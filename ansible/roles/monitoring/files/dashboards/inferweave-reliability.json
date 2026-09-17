@@ -1,0 +1,397 @@
+{
+  "title": "InferWeave — LLM reliability",
+  "uid": "inferweave-reliability",
+  "tags": ["inferweave", "llm", "reliability"],
+  "timezone": "",
+  "schemaVersion": 39,
+  "editable": true,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0
+      },
+      {"name": "job", "label": "Gateway scrape job", "type": "query", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "query": {"query": "label_values(iw_request_outcomes_total, job)", "refId": "job"}, "refresh": 2, "sort": 1, "multi": false, "includeAll": false, "current": {}},
+      {"name": "instance", "label": "Gateway instance", "type": "query", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "query": {"query": "label_values(iw_request_outcomes_total{job=\"$job\"}, instance)", "refId": "instance"}, "refresh": 2, "sort": 1, "multi": false, "includeAll": false, "current": {}},
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "query": { "query": "label_values(iw_request_outcomes_total{job=\"$job\", instance=\"$instance\"}, model)", "refId": "model" },
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": { "text": "All", "value": "$__all" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Failure rate by outcome (per model)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Requests/sec that ended in something other than ok, split by class. Rising timeout/canceled is the hanging-session signal.",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "reqps", "custom": { "stacking": { "mode": "normal" }, "fillOpacity": 30, "drawStyle": "line" } }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (outcome) (rate(iw_request_outcomes_total{job=\"$job\", instance=\"$instance\", model=~\"$model\", outcome!=\"ok\"}[5m]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Success ratio",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "ok requests as a fraction of all completed requests over the window.",
+      "gridPos": { "h": 9, "w": 6, "x": 12, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "orange", "value": 0.95 }, { "color": "green", "value": 0.99 } ] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "area" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum(rate(iw_request_outcomes_total{job=\"$job\", instance=\"$instance\", model=~\"$model\", outcome=\"ok\"}[5m])) / clamp_min(sum(rate(iw_request_outcomes_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m])), 1e-9)"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "No-capacity (503) rate",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Requests refused because no live worker could serve the model.",
+      "gridPos": { "h": 9, "w": 6, "x": 18, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "reqps", "custom": { "drawStyle": "line", "fillOpacity": 20 } }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (model) (rate(iw_request_outcomes_total{job=\"$job\", instance=\"$instance\", model=~\"$model\", outcome=\"no_worker\"}[5m]))",
+          "legendFormat": "{{model}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Request duration heatmap",
+      "type": "heatmap",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Distribution of request wall-clock over time. The long buckets (60s+) are the completed-but-slow signal.",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 9 },
+      "options": { "calculate": false, "cellGap": 1, "yAxis": { "unit": "s" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (le) (rate(iw_request_duration_seconds_bucket{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m]))",
+          "format": "heatmap",
+          "legendFormat": "{{le}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Latency p50 / p90 / p99",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Quantiles from the duration histogram.",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 9 },
+      "fieldConfig": { "defaults": { "unit": "s", "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "histogram_quantile(0.5, sum by (le) (rate(iw_request_duration_seconds_bucket{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m])))", "legendFormat": "p50" },
+        { "refId": "B", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "histogram_quantile(0.9, sum by (le) (rate(iw_request_duration_seconds_bucket{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m])))", "legendFormat": "p90" },
+        { "refId": "C", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "histogram_quantile(0.99, sum by (le) (rate(iw_request_duration_seconds_bucket{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m])))", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Oldest in-flight request age (hang detector)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Age of the oldest request still in flight per model. A series that climbs without bound is a request stuck right now. Red band = likely hang.",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 18 },
+      "fieldConfig": { "defaults": { "unit": "s", "custom": { "drawStyle": "line", "fillOpacity": 10, "thresholdsStyle": { "mode": "area" } }, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 120 }, { "color": "red", "value": 300 } ] } }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "max by (model) (iw_inflight_age_seconds{job=\"$job\", instance=\"$instance\", model=~\"$model\"})",
+          "legendFormat": "{{model}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Live workers by model / card",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Live workers, for correlating failures/hangs with capacity.",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 18 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "line", "fillOpacity": 10, "stepAfter": true } }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (model, card) (iw_workers{job=\"$job\", instance=\"$instance\", model=~\"$model\"})",
+          "legendFormat": "{{model}} / {{card}}"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "In-flight requests (current load)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Requests being served right now, by model. Pair with the oldest-in-flight-age panel: high in-flight + climbing age = a pile-up.",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 27 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "line", "fillOpacity": 20, "stepAfter": true } }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (model) (iw_model_inflight{job=\"$job\", instance=\"$instance\", model=~\"$model\"})",
+          "legendFormat": "{{model}}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Request throughput by outcome",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "All completed requests/sec including ok, stacked by outcome — overall load and where it goes.",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 27 },
+      "fieldConfig": { "defaults": { "unit": "reqps", "custom": { "stacking": { "mode": "normal" }, "fillOpacity": 30, "drawStyle": "line" } }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (outcome) (rate(iw_request_outcomes_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "GPUs by model",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "GPUs held by live workers per model — how much silicon each model is using, and how it scales up/down over time.",
+      "gridPos": { "h": 9, "w": 8, "x": 0, "y": 36 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "line", "fillOpacity": 30, "stepAfter": true, "stacking": { "mode": "normal" } } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (iw_fleet_gpus{job=\"$job\", instance=\"$instance\", model=~\"$model\"})", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Slots by model",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Concurrent serving slots provided by live workers per model — the serving capacity each model offers.",
+      "gridPos": { "h": 9, "w": 8, "x": 8, "y": 36 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "line", "fillOpacity": 30, "stepAfter": true, "stacking": { "mode": "normal" } } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (iw_fleet_slots{job=\"$job\", instance=\"$instance\", model=~\"$model\"})", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Workers & nodes (scale up/down)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Live worker count per model and distinct serving nodes — the fleet scaling shape over time.",
+      "gridPos": { "h": 9, "w": 8, "x": 16, "y": 36 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "line", "fillOpacity": 10, "stepAfter": true } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (iw_workers{job=\"$job\", instance=\"$instance\", model=~\"$model\"})", "legendFormat": "workers {{model}}" },
+        { "refId": "B", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum (iw_fleet_nodes{job=\"$job\", instance=\"$instance\"})", "legendFormat": "nodes (total)" }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Scale events (register vs deregister/reap)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Rate of workers joining vs leaving the fleet — the scale-up / scale-down churn.",
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 45 },
+      "fieldConfig": { "defaults": { "unit": "cps", "custom": { "drawStyle": "line", "fillOpacity": 15 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (rate(iw_worker_registrations_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m]))", "legendFormat": "register {{model}}" },
+        { "refId": "B", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (rate(iw_worker_deregistrations_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m]) + rate(iw_worker_reaps_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m]))", "legendFormat": "leave {{model}}" }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "GPU utilization",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Live GPU utilization per serving worker (needs the worker nvidia-smi sampler, inferweave-slurm#17).",
+      "gridPos": { "h": 9, "w": 8, "x": 0, "y": 54 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "drawStyle": "line", "fillOpacity": 15 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "iw_gpu_utilization_ratio{job=\"$job\", instance=\"$instance\", model=~\"$model\"}", "legendFormat": "{{model}} / {{card}} / {{job_id}}" }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "GPU memory used",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "GPU memory used per serving worker (needs inferweave-slurm#17).",
+      "gridPos": { "h": 9, "w": 8, "x": 8, "y": 54 },
+      "fieldConfig": { "defaults": { "unit": "bytes", "custom": { "drawStyle": "line", "fillOpacity": 15 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "iw_gpu_memory_used_bytes{job=\"$job\", instance=\"$instance\", model=~\"$model\"}", "legendFormat": "{{model}} / {{card}} / {{job_id}}" }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "Active connections & top clients",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Total in-flight inference connections, and the busiest clients by request rate.",
+      "gridPos": { "h": 9, "w": 8, "x": 16, "y": 54 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "iw_active_connections{job=\"$job\", instance=\"$instance\"}", "legendFormat": "active connections" },
+        { "refId": "B", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "topk(5, sum by (client) (rate(iw_client_requests_total{job=\"$job\", instance=\"$instance\"}[5m])))", "legendFormat": "req/s {{client}}" }
+      ]
+    },
+    {
+      "id": 17,
+      "title": "Slot utilization by model (in-flight / slots)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "In-flight requests over serving slots. >1 (red) means demand exceeds capacity and requests are queued at the workers — the bottleneck signal.",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 63 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "custom": { "drawStyle": "line", "fillOpacity": 15, "thresholdsStyle": { "mode": "line" } }, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 0.8 }, { "color": "red", "value": 1 } ] } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (iw_model_inflight{job=\"$job\", instance=\"$instance\", model=~\"$model\"}) / clamp_min(sum by (model) (iw_fleet_slots{job=\"$job\", instance=\"$instance\", model=~\"$model\"}), 1)", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 18,
+      "title": "Admission queue depth by model",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Requests actually waiting in the bounded gateway admission queue.",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 63 },
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "custom": { "drawStyle": "line", "fillOpacity": 25 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (iw_gateway_queue_depth{job=\"$job\",instance=\"$instance\",model=~\"$model\"})", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 19,
+      "title": "Per-worker slot utilization (busy / total)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "llama.cpp busy slots over total, per serving worker — the per-GPU saturation view (from the picker's slot cache, iw_slots_busy/iw_slots_total).",
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 72 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "drawStyle": "line", "fillOpacity": 15, "thresholdsStyle": { "mode": "line" } }, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 0.8 }, { "color": "red", "value": 0.95 } ] } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model, card, job_id) (iw_slots_busy{job=\"$job\", instance=\"$instance\", model=~\"$model\"}) / clamp_min(sum by (model, card, job_id) (iw_slots_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}), 1)", "legendFormat": "{{model}} / {{card}} / {{job_id}}" }
+      ]
+    },
+    {
+      "id": 20,
+      "title": "Slot clamps (launcher vs server disagreement)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Registrations where a worker claimed more slots than its llama-server actually runs (iw_slots_clamped_total). Any non-zero rate is a launcher/config bug — the fleet's advertised capacity (iw_fleet_slots) already stores the clamped value.",
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 81 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "line", "fillOpacity": 25, "stepAfter": true } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (increase(iw_slots_clamped_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[1h]))", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 21,
+      "title": "Top clients by token usage (tokens/s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Prompt + completion tokens per second attributed to each client identity (personal-key id/subject, or shared) — per-user usage (issue #102).",
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 90 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "line", "fillOpacity": 15 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "topk(10, sum by (client) (rate(iw_client_prompt_tokens_total{job=\"$job\", instance=\"$instance\"}[5m]) + rate(iw_client_completion_tokens_total{job=\"$job\", instance=\"$instance\"}[5m])))", "legendFormat": "{{client}}" }
+      ]
+    },
+    {
+      "id": 22,
+      "title": "Queue and selection p95",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 99,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Queue/selection measure admission/routing. TTFT detects the first nonempty streamed SSE content, reasoning, or tool delta; nonstreamed requests omit TTFT. TTFB measures first nonempty response-body write. Prefill/decode use worker-reported timings when available; absence stays unknown.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, model, phase) (rate(iw_request_phase_duration_seconds_bucket{job=\"$job\", instance=\"$instance\", model=~\"$model\",phase=~\"queue|selection\"}[$__rate_interval])))",
+          "legendFormat": "{{model}} {{phase}}"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "title": "First token, first response, prefill and decode p95",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 99,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Queue/selection measure admission/routing. TTFT detects the first nonempty streamed SSE content, reasoning, or tool delta; nonstreamed requests omit TTFT. TTFB measures first nonempty response-body write. Prefill/decode use worker-reported timings when available; absence stays unknown.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, model, phase) (rate(iw_request_phase_duration_seconds_bucket{job=\"$job\", instance=\"$instance\", model=~\"$model\",phase=~\"ttft|ttfb|prefill|decode\"}[$__rate_interval])))",
+          "legendFormat": "{{model}} {{phase}}"
+        }
+      ]
+    }
+  ]
+}

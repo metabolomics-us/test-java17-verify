@@ -42,6 +42,31 @@
     mode: "0644"
   notify: Restart grafana
 
+# Cluster dashboards (InferWeave/LLM fleet, GPU, storage, Postgres). These lived
+# only in /var/lib/grafana/dashboards, hand-copied, which meant any run that
+# managed that directory would have removed them -- and the failure mode is a
+# blank wall display with no obvious cause.
+#
+# A glob rather than an explicit list: the set of dashboards changes far more
+# often than this role does, so adding one is dropping a file in
+# files/dashboards/, not editing a task.
+#
+# NOTE: this copies, it does not prune. Deleting a dashboard from the repo leaves
+# the file on the host, and Grafana keeps serving it. To retire one, delete it
+# here AND remove /var/lib/grafana/dashboards/<name>.json on the head node.
+# Pruning is deliberately not automated: the directory also holds
+# beegfs-dashboard.json and the two community dashboards fetched by get_url
+# above, which are not in files/dashboards/ and must not be swept away.
+- name: Cluster dashboards
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/var/lib/grafana/dashboards/{{ item | basename }}"
+    owner: grafana
+    group: grafana
+    mode: "0644"
+  with_fileglob: dashboards/*.json
+  notify: Restart grafana
+
 - name: Best-effort fetch community dashboards (Node Exporter Full 1860, Slurm 4323)
   ansible.builtin.get_url:
     url: "https://grafana.com/api/dashboards/{{ item }}/revisions/latest/download"

@@ -1,0 +1,143 @@
+{
+  "title": "InferWeave — per-model efficiency",
+  "uid": "inferweave-by-model",
+  "tags": ["inferweave", "llm", "per-model", "efficiency"],
+  "schemaVersion": 39,
+  "editable": true,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      { "name": "datasource", "label": "Prometheus", "type": "datasource", "query": "prometheus", "current": {}, "hide": 0 },
+      {"name": "job", "label": "Gateway scrape job", "type": "query", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "query": {"query": "label_values(iw_request_outcomes_total, job)", "refId": "job"}, "refresh": 2, "sort": 1, "multi": false, "includeAll": false, "current": {}},
+      {"name": "instance", "label": "Gateway instance", "type": "query", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "query": {"query": "label_values(iw_request_outcomes_total{job=\"$job\"}, instance)", "refId": "instance"}, "refresh": 2, "sort": 1, "multi": false, "includeAll": false, "current": {}},
+      { "name": "model", "label": "Model", "type": "query", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "query": { "query": "label_values(iw_request_outcomes_total{job=\"$job\", instance=\"$instance\"}, model)", "refId": "model" }, "refresh": 2, "sort": 1, "includeAll": true, "allValue": ".*", "multi": true, "current": { "text": "All", "value": "$__all" } }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Latency p50 / p90 / p99 by model",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Request wall-clock quantiles from the duration histogram, grouped by model.",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "s", "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "histogram_quantile(0.5, sum by (le, model) (rate(iw_request_duration_seconds_bucket{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m])))", "legendFormat": "{{model}} p50" },
+        { "refId": "B", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "histogram_quantile(0.9, sum by (le, model) (rate(iw_request_duration_seconds_bucket{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m])))", "legendFormat": "{{model}} p90" },
+        { "refId": "C", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "histogram_quantile(0.99, sum by (le, model) (rate(iw_request_duration_seconds_bucket{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m])))", "legendFormat": "{{model}} p99" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Tokens/s by model (prompt + completion)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Tokens served per second per model: prompt (prefill) and completion (decode).",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "line", "fillOpacity": 15 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (rate(iw_completion_tokens_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m]))", "legendFormat": "{{model}} completion" },
+        { "refId": "B", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (rate(iw_prompt_tokens_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m]))", "legendFormat": "{{model}} prompt" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Cached tokens/s by model",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Prompt tokens served from the KV cache per second, per model.",
+      "gridPos": { "h": 9, "w": 8, "x": 0, "y": 9 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "line", "fillOpacity": 15 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (rate(iw_cached_tokens_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m]))", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Cache hit ratio by model",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Cached prompt tokens over all prompt tokens — prompt-reuse efficiency.",
+      "gridPos": { "h": 9, "w": 8, "x": 8, "y": 9 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (rate(iw_cached_tokens_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m])) / clamp_min(sum by (model) (rate(iw_prompt_tokens_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m])), 1)", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "GPU utilization % by model",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Mean GPU utilization across the workers serving each model (needs the worker sampler, inferweave-slurm#17).",
+      "gridPos": { "h": 9, "w": 8, "x": 16, "y": 9 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "drawStyle": "line", "fillOpacity": 15 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "avg by (model) (iw_gpu_utilization_ratio{job=\"$job\", instance=\"$instance\", model=~\"$model\"})", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Allocated GPUs by model",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "GPUs held by live workers per model.",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 18 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "line", "fillOpacity": 25, "stepAfter": true, "stacking": { "mode": "normal" } } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (iw_fleet_gpus{job=\"$job\", instance=\"$instance\", model=~\"$model\"})", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Context used vs provided by model",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Mean context length reached at end of request (used) against the servable context window (provided).",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 18 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "avg by (model) (iw_ctx_at_end{job=\"$job\", instance=\"$instance\", model=~\"$model\"})", "legendFormat": "{{model}} used" },
+        { "refId": "B", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "max by (model) (iw_model_context_window{job=\"$job\", instance=\"$instance\", model=~\"$model\"})", "legendFormat": "{{model}} window" }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Context efficiency by model (used / provided)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Fraction of the servable context window actually used. Low = the window is over-provisioned for the workload; near 1 = requests are filling the window.",
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 27 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "drawStyle": "line", "fillOpacity": 15 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "avg by (model) (iw_ctx_at_end{job=\"$job\", instance=\"$instance\", model=~\"$model\"}) / clamp_min(max by (model) (iw_model_context_window{job=\"$job\", instance=\"$instance\", model=~\"$model\"}), 1)", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Thinking tokens/s by model",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Reasoning (thinking) tokens per second, per model. Present only for models that report a reasoning count.",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 36 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "line", "fillOpacity": 15 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (rate(iw_reasoning_tokens_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m]))", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Reasoning fraction by model (thinking / completion)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "description": "Reasoning tokens over all completion tokens — how much of each model's output is thinking.",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 36 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "expr": "sum by (model) (rate(iw_reasoning_tokens_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m])) / clamp_min(sum by (model) (rate(iw_completion_tokens_total{job=\"$job\", instance=\"$instance\", model=~\"$model\"}[5m])), 1)", "legendFormat": "{{model}}" }
+      ]
+    }
+  ]
+}
