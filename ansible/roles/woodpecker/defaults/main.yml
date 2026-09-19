@@ -1,0 +1,22 @@
+---
+# Woodpecker CI server on the head node.
+#
+# The head is the only machine in this cluster with a public address
+# (ens1f0, 128.120.143.172), which is the whole reason CI lives here: GitHub
+# has to reach it to deliver webhooks. The BUILDS do not run here -- agents
+# dial out from wherever the fast hardware is, so this role installs the
+# server only.
+woodpecker_version: "3.18.1"
+woodpecker_host: "https://ci.metabolomics.us"
+woodpecker_server_addr: "127.0.0.1:8000"
+woodpecker_grpc_addr: "127.0.0.1:9000"
+woodpecker_admins: "berlinguyinca"
+# Nobody self-registers into this instance.
+woodpecker_open: false
+woodpecker_data_dir: /var/lib/woodpecker
+
+# Secrets: supply from vault or an environment override; never commit them.
+#   woodpecker_github_client, woodpecker_github_secret, woodpecker_grpc_secret
+woodpecker_github_client: ""
+woodpecker_github_secret: ""
+woodpecker_grpc_secret: ""

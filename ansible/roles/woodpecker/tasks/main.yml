@@ -1,0 +1,68 @@
+---
+- name: Refuse to converge without the CI secrets
+  ansible.builtin.assert:
+    that:
+      - woodpecker_github_client | length > 0
+      - woodpecker_github_secret | length > 0
+      - woodpecker_grpc_secret | length > 0
+    fail_msg: >-
+      Set woodpecker_github_client / woodpecker_github_secret /
+      woodpecker_grpc_secret (vault or -e). Converging with them empty would
+      rewrite the live env file with blanks and take CI down.
+
+- name: Service account
+  ansible.builtin.user:
+    name: woodpecker
+    system: true
+    home: "{{ woodpecker_data_dir }}"
+    create_home: true
+    shell: /sbin/nologin
+
+- name: Install the server binary
+  ansible.builtin.unarchive:
+    src: "https://github.com/woodpecker-ci/woodpecker/releases/download/v{{ woodpecker_version }}/woodpecker-server_linux_amd64.tar.gz"
+    dest: /usr/local/bin
+    remote_src: true
+    mode: "0755"
+    creates: /usr/local/bin/woodpecker-server
+  notify: restart woodpecker-server
+
+- name: Config directory
+  ansible.builtin.file:
+    path: /etc/woodpecker
+    state: directory
+    mode: "0755"
+
+- name: Server environment
+  ansible.builtin.template:
+    src: server.env.j2
+    dest: /etc/woodpecker/server.env
+    owner: woodpecker
+    group: woodpecker
+    # Carries the OAuth secret and the agent-shared gRPC secret.
+    mode: "0600"
+  notify: restart woodpecker-server
+
+- name: systemd unit
+  ansible.builtin.template:
+    src: woodpecker-server.service.j2
+    dest: /etc/systemd/system/woodpecker-server.service
+    mode: "0644"
+  notify: restart woodpecker-server
+
+- name: nginx vhosts
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/etc/nginx/conf.d/{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - { src: ci-acme.conf.j2, dest: ci-acme.conf }
+    - { src: ci.conf.j2, dest: ci.metabolomics.us.conf }
+  notify: reload nginx
+
+- name: Enable and start
+  ansible.builtin.systemd:
+    name: woodpecker-server
+    enabled: true
+    state: started
+    daemon_reload: true

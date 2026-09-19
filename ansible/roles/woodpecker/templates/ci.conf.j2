@@ -1,0 +1,41 @@
+# {{ ansible_managed }}
+# ci.metabolomics.us -> Woodpecker CI server.
+#
+# One hostname carries both surfaces. Agents speak gRPC on the
+# /proto.Woodpecker/ path, browsers speak HTTP on everything else, so the two
+# are separated by location rather than by a second port or a second name.
+#
+# grpc_read_timeout is deliberately an hour: an agent parks on a blocking
+# Next() call until the server has work for it, and a proxy read timeout
+# shorter than the idle gap turns that into a 504 storm
+# (woodpecker-ci/woodpecker#4503). A quiet connection IS the protocol
+# working, not a stall.
+upstream woodpecker_grpc { server {{ woodpecker_grpc_addr }}; }
+
+server {
+    listen 443 ssl http2;
+    server_name ci.metabolomics.us;
+    ssl_certificate     /etc/letsencrypt/live/ci.metabolomics.us/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/ci.metabolomics.us/privkey.pem;
+    include conf.d/tls-common.inc;
+
+    client_max_body_size 64m;
+
+    location /proto.Woodpecker/ {
+        grpc_pass grpc://woodpecker_grpc;
+        grpc_read_timeout 3600s;
+        grpc_send_timeout 3600s;
+    }
+
+    location / {
+        proxy_pass http://{{ woodpecker_server_addr }};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
+}
