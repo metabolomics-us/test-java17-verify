@@ -1,0 +1,63 @@
+---
+# Asked before installing, so a host that already has nginx never touches
+# the package manager. That is not only faster: this head carries a beegfs
+# repo whose metadata does not currently resolve, and `package` fails on
+# ANY repo it cannot refresh. Without this guard an unrelated broken repo
+# takes the whole web tier's config with it.
+- name: Check whether nginx is already installed
+  ansible.builtin.command: nginx -v
+  register: nginx_present
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install nginx
+  ansible.builtin.package:
+    name: "{{ nginx_packages }}"
+    state: present
+  when: nginx_present.rc != 0
+
+- name: Ship conf.d
+  ansible.builtin.copy:
+    src: conf.d/
+    dest: /etc/nginx/conf.d/
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload nginx
+
+- name: Find files in conf.d that this role does not ship
+  ansible.builtin.find:
+    paths: /etc/nginx/conf.d
+    patterns: ["*.conf", "*.inc"]
+    file_type: file
+  register: nginx_live_conf_d
+  when: nginx_conf_d_purge
+  changed_when: false
+
+- name: Remove unmanaged conf.d files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ nginx_live_conf_d.files | map(attribute='path') | list
+       | difference(lookup('ansible.builtin.fileglob',
+                           role_path ~ '/files/conf.d/*', wantlist=True)
+                    | map('basename') | map('regex_replace', '^', '/etc/nginx/conf.d/') | list) }}
+  when: nginx_conf_d_purge
+  notify: reload nginx
+
+# A bad vhost only fails at reload, by which point the handler has already
+# been queued and the next play carries on. Validating here means a broken
+# template stops the converge instead of the web tier.
+- name: Validate the assembled configuration
+  ansible.builtin.command: nginx -t
+  register: nginx_validate
+  changed_when: false
+  failed_when: nginx_validate.rc != 0
+
+- name: Enable nginx
+  ansible.builtin.systemd:
+    name: nginx
+    enabled: true
+    state: started

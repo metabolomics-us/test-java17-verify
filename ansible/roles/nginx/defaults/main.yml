@@ -1,0 +1,19 @@
+---
+# The head node's public web tier. Every site this cluster exposes --
+# Grafana, review, mcp, flasheic, viking, CI -- is a vhost in conf.d, and
+# nginx terminates TLS for all of them.
+#
+# The vhosts live HERE rather than each beside its own service role. They all
+# land on one host and in one directory, and a single owner is what makes
+# nginx_conf_d_purge possible: a role that only knows some of the files
+# cannot tell a stale vhost from another role's.
+nginx_packages: [nginx]
+
+# Remove anything in conf.d that this role does not ship.
+#
+# This is the whole point of adopting nginx into Ansible -- without it the
+# repo records the config but never enforces it, and hand-edits on the box
+# survive indefinitely. It is safe only because every file currently live
+# was captured into files/conf.d first and verified byte for byte; turning
+# it on before that would have deleted four production vhosts.
+nginx_conf_d_purge: true

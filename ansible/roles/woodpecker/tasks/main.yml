@@ -50,16 +50,6 @@
     mode: "0644"
   notify: restart woodpecker-server
 
-- name: nginx vhosts
-  ansible.builtin.template:
-    src: "{{ item.src }}"
-    dest: "/etc/nginx/conf.d/{{ item.dest }}"
-    mode: "0644"
-  loop:
-    - { src: ci-acme.conf.j2, dest: ci-acme.conf }
-    - { src: ci.conf.j2, dest: ci.metabolomics.us.conf }
-  notify: reload nginx
-
 - name: Enable and start
   ansible.builtin.systemd:
     name: woodpecker-server

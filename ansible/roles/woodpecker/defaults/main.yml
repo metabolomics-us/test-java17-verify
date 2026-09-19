@@ -8,6 +8,10 @@
 # server only.
 woodpecker_version: "3.18.1"
 woodpecker_host: "https://ci.metabolomics.us"
+#
+# Both are loopback: nginx is the only way in. The matching vhost lives in
+# the nginx role, which owns every vhost on this host so that it can purge
+# ones nobody ships -- so a port changed here must be changed there too.
 woodpecker_server_addr: "127.0.0.1:8000"
 woodpecker_grpc_addr: "127.0.0.1:9000"
 woodpecker_admins: "berlinguyinca"

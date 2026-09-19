@@ -18,6 +18,9 @@
   tags: [head]
   roles:
     - { role: head, tags: [head] }
+    # Before the services behind it, so a vhost never points at a directory
+    # that does not exist yet.
+    - { role: nginx, tags: [nginx, web] }
     - { role: warewulf_image, tags: [image] }
     - { role: node_register, tags: [register] }
     - { role: monitoring, tags: [monitoring] }

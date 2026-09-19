@@ -1,0 +1,8 @@
+---
+# Reload, never restart: a restart drops in-flight connections, and this
+# host fronts long-lived streams (Grafana live panels, CI build logs, the
+# agent's gRPC channel).
+- name: reload nginx
+  ansible.builtin.systemd:
+    name: nginx
+    state: reloaded
