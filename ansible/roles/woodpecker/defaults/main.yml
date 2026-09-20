@@ -20,7 +20,31 @@ woodpecker_open: false
 woodpecker_data_dir: /var/lib/woodpecker
 
 # Secrets: supply from vault or an environment override; never commit them.
-#   woodpecker_github_client, woodpecker_github_secret, woodpecker_grpc_secret
+#   woodpecker_github_client, woodpecker_github_secret,
+#   woodpecker_agent_secret, woodpecker_grpc_secret
 woodpecker_github_client: ""
 woodpecker_github_secret: ""
+# Shared with every agent; must equal the agent's WOODPECKER_AGENT_SECRET.
+woodpecker_agent_secret: ""
 woodpecker_grpc_secret: ""
+
+# ── Cognito in front of the UI ──────────────────────────────────────
+#
+# Woodpecker has no OIDC and no auth-proxy mode: its forge OAuth is also
+# how it obtains the token it uses to list repos, register webhooks, clone
+# and post statuses, so GitHub cannot be swapped out. oauth2-proxy gates
+# who may REACH the site instead, the same way grafana.metabolomics.us
+# already works on this host. GitHub then remains a one-time authorisation
+# per user rather than the recurring login.
+#
+# Only the browser surface is gated. The nginx role's vhost leaves
+# /proto.* (agents, gRPC) and /api/* (webhooks, token API) open, because
+# neither has a session and gating them breaks the agent and every build
+# trigger respectively.
+woodpecker_oauth2_proxy: true
+woodpecker_oauth2_listen: "127.0.0.1:4181"
+woodpecker_oidc_issuer: "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0PCp"
+woodpecker_oidc_client_id: ""
+# From vault or -e; never committed.
+woodpecker_oidc_client_secret: ""
+woodpecker_oauth2_cookie_secret: ""
