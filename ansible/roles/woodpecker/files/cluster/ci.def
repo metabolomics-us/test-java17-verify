@@ -1,0 +1,50 @@
+Bootstrap: docker
+From: rust:1.91-bookworm
+
+%labels
+    Purpose  Woodpecker CI runner for the InferWeave repositories
+
+%help
+    Everything the pipelines actually reach for, in one image.
+    Derived from what the suites probe for rather than guessed:
+    rust (pinned 1.91 to match rust-toolchain.toml, with rustfmt and
+    clippy), node and npm (the schema-gen bindings tests pack a tarball
+    and skip without npm, which silently hides a real gate), python3 with
+    pytest for the Python repositories, and the small shell tools the
+    tests shell out to.
+
+    NOT here, deliberately: docker. Twenty-one call sites probe for it and
+    every one skips cleanly when it is absent, and a container runtime
+    inside an unprivileged Apptainer container is not something to
+    pretend at. Those tests skip, which is their designed behaviour.
+
+    nvidia-smi is likewise absent: CI nodes have no GPU, the probes
+    already treat that as "no card", and the GPU paths are exercised on
+    hardware elsewhere.
+
+%post
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends \
+        ca-certificates curl git jq file pkg-config libssl-dev \
+        python3 python3-pip python3-venv \
+        nodejs npm \
+        procps coreutils util-linux
+    # PEP 668 marks the system python as externally managed; CI wants the
+    # tools on PATH rather than in a venv it has to remember to activate.
+    pip3 install --no-cache-dir --break-system-packages pytest pyyaml requests
+    rustup component add rustfmt clippy
+    apt-get clean && rm -rf /var/lib/apt/lists/*
+
+%environment
+    export CARGO_TERM_COLOR=never
+    export PYTHONDONTWRITEBYTECODE=1
+
+%test
+    set -eu
+    for t in cargo rustc rustfmt clippy-driver python3 pytest node npm git jq curl; do
+        command -v "$t" >/dev/null || { echo "MISSING: $t"; exit 1; }
+    done
+    cargo --version; python3 --version; node --version; npm --version
+    echo "all tools present"

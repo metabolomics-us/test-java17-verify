@@ -48,3 +48,30 @@ woodpecker_oidc_client_id: ""
 # From vault or -e; never committed.
 woodpecker_oidc_client_secret: ""
 woodpecker_oauth2_cookie_secret: ""
+
+# ── the Slurm dispatcher ────────────────────────────────────────────
+#
+# Woodpecker has no Slurm backend and its official autoscaler drives
+# cloud VMs only, so agents are dispatched here instead: a cron job on
+# the head polls the queue and sbatches a one-shot agent per pending
+# workflow. Each agent runs `--single-workflow` inside an Apptainer
+# image, then exits with its allocation.
+woodpecker_dispatcher: true
+# The submitting user. Jobs are accounted to it, and pipeline steps run
+# as it, so it is deliberately a real cluster account rather than root.
+woodpecker_ci_user: wohlgemuth
+# On shared storage: compute nodes see beegfs, not the head's /usr/local.
+woodpecker_ci_dir: /home/wohlgemuth/woodpecker
+woodpecker_agent_version: "3.18.1"
+# Ceiling on concurrently dispatched agents. Slurm fair-share still
+# applies underneath; this stops a stuck queue filling the cluster.
+woodpecker_max_agents: 6
+woodpecker_ci_partition: compute
+woodpecker_ci_cpus: 24
+# Must exceed the longest workflow. A walltime that expires mid-build
+# kills the run with no useful error, and this cluster has lost a
+# long-running service to exactly that.
+woodpecker_ci_walltime: "02:00:00"
+# API token the dispatcher reads the queue with. Vault or -e; the agents
+# deliberately never receive it, only the shared agent secret.
+woodpecker_api_token: ""

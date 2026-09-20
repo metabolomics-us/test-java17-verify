@@ -104,3 +104,7 @@
     state: started
     daemon_reload: true
   when: woodpecker_oauth2_proxy
+
+- name: The Slurm dispatcher and everything the nodes need
+  ansible.builtin.include_tasks: dispatcher.yml
+  when: woodpecker_dispatcher
