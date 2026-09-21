@@ -76,6 +76,30 @@ GITCFG
     chmod 644 "$GIT_CRED_DIR/gitconfig"
 fi
 
+# THE OPERATOR'S MAVEN SETTINGS, staged into this job's HOME.
+#
+# wcmc cannot resolve its dependencies from its POM alone: three of the
+# repositories it names are retired, and the artifacts that survive live
+# in the Fiehnlab Nexus, which the POM mentions only under
+# distributionManagement. The settings carry the one mirror that makes
+# the whole thing work -- external:* pointed at the gose group, which
+# proxies Central and serves the internal artifacts.
+#
+# Placed at $HOME/.m2/settings.xml rather than passed with -s, so Maven
+# finds it the same way it does on a developer machine and no pipeline
+# has to name a path.
+#
+# IT CONTAINS NEXUS CREDENTIALS. Mode 600, in a directory that dies with
+# the allocation, and never written anywhere shared. Note that pipeline
+# steps run inside this container and can therefore read it: that is the
+# same trust boundary the agent secret already sits behind, and it holds
+# only while every commit CI builds is trusted.
+if [ -f "$D/m2-settings.xml" ]; then
+    mkdir -p "$HOME/.m2"
+    cp "$D/m2-settings.xml" "$HOME/.m2/settings.xml"
+    chmod 600 "$HOME/.m2/settings.xml"
+fi
+
 cd "$(mktemp -d /tmp/woodpecker-work-XXXXXX)"
 
 if [ -n "${IW_CI_IMAGE:-}" ] && [ -f "$IW_CI_IMAGE" ]; then

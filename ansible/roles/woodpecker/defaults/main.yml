@@ -91,3 +91,9 @@ woodpecker_session_expires: 720h
 # fine-grained token with contents:read on the built repositories is
 # enough, and is what this should be rather than a personal one.
 woodpecker_forge_token: ""
+
+# Maven settings handed to the CI agents, read from the CONTROL host.
+#
+# Holds Nexus credentials, so it is never committed here. Set to "" to
+# skip deploying it; wcmc then cannot resolve its dependencies.
+woodpecker_maven_settings_src: "~/.m2/settings.xml"

@@ -21,8 +21,17 @@ From: rust:1.91-bookworm
     set -eu
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
+    # git-lfs, for wcmc. Its .gitattributes puts *.json, *.txt, *.csv,
+    # *.mzML, *.abf and more in LFS, so a clone without it yields 130-byte
+    # pointer files where test fixtures should be. The failure is
+    # thoroughly disguised: a suite aborts with a JSON parse error,
+    #
+    #   Unrecognized token 'version'
+    #
+    # because Jackson is reading "version https://git-lfs.github.com/..."
+    # and no message anywhere says LFS.
     apt-get install -y --no-install-recommends \
-        ca-certificates curl git jq file pkg-config libssl-dev \
+        ca-certificates curl git git-lfs jq file pkg-config libssl-dev \
         python3 python3-pip python3-venv \
         procps coreutils util-linux xz-utils
     # PEP 668 marks the system python externally managed; CI wants the
@@ -57,7 +66,28 @@ From: rust:1.91-bookworm
     ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt
 
     # A JDK and Maven, for wcmc.
-    apt-get install -y --no-install-recommends default-jdk-headless maven
+    #
+    # JDK 21, NOT Debian's default-jdk. bookworm's default is 17, and
+    # wcmc's maven-enforcer rejects it outright before a single test runs:
+    #
+    #   Rule 1: RequireJavaVersion failed ... Detected JDK
+    #   /usr/lib/jvm/java-17-openjdk-amd64 is version 17.0.20-1 which is
+    #   not in the allowed range [21,).
+    #
+    # From Adoptium rather than backports, pinned and checksummed, so the
+    # image does not silently change JDK under the build.
+    apt-get install -y --no-install-recommends maven
+    curl -sSLo /tmp/jdk21.tar.gz \
+        'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12.1%2B1/OpenJDK21U-jdk_x64_linux_hotspot_21.0.12.1_1.tar.gz'
+    echo 'ce79869e1307ed8ee1e2baa86a412b1eb5b75d10a01006d788a6f968bcfaee94  /tmp/jdk21.tar.gz' | sha256sum -c -
+    mkdir -p /usr/local/jdk21
+    tar -C /usr/local/jdk21 --strip-components=1 -xzf /tmp/jdk21.tar.gz
+    rm -f /tmp/jdk21.tar.gz
+    # Maven pulls default-jre-headless in as a dependency, so 17 is still
+    # on the box. JAVA_HOME in %environment is what decides, and these
+    # symlinks keep `java`/`javac` agreeing with it.
+    ln -sf /usr/local/jdk21/bin/java /usr/local/bin/java
+    ln -sf /usr/local/jdk21/bin/javac /usr/local/bin/javac
 
     # PostgreSQL, as a BINARY rather than a container.
     #
@@ -126,10 +156,14 @@ From: rust:1.91-bookworm
 %environment
     export CARGO_TERM_COLOR=never
     export PYTHONDONTWRITEBYTECODE=1
+    # Maven reads JAVA_HOME in preference to whatever `java` resolves to,
+    # and wcmc's enforcer fails the build on anything below 21.
+    export JAVA_HOME=/usr/local/jdk21
+    export PATH=/usr/local/jdk21/bin:$PATH
 
 %test
     set -eu
-    for t in cargo rustc rustfmt clippy-driver python3 pytest node npm git jq curl go javac mvn initdb pg_ctl psql apptainer task go-junit-report; do
+    for t in cargo rustc rustfmt clippy-driver python3 pytest node npm git git-lfs jq curl go javac mvn initdb pg_ctl psql apptainer task go-junit-report; do
         command -v "$t" >/dev/null || { echo "MISSING: $t"; exit 1; }
     done
     # The pinned toolchain must be resident, or every build dies trying to
@@ -138,6 +172,11 @@ From: rust:1.91-bookworm
     rustup run 1.91.0 rustfmt --version
     cargo --version; python3 --version; node --version; npm --version
     go version; mvn --version | head -1; initdb --version
+    # The VERSION, not merely the presence: wcmc's enforcer demands 21+,
+    # and Debian's default-jre-headless (17) arrives with maven.
+    java -version 2>&1 | head -1
+    java -version 2>&1 | grep -qE '\"2[1-9]|\"[3-9][0-9]' || { echo "MISSING: a JDK >= 21"; exit 1; }
+    mvn -version 2>&1 | grep -i 'java version' 
     task --version; go-junit-report -version 2>&1 | head -1
     # A version string only proves the binary unpacked. What go-modules
     # needs is a USER NAMESPACE, so check for that instead -- it is the

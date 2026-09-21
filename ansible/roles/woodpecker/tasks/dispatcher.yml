@@ -46,7 +46,52 @@
     - { src: ci-agent.sbatch, dest: ci-agent.sbatch, mode: "0755" }
     - { src: build-image.sh, dest: build-image.sh, mode: "0755" }
     - { src: ci.def, dest: images/ci.def, mode: "0644" }
+    - { src: prewarm-testdb-images.sh, dest: prewarm-testdb-images.sh, mode: "0755" }
     - { src: README.md, dest: README.md, mode: "0644" }
+
+# The shared Apptainer cache.
+#
+# Fixture images and the CI image's own base layer are pulled ONCE into
+# here, from the head, because the compute nodes egress through a single
+# NAT address and share Docker Hub's anonymous pull allowance between
+# them. Six CI shards pulling cold exhaust it immediately:
+#
+#   TOOMANYREQUESTS: You have reached your unauthenticated pull rate limit
+#
+# Pre-warming is not automatic: it costs bandwidth and only changes when
+# an image reference does. Run prewarm-testdb-images.sh ON THE HEAD after
+# changing one. The head has its own public address and is not behind the
+# compute NAT, which is why it can still pull when the nodes cannot.
+- name: Shared Apptainer cache directory
+  ansible.builtin.file:
+    path: "{{ woodpecker_ci_dir }}/apptainer-cache"
+    state: directory
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    mode: "0755"
+
+# The operator's Maven settings, copied from the CONTROL HOST and never
+# stored in this repository.
+#
+# wcmc cannot resolve its dependencies from its POM alone: three of the
+# repositories it names are retired, and the artifacts that survive are
+# in the Fiehnlab Nexus, which the POM mentions only under
+# distributionManagement. The settings carry the mirror that makes it
+# work, external:* pointed at the gose group.
+#
+# IT CONTAINS NEXUS CREDENTIALS, hence mode 0600 and no_log. It is copied
+# rather than templated so nothing is rendered into a log or a diff, and
+# the play is skipped rather than failed when the file is absent, so a
+# converge from a machine without it still succeeds.
+- name: Maven settings for the CI agents
+  ansible.builtin.copy:
+    src: "{{ woodpecker_maven_settings_src }}"
+    dest: "{{ woodpecker_ci_dir }}/m2-settings.xml"
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    mode: "0600"
+  no_log: true
+  when: woodpecker_maven_settings_src | length > 0
 
 - name: Agent environment (beegfs, reachable from the nodes)
   ansible.builtin.template:
