@@ -4,7 +4,18 @@
 #SBATCH --partition=compute
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task=24
-#SBATCH --time=02:00:00
+# FOUR HOURS, not two.
+#
+# An agent is not ephemeral in practice: WOODPECKER_MAX_WORKFLOWS is a
+# CONCURRENCY cap, not a lifetime one, so an agent keeps taking work
+# until its walltime ends. At two hours, agents started at 10:23 expired
+# at 12:23 in the middle of go-modules shards that had been running for
+# half an hour, and the pipeline was left with workflows marked running
+# and no agent behind them.
+#
+# The go-modules suite is the constraint: its slowest shard has taken 45
+# minutes, and a pipeline can queue behind other work before it starts.
+#SBATCH --time=04:00:00
 #
 # One ephemeral Woodpecker agent: runs a single workflow, then exits and
 # lets the allocation end.
@@ -85,19 +96,31 @@ fi
 # the whole thing work -- external:* pointed at the gose group, which
 # proxies Central and serves the internal artifacts.
 #
-# Placed at $HOME/.m2/settings.xml rather than passed with -s, so Maven
-# finds it the same way it does on a developer machine and no pipeline
-# has to name a path.
+# Bound over Maven's GLOBAL settings, not dropped in $HOME/.m2.
+#
+# Woodpecker builds a clean environment for every step, so HOME inside a
+# step is not this job's HOME -- the same reason the git credential is
+# bound at /etc/gitconfig rather than ~/.gitconfig. A settings.xml staged
+# into $HOME is simply never read, and the symptom is silent: Maven falls
+# back to the POM's own repositories and fails on a retired one,
+#
+#   spring-releases (https://repo.spring.io/libs-release): 401
+#
+# with nothing anywhere saying the settings were ignored. The tell is
+# zero downloads from the Nexus mirror.
+#
+# /usr/share/maven/conf/settings.xml is read whatever HOME is.
 #
 # IT CONTAINS NEXUS CREDENTIALS. Mode 600, in a directory that dies with
 # the allocation, and never written anywhere shared. Note that pipeline
 # steps run inside this container and can therefore read it: that is the
 # same trust boundary the agent secret already sits behind, and it holds
 # only while every commit CI builds is trusted.
+M2_BIND=""
 if [ -f "$D/m2-settings.xml" ]; then
-    mkdir -p "$HOME/.m2"
-    cp "$D/m2-settings.xml" "$HOME/.m2/settings.xml"
-    chmod 600 "$HOME/.m2/settings.xml"
+    cp "$D/m2-settings.xml" "$HOME/m2-settings.xml"
+    chmod 600 "$HOME/m2-settings.xml"
+    M2_BIND="$HOME/m2-settings.xml:/usr/share/maven/conf/settings.xml"
 fi
 
 cd "$(mktemp -d /tmp/woodpecker-work-XXXXXX)"
@@ -124,6 +147,7 @@ if [ -n "${IW_CI_IMAGE:-}" ] && [ -f "$IW_CI_IMAGE" ]; then
         --bind "$D" \
         --bind "$GIT_CRED_DIR/gitconfig:/etc/gitconfig" \
         --bind "$GIT_CRED_DIR/credentials:/etc/woodpecker-git-credentials" \
+        ${M2_BIND:+--bind "$M2_BIND"} \
         "$IW_CI_IMAGE" "$D/bin/woodpecker-agent"
 else
     exec "$D/bin/woodpecker-agent"
