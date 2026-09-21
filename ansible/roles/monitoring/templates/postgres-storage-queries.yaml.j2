@@ -1,0 +1,76 @@
+# Custom postgres_exporter queries for storage, bloat and index usage.
+#
+# These exist because the stock collectors expose nothing per-table or per-index:
+# the only size metric is pg_database_size_bytes. That blind spot let
+# ms_metadata_fact grow 0 -> 2 TB in ten days unnoticed, and left a 355 GB index
+# that had been scanned 3 times and a 228 GB one scanned 0 times sitting
+# unquestioned. Both are visible in one panel now.
+#
+# Cardinality is bounded on purpose. carrot-prod has 835 tables and 5,113
+# indexes; emitting all of them would add ~37,000 series for almost no signal.
+# The size floor (pg_storage_min_bytes, default 1 GiB) cuts that to ~278 tables
+# and ~545 indexes -- the only objects where growth or a wasted index matters.
+# Raising the floor is the right response to cardinality pressure, not dropping
+# the queries.
+#
+# cache_seconds is generous because neither query is free (both stat every
+# relation) and neither answers a question that changes minute to minute.
+
+pg_storage_table:
+  query: |
+    SELECT n.nspname::text AS schemaname,
+           c.relname::text AS relname,
+           pg_total_relation_size(c.oid)::bigint AS total_bytes,
+           pg_table_size(c.oid)::bigint          AS heap_bytes,
+           pg_indexes_size(c.oid)::bigint        AS index_bytes,
+           COALESCE(s.n_live_tup, 0)::bigint     AS live_tuples,
+           COALESCE(s.n_dead_tup, 0)::bigint     AS dead_tuples,
+           COALESCE(s.seq_scan, 0)::bigint       AS seq_scans,
+           COALESCE(s.idx_scan, 0)::bigint       AS idx_scans,
+           COALESCE(EXTRACT(EPOCH FROM (now() - GREATEST(s.last_vacuum, s.last_autovacuum))), -1)::float8
+             AS seconds_since_vacuum
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
+     WHERE c.relkind = 'r'
+       AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+       AND pg_total_relation_size(c.oid) > {{ pg_storage_min_bytes }}
+  master: true
+  cache_seconds: 600
+  metrics:
+    - schemaname:           {usage: "LABEL",  description: "Schema"}
+    - relname:              {usage: "LABEL",  description: "Table"}
+    - total_bytes:          {usage: "GAUGE",  description: "Total size including indexes and TOAST"}
+    - heap_bytes:           {usage: "GAUGE",  description: "Heap plus TOAST, i.e. what pg_dump carries"}
+    - index_bytes:          {usage: "GAUGE",  description: "Index size; NOT included in a dump"}
+    - live_tuples:          {usage: "GAUGE",  description: "Estimated live rows"}
+    - dead_tuples:          {usage: "GAUGE",  description: "Estimated dead rows awaiting vacuum"}
+    - seq_scans:            {usage: "COUNTER", description: "Sequential scans"}
+    - idx_scans:            {usage: "COUNTER", description: "Index scans against this table"}
+    - seconds_since_vacuum: {usage: "GAUGE",  description: "Seconds since last (auto)vacuum, -1 if never"}
+
+pg_storage_index:
+  query: |
+    SELECT n.nspname::text AS schemaname,
+           c.relname::text AS relname,
+           i.relname::text AS indexrelname,
+           pg_relation_size(i.oid)::bigint     AS size_bytes,
+           COALESCE(s.idx_scan, 0)::bigint     AS scans,
+           COALESCE(s.idx_tup_read, 0)::bigint AS tuples_read
+      FROM pg_class i
+      JOIN pg_index x     ON x.indexrelid = i.oid
+      JOIN pg_class c     ON c.oid = x.indrelid
+      JOIN pg_namespace n ON n.oid = i.relnamespace
+      LEFT JOIN pg_stat_user_indexes s ON s.indexrelid = i.oid
+     WHERE i.relkind = 'i'
+       AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+       AND pg_relation_size(i.oid) > {{ pg_storage_min_bytes }}
+  master: true
+  cache_seconds: 600
+  metrics:
+    - schemaname:   {usage: "LABEL",   description: "Schema"}
+    - relname:      {usage: "LABEL",   description: "Table the index belongs to"}
+    - indexrelname: {usage: "LABEL",   description: "Index"}
+    - size_bytes:   {usage: "GAUGE",   description: "Index size on disk"}
+    - scans:        {usage: "COUNTER", description: "Times this index has been used since stats reset"}
+    - tuples_read:  {usage: "COUNTER", description: "Index entries returned by scans"}

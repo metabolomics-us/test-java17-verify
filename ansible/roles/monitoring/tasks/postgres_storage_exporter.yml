@@ -1,0 +1,88 @@
+---
+# A second postgres_exporter, on the head node, emitting ONLY the custom storage /
+# bloat / index-usage queries (--disable-default-metrics), pointed at the database
+# hosts over the network.
+#
+# Why here and not on hazy, where the database is: Ansible cannot reach hazy. The
+# control node has no SSH to it as any user (verified 2026-09-21), so anything
+# installed there would be hand-rolled and outside this repo -- which is exactly how
+# hazy's existing exporter ended up living in a personal home directory. Running the
+# exporter on a host this repo already manages keeps it reviewable and reproducible.
+# If whiteale -> hazy SSH is ever set up, folding these queries into hazy's own
+# exporter is strictly better and this file should go away.
+#
+# --disable-default-metrics means this instance emits nothing that hazy's exporter
+# already publishes, so the two do not duplicate a single series.
+
+- name: Postgres storage exporter directory
+  ansible.builtin.file:
+    path: /opt/postgres_exporter
+    state: directory
+    mode: "0755"
+
+- name: Fetch pinned postgres_exporter release
+  ansible.builtin.unarchive:
+    src: "https://github.com/prometheus-community/postgres_exporter/releases/download/v{{ postgres_exporter_version }}/postgres_exporter-{{ postgres_exporter_version }}.linux-amd64.tar.gz"
+    dest: /opt/postgres_exporter
+    remote_src: true
+    extra_opts: [--strip-components=1]
+    creates: /opt/postgres_exporter/postgres_exporter
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Storage/bloat/index queries
+  ansible.builtin.template:
+    src: postgres-storage-queries.yaml.j2
+    dest: /etc/prometheus/postgres-storage-queries.yaml
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart postgres_storage_exporter
+
+# One unit per database host. The DSN carries a password, so the environment file is
+# 0600 and the DSN itself never appears in the unit (argv is world-readable via /proc).
+- name: Postgres storage exporter environment
+  ansible.builtin.template:
+    src: postgres-storage-exporter.env.j2
+    dest: "/etc/prometheus/postgres-storage-exporter-{{ item.name }}.env"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ postgres_storage_targets }}"
+  loop_control: {label: "{{ item.name }}"}
+  no_log: true
+  notify: Restart postgres_storage_exporter
+
+- name: Postgres storage exporter units
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/postgres-storage-exporter@.service"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=postgres_exporter (storage/bloat/index queries) for %i
+      After=network-online.target
+      Wants=network-online.target
+      [Service]
+      EnvironmentFile=/etc/prometheus/postgres-storage-exporter-%i.env
+      ExecStart=/opt/postgres_exporter/postgres_exporter \
+        --web.listen-address=127.0.0.1:${EXPORTER_PORT} \
+        --extend.query-path=/etc/prometheus/postgres-storage-queries.yaml \
+        --disable-default-metrics --disable-settings-metrics
+      DynamicUser=yes
+      Restart=on-failure
+      RestartSec=15
+      [Install]
+      WantedBy=multi-user.target
+  notify: [Reload systemd daemon, Restart postgres_storage_exporter]
+
+- name: Postgres storage exporters enabled
+  ansible.builtin.systemd:
+    name: "postgres-storage-exporter@{{ item.name }}"
+    daemon_reload: true
+    enabled: true
+    state: started
+  loop: "{{ postgres_storage_targets }}"
+  loop_control: {label: "{{ item.name }}"}

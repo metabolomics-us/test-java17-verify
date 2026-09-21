@@ -7,3 +7,10 @@
   ansible.builtin.systemd: { name: prometheus-slurm-exporter, state: restarted }
 - name: Reload systemd daemon
   ansible.builtin.systemd: { daemon_reload: true }
+- name: Restart postgres_storage_exporter
+  ansible.builtin.systemd:
+    name: "postgres-storage-exporter@{{ item.name }}"
+    state: restarted
+    daemon_reload: true
+  loop: "{{ postgres_storage_targets }}"
+  loop_control: {label: "{{ item.name }}"}

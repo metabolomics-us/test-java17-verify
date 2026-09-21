@@ -59,6 +59,17 @@ scrape_configs:
       - targets: ['radler.fiehnlab.ucdavis.edu:9187']
         labels: {instance: 'radler'}
 
+  # Storage/bloat/index metrics come from local exporters (see monitoring role),
+  # not from the database hosts themselves -- Ansible has no SSH to them. The
+  # instance label names the DATABASE host, so these line up with the postgres job.
+  - job_name: postgres-storage
+    scrape_interval: 5m
+    static_configs:
+{% for t in postgres_storage_targets %}
+      - targets: ['127.0.0.1:{{ t.port }}']
+        labels: {instance: '{{ t.name }}'}
+{% endfor %}
+
   - job_name: kuma
     scheme: https
     metrics_path: /kuma-metrics
