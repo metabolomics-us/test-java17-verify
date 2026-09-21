@@ -24,8 +24,7 @@ From: rust:1.91-bookworm
     apt-get install -y --no-install-recommends \
         ca-certificates curl git jq file pkg-config libssl-dev \
         python3 python3-pip python3-venv \
-        nodejs npm \
-        procps coreutils util-linux
+        procps coreutils util-linux xz-utils
     # PEP 668 marks the system python externally managed; CI wants the
     # tools on PATH rather than in a venv it must remember to activate.
     pip3 install --no-cache-dir --break-system-packages pytest pyyaml requests
@@ -42,6 +41,86 @@ From: rust:1.91-bookworm
     rustup component add rustfmt clippy --toolchain 1.91.0
     rustup default 1.91.0
 
+    # Node from upstream, not apt. Debian bookworm ships 18, and
+    # Angular 21 (lc-binbase-scheduler) requires 20 or newer -- on 18 it
+    # fails during install with a message about the CLI rather than about
+    # the runtime under it.
+    curl -sSL https://nodejs.org/dist/v22.13.1/node-v22.13.1-linux-x64.tar.xz \
+        | tar -C /usr/local --strip-components=1 -xJ
+    node --version && npm --version
+
+    # Go, for the go-modules monorepo. From upstream rather than apt:
+    # bookworm ships 1.19 and the services there are far past it.
+    curl -sSL https://go.dev/dl/go1.25.1.linux-amd64.tar.gz \
+        | tar -C /usr/local -xz
+    ln -s /usr/local/go/bin/go /usr/local/bin/go
+    ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+
+    # A JDK and Maven, for wcmc.
+    apt-get install -y --no-install-recommends default-jdk-headless maven
+
+    # PostgreSQL, as a BINARY rather than a container.
+    #
+    # For wcmc, whose tests take a database endpoint and do not care how
+    # it got there: initdb into a scratch directory, pg_ctl start, run the
+    # tests, pg_ctl stop. No container needed for that shape.
+    #
+    # go-modules does NOT use this. It starts and stops its own Postgres
+    # from inside the test process (go-utils/testdb drives `apptainer
+    # instance` directly), so handing it an external server is at best
+    # dead weight and at worst a port collision. See the apptainer block
+    # below, which is what that repository actually needs from us.
+    apt-get install -y --no-install-recommends postgresql postgresql-client
+    # initdb and pg_ctl live in a versioned directory that is not on PATH.
+    ln -s /usr/lib/postgresql/*/bin/initdb /usr/local/bin/initdb
+    ln -s /usr/lib/postgresql/*/bin/pg_ctl /usr/local/bin/pg_ctl
+    ln -s /usr/lib/postgresql/*/bin/postgres /usr/local/bin/postgres
+
+    # APPTAINER INSIDE THE IMAGE, so go-modules can nest.
+    #
+    # An earlier revision of this file asserted that nesting was "blocked
+    # regardless". That was never measured, and it is wrong: `unshare -Ur`
+    # succeeds inside this container on the compute nodes, which is the
+    # only thing unprivileged Apptainer actually requires.
+    #
+    # go-modules owns its test databases -- each integration package
+    # starts its own `apptainer instance` (go-utils/testdb) -- so without
+    # a nested runtime its suite cannot run here at all.
+    #
+    # The DEB, not the host binary. The hosts are Rocky 9 and this image
+    # is Debian; binding /usr/bin/apptainer in drags the whole el9 library
+    # chain behind it, and forcing that with LD_LIBRARY_PATH breaks the
+    # container's own glibc outright ("undefined symbol:
+    # __rtld_libc_freeres"). Measured, not feared.
+    #
+    # Unprivileged mode only: no apptainer-suid. It mounts SIFs through
+    # apptainer's bundled squashfuse/fuse2fs in a user namespace, which
+    # needs no privilege the agent does not already have.
+    apt-get install -y --no-install-recommends uidmap fuse2fs squashfuse fakeroot
+    curl -sSLo /tmp/apptainer.deb \
+        https://github.com/apptainer/apptainer/releases/download/v1.5.1/apptainer_1.5.1_amd64.deb
+    apt-get install -y --no-install-recommends /tmp/apptainer.deb
+    rm -f /tmp/apptainer.deb
+
+    # go-task and go-junit-report, both for go-modules.
+    #
+    # `task` because the repository's per-module build exceptions live in
+    # its Taskfile, not in our pipeline: go-notifications needs two
+    # explicit build outputs, go-statistics-health a nested-main
+    # workaround, go-db-migrate a 30m timeout. Re-deriving those here
+    # would mean rediscovering each one as a red build.
+    #
+    # go-junit-report because the repository's own CI script already pipes
+    # `go test -json` through it, and Woodpecker reads JUnit XML for the
+    # test-history view.
+    #
+    # `go install` rather than a release tarball: it resolves the version
+    # without us guessing an asset filename, and the toolchain is already
+    # here.
+    GOBIN=/usr/local/bin GOFLAGS= go install github.com/go-task/task/v3/cmd/task@v3.40.1
+    GOBIN=/usr/local/bin GOFLAGS= go install github.com/jstemmer/go-junit-report/v2@v2.1.0
+    rm -rf /root/go
+
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
 %environment
@@ -50,7 +129,7 @@ From: rust:1.91-bookworm
 
 %test
     set -eu
-    for t in cargo rustc rustfmt clippy-driver python3 pytest node npm git jq curl; do
+    for t in cargo rustc rustfmt clippy-driver python3 pytest node npm git jq curl go javac mvn initdb pg_ctl psql apptainer task go-junit-report; do
         command -v "$t" >/dev/null || { echo "MISSING: $t"; exit 1; }
     done
     # The pinned toolchain must be resident, or every build dies trying to
@@ -58,4 +137,11 @@ From: rust:1.91-bookworm
     rustup run 1.91.0 cargo --version
     rustup run 1.91.0 rustfmt --version
     cargo --version; python3 --version; node --version; npm --version
+    go version; mvn --version | head -1; initdb --version
+    task --version; go-junit-report -version 2>&1 | head -1
+    # A version string only proves the binary unpacked. What go-modules
+    # needs is a USER NAMESPACE, so check for that instead -- it is the
+    # part the host can withhold.
+    apptainer --version
+    unshare -Ur true || { echo "MISSING: user namespaces (nested apptainer cannot work)"; exit 1; }
     echo "all tools present"
