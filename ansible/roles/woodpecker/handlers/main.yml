@@ -1,0 +1,12 @@
+---
+- name: restart woodpecker-server
+  ansible.builtin.systemd:
+    name: woodpecker-server
+    state: restarted
+    daemon_reload: true
+
+- name: restart oauth2-proxy-ci
+  ansible.builtin.systemd:
+    name: oauth2-proxy-ci
+    state: restarted
+    daemon_reload: true

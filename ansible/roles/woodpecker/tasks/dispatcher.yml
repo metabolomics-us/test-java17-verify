@@ -1,0 +1,142 @@
+---
+# The Slurm side: a cron job on the head that sbatches one-shot agents.
+#
+# Everything an agent needs lives on beegfs, because compute nodes do not
+# see the head's /usr/local or /etc. That split is why there are two
+# config files rather than one.
+
+- name: Refuse to converge the dispatcher without its token
+  ansible.builtin.assert:
+    that:
+      - woodpecker_api_token | length > 0
+      - woodpecker_agent_secret | length > 0
+      - woodpecker_forge_token | length > 0
+    fail_msg: >-
+      Set woodpecker_api_token, woodpecker_agent_secret and
+      woodpecker_forge_token (vault or -e).
+      Converging with them empty leaves a dispatcher that cannot read the
+      queue and agents that cannot authenticate.
+
+- name: CI directories on shared storage
+  ansible.builtin.file:
+    path: "{{ woodpecker_ci_dir }}/{{ item }}"
+    state: directory
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    mode: "0755"
+  loop: ["", bin, images, logs]
+
+- name: Agent binary, where compute nodes can reach it
+  ansible.builtin.unarchive:
+    src: "https://github.com/woodpecker-ci/woodpecker/releases/download/v{{ woodpecker_agent_version }}/woodpecker-agent_linux_amd64.tar.gz"
+    dest: "{{ woodpecker_ci_dir }}/bin"
+    remote_src: true
+    owner: "{{ woodpecker_ci_user }}"
+    mode: "0755"
+    creates: "{{ woodpecker_ci_dir }}/bin/woodpecker-agent"
+
+- name: Job script, image definition and notes
+  ansible.builtin.copy:
+    src: "cluster/{{ item.src }}"
+    dest: "{{ woodpecker_ci_dir }}/{{ item.dest }}"
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: ci-agent.sbatch, dest: ci-agent.sbatch, mode: "0755" }
+    - { src: build-image.sh, dest: build-image.sh, mode: "0755" }
+    - { src: ci.def, dest: images/ci.def, mode: "0644" }
+    - { src: prewarm-testdb-images.sh, dest: prewarm-testdb-images.sh, mode: "0755" }
+    - { src: README.md, dest: README.md, mode: "0644" }
+
+# The shared Apptainer cache.
+#
+# Fixture images and the CI image's own base layer are pulled ONCE into
+# here, from the head, because the compute nodes egress through a single
+# NAT address and share Docker Hub's anonymous pull allowance between
+# them. Six CI shards pulling cold exhaust it immediately:
+#
+#   TOOMANYREQUESTS: You have reached your unauthenticated pull rate limit
+#
+# Pre-warming is not automatic: it costs bandwidth and only changes when
+# an image reference does. Run prewarm-testdb-images.sh ON THE HEAD after
+# changing one. The head has its own public address and is not behind the
+# compute NAT, which is why it can still pull when the nodes cannot.
+- name: Shared Apptainer cache directory
+  ansible.builtin.file:
+    path: "{{ woodpecker_ci_dir }}/apptainer-cache"
+    state: directory
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    mode: "0755"
+
+# The operator's Maven settings, copied from the CONTROL HOST and never
+# stored in this repository.
+#
+# wcmc cannot resolve its dependencies from its POM alone: three of the
+# repositories it names are retired, and the artifacts that survive are
+# in the Fiehnlab Nexus, which the POM mentions only under
+# distributionManagement. The settings carry the mirror that makes it
+# work, external:* pointed at the gose group.
+#
+# IT CONTAINS NEXUS CREDENTIALS, hence mode 0600 and no_log. It is copied
+# rather than templated so nothing is rendered into a log or a diff, and
+# the play is skipped rather than failed when the file is absent, so a
+# converge from a machine without it still succeeds.
+- name: Maven settings for the CI agents
+  ansible.builtin.copy:
+    src: "{{ woodpecker_maven_settings_src }}"
+    dest: "{{ woodpecker_ci_dir }}/m2-settings.xml"
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    mode: "0600"
+  no_log: true
+  when: woodpecker_maven_settings_src | length > 0
+
+- name: Agent environment (beegfs, reachable from the nodes)
+  ansible.builtin.template:
+    src: agent.env.j2
+    dest: "{{ woodpecker_ci_dir }}/agent.env"
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    # Carries the shared agent secret.
+    mode: "0600"
+
+- name: Dispatcher environment (head only)
+  ansible.builtin.template:
+    src: dispatch.env.j2
+    dest: /etc/woodpecker/dispatch.env
+    owner: root
+    group: "{{ woodpecker_ci_user }}"
+    # Group-readable: cron runs as the submitting user, not as root.
+    mode: "0640"
+
+- name: The dispatcher
+  ansible.builtin.copy:
+    src: woodpecker-dispatch
+    dest: /usr/local/bin/woodpecker-dispatch
+    mode: "0755"
+
+- name: Dispatch on a schedule
+  ansible.builtin.cron:
+    name: woodpecker-dispatch
+    user: "{{ woodpecker_ci_user }}"
+    minute: "*"
+    # Idempotent by construction: it counts its own queued and running
+    # jobs before submitting, so a tick that overlaps a build does
+    # nothing rather than launching a duplicate agent.
+    job: "/usr/local/bin/woodpecker-dispatch >> {{ woodpecker_ci_dir }}/logs/dispatch.log 2>&1"
+
+- name: Note whether the CI image has been built
+  ansible.builtin.stat:
+    path: "{{ woodpecker_ci_dir }}/images/ci.sif"
+  register: woodpecker_ci_image
+
+- name: Say so when it has not
+  ansible.builtin.debug:
+    msg: >-
+      No ci.sif yet. Build it ON A COMPUTE NODE, not the head -- the head
+      has too little free space and apptainer fails there with "Bug in
+      orderer", which reads like a squashfs defect and is really no room:
+      sbatch --partition={{ woodpecker_ci_partition }} {{ woodpecker_ci_dir }}/build-image.sh
+  when: not woodpecker_ci_image.stat.exists

@@ -1,0 +1,108 @@
+---
+# Woodpecker CI server on the head node.
+#
+# The head is the only machine in this cluster with a public address
+# (ens1f0, 128.120.143.172), which is the whole reason CI lives here: GitHub
+# has to reach it to deliver webhooks. The BUILDS do not run here -- agents
+# dial out from wherever the fast hardware is, so this role installs the
+# server only.
+woodpecker_version: "3.18.1"
+woodpecker_host: "https://ci.metabolomics.us"
+#
+# Both are loopback: nginx is the only way in. The matching vhost lives in
+# the nginx role, which owns every vhost on this host so that it can purge
+# ones nobody ships -- so a port changed here must be changed there too.
+woodpecker_server_addr: "127.0.0.1:8000"
+woodpecker_grpc_addr: "127.0.0.1:9000"
+woodpecker_admins: "berlinguyinca"
+# Nobody self-registers into this instance.
+woodpecker_open: false
+woodpecker_data_dir: /var/lib/woodpecker
+
+# Secrets: supply from vault or an environment override; never commit them.
+#   woodpecker_github_client, woodpecker_github_secret,
+#   woodpecker_agent_secret, woodpecker_grpc_secret
+woodpecker_github_client: ""
+woodpecker_github_secret: ""
+# Shared with every agent; must equal the agent's WOODPECKER_AGENT_SECRET.
+woodpecker_agent_secret: ""
+woodpecker_grpc_secret: ""
+
+# ── Cognito in front of the UI ──────────────────────────────────────
+#
+# Woodpecker has no OIDC and no auth-proxy mode: its forge OAuth is also
+# how it obtains the token it uses to list repos, register webhooks, clone
+# and post statuses, so GitHub cannot be swapped out. oauth2-proxy gates
+# who may REACH the site instead, the same way grafana.metabolomics.us
+# already works on this host. GitHub then remains a one-time authorisation
+# per user rather than the recurring login.
+#
+# Only the browser surface is gated. The nginx role's vhost leaves
+# /proto.* (agents, gRPC) and /api/* (webhooks, token API) open, because
+# neither has a session and gating them breaks the agent and every build
+# trigger respectively.
+woodpecker_oauth2_proxy: true
+woodpecker_oauth2_listen: "127.0.0.1:4181"
+woodpecker_oidc_issuer: "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0PCp"
+woodpecker_oidc_client_id: ""
+# From vault or -e; never committed.
+woodpecker_oidc_client_secret: ""
+woodpecker_oauth2_cookie_secret: ""
+
+# ── the Slurm dispatcher ────────────────────────────────────────────
+#
+# Woodpecker has no Slurm backend and its official autoscaler drives
+# cloud VMs only, so agents are dispatched here instead: a cron job on
+# the head polls the queue and sbatches a one-shot agent per pending
+# workflow. Each agent runs `--single-workflow` inside an Apptainer
+# image, then exits with its allocation.
+woodpecker_dispatcher: true
+# The submitting user. Jobs are accounted to it, and pipeline steps run
+# as it, so it is deliberately a real cluster account rather than root.
+woodpecker_ci_user: wohlgemuth
+# On shared storage: compute nodes see beegfs, not the head's /usr/local.
+woodpecker_ci_dir: /home/wohlgemuth/woodpecker
+woodpecker_agent_version: "3.18.1"
+# Ceiling on concurrently dispatched agents. Slurm fair-share still
+# applies underneath; this stops a stuck queue filling the cluster.
+woodpecker_max_agents: 6
+woodpecker_ci_partition: compute
+woodpecker_ci_cpus: 24
+# Must exceed the longest workflow. A walltime that expires mid-build
+# kills the run with no useful error, and this cluster has lost a
+# long-running service to exactly that.
+woodpecker_ci_walltime: "02:00:00"
+# API token the dispatcher reads the queue with. Vault or -e; the agents
+# deliberately never receive it, only the shared agent secret.
+woodpecker_api_token: ""
+
+# Images trusted to receive netrc in a clone step. The upstream defaults
+# are registry-qualified; a bare name matches none of them and the step
+# silently runs untrusted.
+woodpecker_trusted_clone:
+  - docker.io/woodpeckerci/plugin-git:2.10.0
+  - docker.io/woodpeckerci/plugin-git
+  - quay.io/woodpeckerci/plugin-git
+  - bash
+# Longer than the Cognito cookie in front of the site, so Cognito is
+# always what expires first and GitHub is authorised once per person.
+woodpecker_session_expires: 720h
+# Forward-auth: trust the oauth2-proxy identity header so Cognito is the only
+# login and GitHub OAuth is never shown. OFF by default; requires the fork
+# that ships WOODPECKER_FORWARD_AUTH.
+woodpecker_forward_auth: false
+# Shared forge token the server uses for forge-backed operations (repo listing,
+# webhooks, statuses) on behalf of forward-auth users who have no personal
+# GitHub credential. Vault or -e; never committed. Only set when
+# woodpecker_forward_auth is true. Needs a scope at least as broad as cloning.
+woodpecker_forward_auth_forge_token: ""
+# Forge credential for cloning. Vault or -e; never committed. A
+# fine-grained token with contents:read on the built repositories is
+# enough, and is what this should be rather than a personal one.
+woodpecker_forge_token: ""
+
+# Maven settings handed to the CI agents, read from the CONTROL host.
+#
+# Holds Nexus credentials, so it is never committed here. Set to "" to
+# skip deploying it; wcmc then cannot resolve its dependencies.
+woodpecker_maven_settings_src: "~/.m2/settings.xml"

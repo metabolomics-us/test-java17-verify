@@ -1,0 +1,120 @@
+---
+- name: Refuse to converge without the CI secrets
+  ansible.builtin.assert:
+    that:
+      - woodpecker_github_client | length > 0
+      - woodpecker_github_secret | length > 0
+      - woodpecker_agent_secret | length > 0
+      - woodpecker_grpc_secret | length > 0
+    fail_msg: >-
+      Set woodpecker_github_client / woodpecker_github_secret /
+      woodpecker_agent_secret / woodpecker_grpc_secret (vault or -e). Converging with them empty would
+      rewrite the live env file with blanks and take CI down.
+
+- name: Forward-auth requires a shared forge token
+  ansible.builtin.assert:
+    that:
+      - woodpecker_forward_auth_forge_token | length > 0
+    fail_msg: >-
+      woodpecker_forward_auth is enabled but woodpecker_forward_auth_forge_token
+      is empty. Set it (vault or -e) or forward-auth users cannot do forge
+      operations. Disable woodpecker_forward_auth to skip.
+  when: woodpecker_forward_auth
+
+- name: Service account
+  ansible.builtin.user:
+    name: woodpecker
+    system: true
+    home: "{{ woodpecker_data_dir }}"
+    create_home: true
+    shell: /sbin/nologin
+
+- name: Install the server binary
+  ansible.builtin.unarchive:
+    src: "https://github.com/woodpecker-ci/woodpecker/releases/download/v{{ woodpecker_version }}/woodpecker-server_linux_amd64.tar.gz"
+    dest: /usr/local/bin
+    remote_src: true
+    mode: "0755"
+    creates: /usr/local/bin/woodpecker-server
+  notify: restart woodpecker-server
+
+- name: Config directory
+  ansible.builtin.file:
+    path: /etc/woodpecker
+    state: directory
+    mode: "0755"
+
+- name: Server environment
+  ansible.builtin.template:
+    src: server.env.j2
+    dest: /etc/woodpecker/server.env
+    owner: woodpecker
+    group: woodpecker
+    # Carries the OAuth secret and the agent-shared gRPC secret.
+    mode: "0600"
+  notify: restart woodpecker-server
+
+- name: systemd unit
+  ansible.builtin.template:
+    src: woodpecker-server.service.j2
+    dest: /etc/systemd/system/woodpecker-server.service
+    mode: "0644"
+  notify: restart woodpecker-server
+
+- name: Enable and start
+  ansible.builtin.systemd:
+    name: woodpecker-server
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# ── Cognito in front of the UI ──────────────────────────────────────
+
+- name: Refuse to converge the proxy without its secrets
+  ansible.builtin.assert:
+    that:
+      - woodpecker_oidc_client_id | length > 0
+      - woodpecker_oidc_client_secret | length > 0
+      - woodpecker_oauth2_cookie_secret | length > 0
+    fail_msg: >-
+      Set woodpecker_oidc_client_id / woodpecker_oidc_client_secret /
+      woodpecker_oauth2_cookie_secret (vault or -e). Converging with them
+      empty would rewrite the live env file with blanks and lock everyone
+      out of the CI UI.
+  when: woodpecker_oauth2_proxy
+
+- name: oauth2-proxy config directory
+  ansible.builtin.file:
+    path: /etc/oauth2-proxy
+    state: directory
+    mode: "0755"
+  when: woodpecker_oauth2_proxy
+
+- name: oauth2-proxy environment
+  ansible.builtin.template:
+    src: oauth2-proxy-ci.env.j2
+    dest: /etc/oauth2-proxy/ci.env
+    # Carries the Cognito client secret and the cookie key.
+    mode: "0600"
+  notify: restart oauth2-proxy-ci
+  when: woodpecker_oauth2_proxy
+
+- name: oauth2-proxy unit
+  ansible.builtin.template:
+    src: oauth2-proxy-ci.service.j2
+    dest: /etc/systemd/system/oauth2-proxy-ci.service
+    mode: "0644"
+  notify: restart oauth2-proxy-ci
+  when: woodpecker_oauth2_proxy
+
+- name: Enable and start oauth2-proxy
+  ansible.builtin.systemd:
+    name: oauth2-proxy-ci
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: woodpecker_oauth2_proxy
+
+- name: The Slurm dispatcher and everything the nodes need
+  ansible.builtin.include_tasks: dispatcher.yml
+  when: woodpecker_dispatcher

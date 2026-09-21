@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+[Unit]
+Description=oauth2-proxy (Cognito) for ci.metabolomics.us
+After=network-online.target
+[Service]
+EnvironmentFile=/etc/oauth2-proxy/ci.env
+ExecStart=/usr/local/bin/oauth2-proxy
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target

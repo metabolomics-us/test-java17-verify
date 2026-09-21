@@ -1,0 +1,186 @@
+Bootstrap: docker
+From: rust:1.91-bookworm
+
+%labels
+    Purpose  Woodpecker CI runner for the InferWeave repositories
+
+%help
+    Everything the pipelines actually reach for, in one image, derived
+    from what the suites probe for rather than guessed: rust with the
+    toolchain the repository PINS, node and npm (the schema-gen bindings
+    tests pack a tarball and skip without npm, which hides a real gate),
+    python3 with pytest, and the small tools the tests shell out to.
+
+    NOT here, deliberately: docker. Twenty-one call sites probe for it and
+    every one skips cleanly when absent, and a container runtime inside an
+    unprivileged Apptainer container is not worth pretending at.
+    nvidia-smi likewise: CI nodes have no GPU and the probes treat that as
+    "no card".
+
+%post
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    # git-lfs, for wcmc. Its .gitattributes puts *.json, *.txt, *.csv,
+    # *.mzML, *.abf and more in LFS, so a clone without it yields 130-byte
+    # pointer files where test fixtures should be. The failure is
+    # thoroughly disguised: a suite aborts with a JSON parse error,
+    #
+    #   Unrecognized token 'version'
+    #
+    # because Jackson is reading "version https://git-lfs.github.com/..."
+    # and no message anywhere says LFS.
+    apt-get install -y --no-install-recommends \
+        ca-certificates curl git git-lfs jq file pkg-config libssl-dev \
+        python3 python3-pip python3-venv \
+        procps coreutils util-linux xz-utils
+    # PEP 668 marks the system python externally managed; CI wants the
+    # tools on PATH rather than in a venv it must remember to activate.
+    pip3 install --no-cache-dir --break-system-packages pytest pyyaml requests
+
+    # THE TOOLCHAIN THE REPOSITORY PINS, baked in.
+    #
+    # rust-toolchain.toml pins 1.91.0 and this base ships 1.91.1, so the
+    # first cargo invocation tries to fetch the pinned one -- into
+    # /usr/local/rustup, which is READ-ONLY inside the container. The run
+    # then dies with "could not create temp file ...: Read-only file
+    # system", which says nothing about toolchains or pinning and points
+    # at the filesystem instead.
+    rustup toolchain install 1.91.0 --profile minimal
+    rustup component add rustfmt clippy --toolchain 1.91.0
+    rustup default 1.91.0
+
+    # Node from upstream, not apt. Debian bookworm ships 18, and
+    # Angular 21 (lc-binbase-scheduler) requires 20 or newer -- on 18 it
+    # fails during install with a message about the CLI rather than about
+    # the runtime under it.
+    curl -sSL https://nodejs.org/dist/v22.13.1/node-v22.13.1-linux-x64.tar.xz \
+        | tar -C /usr/local --strip-components=1 -xJ
+    node --version && npm --version
+
+    # Go, for the go-modules monorepo. From upstream rather than apt:
+    # bookworm ships 1.19 and the services there are far past it.
+    curl -sSL https://go.dev/dl/go1.25.1.linux-amd64.tar.gz \
+        | tar -C /usr/local -xz
+    ln -s /usr/local/go/bin/go /usr/local/bin/go
+    ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+
+    # A JDK and Maven, for wcmc.
+    #
+    # JDK 21, NOT Debian's default-jdk. bookworm's default is 17, and
+    # wcmc's maven-enforcer rejects it outright before a single test runs:
+    #
+    #   Rule 1: RequireJavaVersion failed ... Detected JDK
+    #   /usr/lib/jvm/java-17-openjdk-amd64 is version 17.0.20-1 which is
+    #   not in the allowed range [21,).
+    #
+    # From Adoptium rather than backports, pinned and checksummed, so the
+    # image does not silently change JDK under the build.
+    apt-get install -y --no-install-recommends maven
+    curl -sSLo /tmp/jdk21.tar.gz \
+        'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12.1%2B1/OpenJDK21U-jdk_x64_linux_hotspot_21.0.12.1_1.tar.gz'
+    echo 'ce79869e1307ed8ee1e2baa86a412b1eb5b75d10a01006d788a6f968bcfaee94  /tmp/jdk21.tar.gz' | sha256sum -c -
+    mkdir -p /usr/local/jdk21
+    tar -C /usr/local/jdk21 --strip-components=1 -xzf /tmp/jdk21.tar.gz
+    rm -f /tmp/jdk21.tar.gz
+    # Maven pulls default-jre-headless in as a dependency, so 17 is still
+    # on the box. JAVA_HOME in %environment is what decides, and these
+    # symlinks keep `java`/`javac` agreeing with it.
+    ln -sf /usr/local/jdk21/bin/java /usr/local/bin/java
+    ln -sf /usr/local/jdk21/bin/javac /usr/local/bin/javac
+
+    # PostgreSQL, as a BINARY rather than a container.
+    #
+    # For wcmc, whose tests take a database endpoint and do not care how
+    # it got there: initdb into a scratch directory, pg_ctl start, run the
+    # tests, pg_ctl stop. No container needed for that shape.
+    #
+    # go-modules does NOT use this. It starts and stops its own Postgres
+    # from inside the test process (go-utils/testdb drives `apptainer
+    # instance` directly), so handing it an external server is at best
+    # dead weight and at worst a port collision. See the apptainer block
+    # below, which is what that repository actually needs from us.
+    apt-get install -y --no-install-recommends postgresql postgresql-client
+    # initdb and pg_ctl live in a versioned directory that is not on PATH.
+    ln -s /usr/lib/postgresql/*/bin/initdb /usr/local/bin/initdb
+    ln -s /usr/lib/postgresql/*/bin/pg_ctl /usr/local/bin/pg_ctl
+    ln -s /usr/lib/postgresql/*/bin/postgres /usr/local/bin/postgres
+
+    # APPTAINER INSIDE THE IMAGE, so go-modules can nest.
+    #
+    # An earlier revision of this file asserted that nesting was "blocked
+    # regardless". That was never measured, and it is wrong: `unshare -Ur`
+    # succeeds inside this container on the compute nodes, which is the
+    # only thing unprivileged Apptainer actually requires.
+    #
+    # go-modules owns its test databases -- each integration package
+    # starts its own `apptainer instance` (go-utils/testdb) -- so without
+    # a nested runtime its suite cannot run here at all.
+    #
+    # The DEB, not the host binary. The hosts are Rocky 9 and this image
+    # is Debian; binding /usr/bin/apptainer in drags the whole el9 library
+    # chain behind it, and forcing that with LD_LIBRARY_PATH breaks the
+    # container's own glibc outright ("undefined symbol:
+    # __rtld_libc_freeres"). Measured, not feared.
+    #
+    # Unprivileged mode only: no apptainer-suid. It mounts SIFs through
+    # apptainer's bundled squashfuse/fuse2fs in a user namespace, which
+    # needs no privilege the agent does not already have.
+    apt-get install -y --no-install-recommends uidmap fuse2fs squashfuse fakeroot
+    curl -sSLo /tmp/apptainer.deb \
+        https://github.com/apptainer/apptainer/releases/download/v1.5.1/apptainer_1.5.1_amd64.deb
+    apt-get install -y --no-install-recommends /tmp/apptainer.deb
+    rm -f /tmp/apptainer.deb
+
+    # go-task and go-junit-report, both for go-modules.
+    #
+    # `task` because the repository's per-module build exceptions live in
+    # its Taskfile, not in our pipeline: go-notifications needs two
+    # explicit build outputs, go-statistics-health a nested-main
+    # workaround, go-db-migrate a 30m timeout. Re-deriving those here
+    # would mean rediscovering each one as a red build.
+    #
+    # go-junit-report because the repository's own CI script already pipes
+    # `go test -json` through it, and Woodpecker reads JUnit XML for the
+    # test-history view.
+    #
+    # `go install` rather than a release tarball: it resolves the version
+    # without us guessing an asset filename, and the toolchain is already
+    # here.
+    GOBIN=/usr/local/bin GOFLAGS= go install github.com/go-task/task/v3/cmd/task@v3.40.1
+    GOBIN=/usr/local/bin GOFLAGS= go install github.com/jstemmer/go-junit-report/v2@v2.1.0
+    rm -rf /root/go
+
+    apt-get clean && rm -rf /var/lib/apt/lists/*
+
+%environment
+    export CARGO_TERM_COLOR=never
+    export PYTHONDONTWRITEBYTECODE=1
+    # Maven reads JAVA_HOME in preference to whatever `java` resolves to,
+    # and wcmc's enforcer fails the build on anything below 21.
+    export JAVA_HOME=/usr/local/jdk21
+    export PATH=/usr/local/jdk21/bin:$PATH
+
+%test
+    set -eu
+    for t in cargo rustc rustfmt clippy-driver python3 pytest node npm git git-lfs jq curl go javac mvn initdb pg_ctl psql apptainer task go-junit-report; do
+        command -v "$t" >/dev/null || { echo "MISSING: $t"; exit 1; }
+    done
+    # The pinned toolchain must be resident, or every build dies trying to
+    # download it into a read-only filesystem.
+    rustup run 1.91.0 cargo --version
+    rustup run 1.91.0 rustfmt --version
+    cargo --version; python3 --version; node --version; npm --version
+    go version; mvn --version | head -1; initdb --version
+    # The VERSION, not merely the presence: wcmc's enforcer demands 21+,
+    # and Debian's default-jre-headless (17) arrives with maven.
+    java -version 2>&1 | head -1
+    java -version 2>&1 | grep -qE '\"2[1-9]|\"[3-9][0-9]' || { echo "MISSING: a JDK >= 21"; exit 1; }
+    mvn -version 2>&1 | grep -i 'java version' 
+    task --version; go-junit-report -version 2>&1 | head -1
+    # A version string only proves the binary unpacked. What go-modules
+    # needs is a USER NAMESPACE, so check for that instead -- it is the
+    # part the host can withhold.
+    apptainer --version
+    unshare -Ur true || { echo "MISSING: user namespaces (nested apptainer cannot work)"; exit 1; }
+    echo "all tools present"

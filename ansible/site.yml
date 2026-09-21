@@ -18,9 +18,16 @@
   tags: [head]
   roles:
     - { role: head, tags: [head] }
+    # Before the services behind it, so a vhost never points at a directory
+    # that does not exist yet.
+    - { role: nginx, tags: [nginx, web] }
     - { role: warewulf_image, tags: [image] }
     - { role: node_register, tags: [register] }
     - { role: monitoring, tags: [monitoring] }
+    # CI lives on the head because it is the only public address in the
+    # cluster and GitHub must reach it for webhooks. Builds run on agents
+    # elsewhere; this is the server only.
+    - { role: woodpecker, tags: [woodpecker, ci] }
 
 - name: Cluster users (head accounts + live Warewulf users overlay)
   hosts: head
