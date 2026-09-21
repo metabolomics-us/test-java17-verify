@@ -8,6 +8,7 @@ vault_slurmdbd_db_password: "CHANGE-ME-hex"      # openssl rand -hex 16
 vault_beegfs_conn_auth: "CHANGE-ME-64-hex-chars" # 32 random bytes: openssl rand -hex 32
 vault_grafana_admin_password: "CHANGE-ME"        # Grafana admin login (localhost/SSH-tunnel only)
 vault_prometheus_scrape_password: "CHANGE-ME-hex" # basic_auth for the infra/postgres scrape jobs
+vault_postgres_storage_password: "CHANGE-ME"     # grafana_ro login for the postgres-storage exporters
 vault_github_deploy_key_b64: "CHANGE-ME"         # base64 of the GitHub deploy private key:
                                                   #   ssh-keygen -t ed25519 -C "kvm-node-12 deploy" -f /tmp/gh_deploy -N ""
                                                   #   base64 -w0 /tmp/gh_deploy && echo

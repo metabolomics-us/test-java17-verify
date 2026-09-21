@@ -82,6 +82,22 @@ slurm_exporter_version: "0.20"
 grafana_port: 3000
 grafana_bind_addr: "127.0.0.1"   # nginx (grafana.metabolomics.us) + oauth2-proxy front it; must stay loopback
 
+# ---- Postgres storage / bloat / index observability ----
+# The stock postgres_exporter collectors expose nothing per-table or per-index (the
+# only size metric is pg_database_size_bytes). That gap let a 2 TB table appear in
+# ten days and a 355 GB index sit at 3 lifetime scans, both unnoticed. These run a
+# SECOND exporter here, emitting only the custom queries.
+postgres_exporter_version: "0.15.0"       # matches the instance already running on hazy
+postgres_storage_user: grafana_ro          # read-only, pg_monitor; see role tasks header
+# Objects below this size are not exported. carrot-prod has 835 tables / 5,113
+# indexes; exporting all of them is ~37,000 series for almost no signal, while a
+# 1 GiB floor keeps ~278 tables and ~545 indexes. Raise this under cardinality
+# pressure rather than removing the queries.
+pg_storage_min_bytes: 1073741824
+postgres_storage_targets:
+  - {name: hazy,   host: hazy.fiehnlab.ucdavis.edu,   port_db: 6432, dbname: 'carrot-prod', port: 9188}
+  - {name: radler, host: radler.fiehnlab.ucdavis.edu, port_db: 6432, dbname: 'carrot-prod', port: 9189}
+
 # ---- Slurm/hive version parity (see docs/superpowers/specs/
 # 2026-08-19-slurm-spack-version-parity-design.md and
 # docs/runbooks/slurm-spack-build-notes.md). Bumping this and re-running site.yml

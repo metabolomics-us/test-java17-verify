@@ -70,6 +70,48 @@ low-risk path (see git history / the storage-tier runbooks for the bundle-to-hea
 > (`ansible/roles/storage/tasks/main.yml`). If you deploy monitoring via a scoped play that omits the
 > storage role, open `9100/tcp` on the storage firewalld manually or run the storage role.
 
+## Postgres storage, bloat and index usage
+
+Dashboard: **Infrastructure → PostgreSQL — Storage, Bloat & Index Usage** (`postgres-storage`).
+
+The stock postgres_exporter collectors expose nothing below database level — the only size
+metric is `pg_database_size_bytes`. That blind spot is not theoretical: on carrot-prod a table
+went from 0 to 2 TB in ten days, and a 355 GB index sat at 3 lifetime scans (and a 228 GB one at
+zero), none of it visible anywhere. `pg_storage_table_*` and `pg_storage_index_*` close that gap.
+
+**The exporters run here, on the head node, not on the database hosts.** Ansible has no SSH to
+hazy as any user, so anything installed there would be hand-rolled and outside this repo — which
+is how hazy's existing exporter ended up in a personal home directory. These instances run with
+`--disable-default-metrics`, so they publish *only* the custom queries and never duplicate a
+series the `postgres` scrape job already collects. The `instance` label names the **database**
+host, so both jobs line up. If whiteale → hazy SSH is ever set up, folding the queries into
+hazy's own exporter is strictly better and `postgres_storage_exporter.yml` should go away.
+
+**Cardinality is bounded on purpose.** carrot-prod has 835 tables and 5,113 indexes; exporting
+all of them is ~37,000 series for almost no signal. `pg_storage_min_bytes` (default 1 GiB) keeps
+~278 tables and ~545 indexes. Under cardinality pressure raise the floor — do not drop the
+queries.
+
+### One-time database setup
+
+Each target needs a read-only login. This is **not** done by Ansible (the playbook has no
+database credentials of its own, and creating roles on a production database should be a
+deliberate act). Run once per host, then put the password in `vault_postgres_storage_password`:
+
+```sql
+CREATE ROLE grafana_ro LOGIN PASSWORD 'CHANGE-ME';
+GRANT pg_monitor TO grafana_ro;          -- pg_stat_*/pg_class visibility, nothing else
+```
+
+`pg_monitor` is sufficient: both queries only read `pg_class`, `pg_namespace`,
+`pg_stat_user_tables` and `pg_stat_user_indexes`. No table data is ever selected.
+
+### Reading the index panel
+
+Size against scans. A large index with a scan count near zero is disk and write amplification
+bought for nothing. Two caveats: scan counters reset when statistics are reset, and a genuinely
+new index has not had time to be used — check the table's age before concluding an index is dead.
+
 ## Not yet configured (follow-ups)
 
 - **Alerting:** no Alertmanager yet — dashboards only. Adding Alertmanager + a channel (email/Slack)

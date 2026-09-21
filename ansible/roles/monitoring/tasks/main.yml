@@ -5,5 +5,7 @@
   ansible.builtin.import_tasks: slurm_exporter.yml
 - name: Beegfs_textfile
   ansible.builtin.import_tasks: beegfs_textfile.yml
+- name: Postgres_storage_exporter
+  ansible.builtin.import_tasks: postgres_storage_exporter.yml
 - name: Grafana
   ansible.builtin.import_tasks: grafana.yml
