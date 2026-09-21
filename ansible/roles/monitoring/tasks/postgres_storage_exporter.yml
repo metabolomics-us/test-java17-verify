@@ -30,6 +30,11 @@
     owner: root
     group: root
     mode: "0755"
+  # --check cannot create the directory above, so unarchive would abort the whole
+  # play on a host that does not have it yet ("dest must be an existing dir") and
+  # hide every later diff -- including the prometheus.yml one that actually needs
+  # reviewing before a real run.
+  when: not ansible_check_mode
 
 - name: Storage/bloat/index queries
   ansible.builtin.template:
@@ -86,3 +91,6 @@
     state: started
   loop: "{{ postgres_storage_targets }}"
   loop_control: {label: "{{ item.name }}"}
+  # Same reason as the unarchive above: in check mode the unit template has not
+  # been written, so starting it fails and masks the rest of the run.
+  when: not ansible_check_mode
