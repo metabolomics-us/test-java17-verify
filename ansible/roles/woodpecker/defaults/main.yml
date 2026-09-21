@@ -87,6 +87,15 @@ woodpecker_trusted_clone:
 # Longer than the Cognito cookie in front of the site, so Cognito is
 # always what expires first and GitHub is authorised once per person.
 woodpecker_session_expires: 720h
+# Forward-auth: trust the oauth2-proxy identity header so Cognito is the only
+# login and GitHub OAuth is never shown. OFF by default; requires the fork
+# that ships WOODPECKER_FORWARD_AUTH.
+woodpecker_forward_auth: false
+# Shared forge token the server uses for forge-backed operations (repo listing,
+# webhooks, statuses) on behalf of forward-auth users who have no personal
+# GitHub credential. Vault or -e; never committed. Only set when
+# woodpecker_forward_auth is true. Needs a scope at least as broad as cloning.
+woodpecker_forward_auth_forge_token: ""
 # Forge credential for cloning. Vault or -e; never committed. A
 # fine-grained token with contents:read on the built repositories is
 # enough, and is what this should be rather than a personal one.

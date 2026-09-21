@@ -11,6 +11,16 @@
       woodpecker_agent_secret / woodpecker_grpc_secret (vault or -e). Converging with them empty would
       rewrite the live env file with blanks and take CI down.
 
+- name: Forward-auth requires a shared forge token
+  ansible.builtin.assert:
+    that:
+      - woodpecker_forward_auth_forge_token | length > 0
+    fail_msg: >-
+      woodpecker_forward_auth is enabled but woodpecker_forward_auth_forge_token
+      is empty. Set it (vault or -e) or forward-auth users cannot do forge
+      operations. Disable woodpecker_forward_auth to skip.
+  when: woodpecker_forward_auth
+
 - name: Service account
   ansible.builtin.user:
     name: woodpecker
