@@ -30,6 +30,8 @@ export CARGO_HOME=/tmp/woodpecker-cache/cargo
 mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME"
 
 export WOODPECKER_SERVER WOODPECKER_AGENT_SECRET WOODPECKER_HEALTHCHECK
+# Reaches the steps, which are child processes of this agent.
+export GITHUB_TOKEN
 export WOODPECKER_GRPC_SECURE=true
 export WOODPECKER_GRPC_VERIFY=true
 export WOODPECKER_BACKEND=local
@@ -49,6 +51,30 @@ export WOODPECKER_AGENT_LABELS="${IW_CI_LABELS:-platform=linux/amd64}"
 # concurrent agents overwriting one another's ~/.netrc on shared beegfs.
 export HOME=/tmp/woodpecker-home-${SLURM_JOB_ID:-0}
 mkdir -p "$HOME"
+
+# The forge credential as a SYSTEM git config, bound into the container.
+#
+# Woodpecker builds a clean environment for every step AND gives each one
+# its own HOME, so neither an exported variable nor ~/.netrc in the job's
+# home is visible to a step. /etc/gitconfig is: git reads it whatever the
+# environment and whatever HOME happens to be, and apptainer can bind a
+# file over it even though the image is read-only.
+#
+# Both files live in this job's private directory and die with the
+# allocation, so the credential is never written anywhere shared.
+GIT_CRED_DIR="$HOME/gitcred"
+mkdir -p "$GIT_CRED_DIR"
+umask 077
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+    printf 'https://x-access-token:%s@github.com\n' "$GITHUB_TOKEN" \
+        > "$GIT_CRED_DIR/credentials"
+    cat > "$GIT_CRED_DIR/gitconfig" <<'GITCFG'
+[credential]
+	helper = store --file=/etc/woodpecker-git-credentials
+GITCFG
+    chmod 600 "$GIT_CRED_DIR/credentials"
+    chmod 644 "$GIT_CRED_DIR/gitconfig"
+fi
 
 cd "$(mktemp -d /tmp/woodpecker-work-XXXXXX)"
 
@@ -72,6 +98,8 @@ if [ -n "${IW_CI_IMAGE:-}" ] && [ -f "$IW_CI_IMAGE" ]; then
         --env-file "$D/agent.env" \
         --bind /tmp:/tmp \
         --bind "$D" \
+        --bind "$GIT_CRED_DIR/gitconfig:/etc/gitconfig" \
+        --bind "$GIT_CRED_DIR/credentials:/etc/woodpecker-git-credentials" \
         "$IW_CI_IMAGE" "$D/bin/woodpecker-agent"
 else
     exec "$D/bin/woodpecker-agent"

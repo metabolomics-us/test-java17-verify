@@ -5,22 +5,17 @@ From: rust:1.91-bookworm
     Purpose  Woodpecker CI runner for the InferWeave repositories
 
 %help
-    Everything the pipelines actually reach for, in one image.
-    Derived from what the suites probe for rather than guessed:
-    rust (pinned 1.91 to match rust-toolchain.toml, with rustfmt and
-    clippy), node and npm (the schema-gen bindings tests pack a tarball
-    and skip without npm, which silently hides a real gate), python3 with
-    pytest for the Python repositories, and the small shell tools the
-    tests shell out to.
+    Everything the pipelines actually reach for, in one image, derived
+    from what the suites probe for rather than guessed: rust with the
+    toolchain the repository PINS, node and npm (the schema-gen bindings
+    tests pack a tarball and skip without npm, which hides a real gate),
+    python3 with pytest, and the small tools the tests shell out to.
 
     NOT here, deliberately: docker. Twenty-one call sites probe for it and
-    every one skips cleanly when it is absent, and a container runtime
-    inside an unprivileged Apptainer container is not something to
-    pretend at. Those tests skip, which is their designed behaviour.
-
-    nvidia-smi is likewise absent: CI nodes have no GPU, the probes
-    already treat that as "no card", and the GPU paths are exercised on
-    hardware elsewhere.
+    every one skips cleanly when absent, and a container runtime inside an
+    unprivileged Apptainer container is not worth pretending at.
+    nvidia-smi likewise: CI nodes have no GPU and the probes treat that as
+    "no card".
 
 %post
     set -eu
@@ -31,10 +26,22 @@ From: rust:1.91-bookworm
         python3 python3-pip python3-venv \
         nodejs npm \
         procps coreutils util-linux
-    # PEP 668 marks the system python as externally managed; CI wants the
-    # tools on PATH rather than in a venv it has to remember to activate.
+    # PEP 668 marks the system python externally managed; CI wants the
+    # tools on PATH rather than in a venv it must remember to activate.
     pip3 install --no-cache-dir --break-system-packages pytest pyyaml requests
-    rustup component add rustfmt clippy
+
+    # THE TOOLCHAIN THE REPOSITORY PINS, baked in.
+    #
+    # rust-toolchain.toml pins 1.91.0 and this base ships 1.91.1, so the
+    # first cargo invocation tries to fetch the pinned one -- into
+    # /usr/local/rustup, which is READ-ONLY inside the container. The run
+    # then dies with "could not create temp file ...: Read-only file
+    # system", which says nothing about toolchains or pinning and points
+    # at the filesystem instead.
+    rustup toolchain install 1.91.0 --profile minimal
+    rustup component add rustfmt clippy --toolchain 1.91.0
+    rustup default 1.91.0
+
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
 %environment
@@ -46,5 +53,9 @@ From: rust:1.91-bookworm
     for t in cargo rustc rustfmt clippy-driver python3 pytest node npm git jq curl; do
         command -v "$t" >/dev/null || { echo "MISSING: $t"; exit 1; }
     done
+    # The pinned toolchain must be resident, or every build dies trying to
+    # download it into a read-only filesystem.
+    rustup run 1.91.0 cargo --version
+    rustup run 1.91.0 rustfmt --version
     cargo --version; python3 --version; node --version; npm --version
     echo "all tools present"

@@ -75,3 +75,19 @@ woodpecker_ci_walltime: "02:00:00"
 # API token the dispatcher reads the queue with. Vault or -e; the agents
 # deliberately never receive it, only the shared agent secret.
 woodpecker_api_token: ""
+
+# Images trusted to receive netrc in a clone step. The upstream defaults
+# are registry-qualified; a bare name matches none of them and the step
+# silently runs untrusted.
+woodpecker_trusted_clone:
+  - docker.io/woodpeckerci/plugin-git:2.10.0
+  - docker.io/woodpeckerci/plugin-git
+  - quay.io/woodpeckerci/plugin-git
+  - bash
+# Longer than the Cognito cookie in front of the site, so Cognito is
+# always what expires first and GitHub is authorised once per person.
+woodpecker_session_expires: 720h
+# Forge credential for cloning. Vault or -e; never committed. A
+# fine-grained token with contents:read on the built repositories is
+# enough, and is what this should be rather than a personal one.
+woodpecker_forge_token: ""

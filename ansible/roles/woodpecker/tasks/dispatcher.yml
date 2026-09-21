@@ -10,8 +10,10 @@
     that:
       - woodpecker_api_token | length > 0
       - woodpecker_agent_secret | length > 0
+      - woodpecker_forge_token | length > 0
     fail_msg: >-
-      Set woodpecker_api_token and woodpecker_agent_secret (vault or -e).
+      Set woodpecker_api_token, woodpecker_agent_secret and
+      woodpecker_forge_token (vault or -e).
       Converging with them empty leaves a dispatcher that cannot read the
       queue and agents that cannot authenticate.
 
