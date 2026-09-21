@@ -1,5 +1,17 @@
 Bootstrap: docker
-From: rust:1.91-bookworm
+# Trixie, not bookworm: llm-review (the metabolomics review pipeline) needs
+# a LibreOffice build that matches ITS PRODUCTION -- the Debian trixie apt
+# 25.2. The TDF EL9 RPM 25.8 that llm-review's old prefix tarball carried
+# crashes with a clean exit 81 on every fresh-profile first run (llm-review
+# issue #103); the trixie apt build does not, and production has run it on
+# a throwaway profile for every conversion without a single failure.
+#
+# Fleet impact, stated plainly: base python moves 3.11 -> 3.13, glibc
+# 2.36 -> 2.41, postgres 15 -> 17 for every repository running in this
+# image. Measured 2026-09-21: the llm-review backend suite (118 tests)
+# passes in the trixie image, and go/rust/node/jdk toolchains are
+# version-pinned below and unaffected by the base.
+From: rust:1.91-trixie
 
 %labels
     Purpose  Woodpecker CI runner for the InferWeave repositories
@@ -35,6 +47,20 @@ From: rust:1.91-bookworm
         rsync openssh-client \
         python3 python3-pip python3-venv \
         procps coreutils util-linux xz-utils
+
+    # LibreOffice + poppler, for llm-review's PPTX/DOCX/PDF pipeline.
+    # The EXACT package set the llm-review production SIF
+    # (review.metabolomics.us) runs: same build means CI renders what
+    # users see, and this build does not crash on a fresh profile
+    # (llm-review issue #103). fonts-dejavu + fonts-opensymbol match
+    # production's font set.
+    apt-get install -y --no-install-recommends \
+        libreoffice-base-core libreoffice-common libreoffice-core \
+        libreoffice-draw libreoffice-impress libreoffice-writer \
+        libreoffice-style-colibre \
+        libreoffice-uiconfig-common libreoffice-uiconfig-draw \
+        libreoffice-uiconfig-impress libreoffice-uiconfig-writer \
+        poppler-utils fonts-dejavu fonts-opensymbol
     # PEP 668 marks the system python externally managed; CI wants the
     # tools on PATH rather than in a venv it must remember to activate.
     pip3 install --no-cache-dir --break-system-packages pytest pyyaml requests
@@ -51,7 +77,7 @@ From: rust:1.91-bookworm
     rustup component add rustfmt clippy --toolchain 1.91.0
     rustup default 1.91.0
 
-    # Node from upstream, not apt. Debian bookworm ships 18, and
+    # Node from upstream, not apt. Debian trixie ships 20, and
     # Angular 21 (lc-binbase-scheduler) requires 20 or newer -- on 18 it
     # fails during install with a message about the CLI rather than about
     # the runtime under it.
@@ -68,8 +94,10 @@ From: rust:1.91-bookworm
 
     # A JDK and Maven, for wcmc.
     #
-    # JDK 21, NOT Debian's default-jdk. bookworm's default is 17, and
-    # wcmc's maven-enforcer rejects it outright before a single test runs:
+    # JDK 21, pinned: trixie's default-jdk is 21 too, but pinning keeps the
+    # image from silently changing JDK when the base moves. wcmc's
+    # maven-enforcer rejects anything below 21 outright before a single
+    # test runs:
     #
     #   Rule 1: RequireJavaVersion failed ... Detected JDK
     #   /usr/lib/jvm/java-17-openjdk-amd64 is version 17.0.20-1 which is
@@ -128,8 +156,10 @@ From: rust:1.91-bookworm
     # apptainer's bundled squashfuse/fuse2fs in a user namespace, which
     # needs no privilege the agent does not already have.
     apt-get install -y --no-install-recommends uidmap fuse2fs squashfuse fakeroot
+    # The -trixie+ build: the generic deb is built for bookworm and its
+    # libfuse3-3 dependency does not exist on trixie (libfuse3-4).
     curl -sSLo /tmp/apptainer.deb \
-        https://github.com/apptainer/apptainer/releases/download/v1.5.1/apptainer_1.5.1_amd64.deb
+        https://github.com/apptainer/apptainer/releases/download/v1.5.1/apptainer_1.5.1-trixie+_amd64.deb
     apt-get install -y --no-install-recommends /tmp/apptainer.deb
     rm -f /tmp/apptainer.deb
 
@@ -164,7 +194,7 @@ From: rust:1.91-bookworm
 
 %test
     set -eu
-    for t in cargo rustc rustfmt clippy-driver python3 pytest node npm git git-lfs jq curl go javac mvn initdb pg_ctl psql apptainer task go-junit-report rsync ssh; do
+    for t in cargo rustc rustfmt clippy-driver python3 pytest node npm git git-lfs jq curl go javac mvn initdb pg_ctl psql apptainer task go-junit-report rsync ssh soffice pdftotext pdfinfo pdftoppm; do
         command -v "$t" >/dev/null || { echo "MISSING: $t"; exit 1; }
     done
     # The pinned toolchain must be resident, or every build dies trying to
