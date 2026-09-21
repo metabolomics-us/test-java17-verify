@@ -32,6 +32,7 @@ From: rust:1.91-bookworm
     # and no message anywhere says LFS.
     apt-get install -y --no-install-recommends \
         ca-certificates curl git git-lfs jq file pkg-config libssl-dev \
+        rsync openssh-client \
         python3 python3-pip python3-venv \
         procps coreutils util-linux xz-utils
     # PEP 668 marks the system python externally managed; CI wants the
@@ -163,7 +164,7 @@ From: rust:1.91-bookworm
 
 %test
     set -eu
-    for t in cargo rustc rustfmt clippy-driver python3 pytest node npm git git-lfs jq curl go javac mvn initdb pg_ctl psql apptainer task go-junit-report; do
+    for t in cargo rustc rustfmt clippy-driver python3 pytest node npm git git-lfs jq curl go javac mvn initdb pg_ctl psql apptainer task go-junit-report rsync ssh; do
         command -v "$t" >/dev/null || { echo "MISSING: $t"; exit 1; }
     done
     # The pinned toolchain must be resident, or every build dies trying to
