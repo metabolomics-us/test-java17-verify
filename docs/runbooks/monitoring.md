@@ -79,13 +79,20 @@ metric is `pg_database_size_bytes`. That blind spot is not theoretical: on carro
 went from 0 to 2 TB in ten days, and a 355 GB index sat at 3 lifetime scans (and a 228 GB one at
 zero), none of it visible anywhere. `pg_storage_table_*` and `pg_storage_index_*` close that gap.
 
-**The exporters run here, on the head node, not on the database hosts.** Ansible has no SSH to
-hazy as any user, so anything installed there would be hand-rolled and outside this repo — which
-is how hazy's existing exporter ended up in a personal home directory. These instances run with
-`--disable-default-metrics`, so they publish *only* the custom queries and never duplicate a
-series the `postgres` scrape job already collects. The `instance` label names the **database**
-host, so both jobs line up. If whiteale → hazy SSH is ever set up, folding the queries into
-hazy's own exporter is strictly better and `postgres_storage_exporter.yml` should go away.
+**The exporters run here, on the head node, not on the database hosts — by design.** This
+repo's Ansible is scoped to the cluster: whiteale and its nodes. The database hosts (hazy,
+radler) are scrape and query targets, never managed hosts, and they should not be added to the
+inventory. Do not "fix" this later by moving the exporter onto hazy; pulling the metrics over
+the network from a host this repo already owns *is* the design.
+
+These instances run with `--disable-default-metrics`, so they publish *only* the custom queries
+and never duplicate a series the `postgres` scrape job already collects. The `instance` label
+names the **database** host, so both jobs line up.
+
+The trade-off worth remembering: the exporter is remote from its database, so a network or
+pgbouncer problem surfaces as *missing metrics* rather than as a down target. If a panel goes
+blank, check `systemctl status postgres-storage-exporter@<host>` and its journal before
+suspecting the database.
 
 **Cardinality is bounded on purpose.** carrot-prod has 835 tables and 5,113 indexes; exporting
 all of them is ~37,000 series for almost no signal. `pg_storage_min_bytes` (default 1 GiB) keeps

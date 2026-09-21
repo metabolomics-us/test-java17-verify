@@ -3,13 +3,17 @@
 # bloat / index-usage queries (--disable-default-metrics), pointed at the database
 # hosts over the network.
 #
-# Why here and not on hazy, where the database is: Ansible cannot reach hazy. The
-# control node has no SSH to it as any user (verified 2026-09-21), so anything
-# installed there would be hand-rolled and outside this repo -- which is exactly how
-# hazy's existing exporter ended up living in a personal home directory. Running the
-# exporter on a host this repo already manages keeps it reviewable and reproducible.
-# If whiteale -> hazy SSH is ever set up, folding these queries into hazy's own
-# exporter is strictly better and this file should go away.
+# Why here and not on hazy, where the database is: **this repo's Ansible is scoped to
+# the cluster -- whiteale and its nodes -- and deliberately does not manage the
+# database hosts.** hazy is a scrape target and a query target, never a managed host.
+# That is the intended boundary, not a limitation to route around: do not add hazy to
+# the inventory, and do not "improve" this by moving the exporter onto hazy once some
+# SSH path exists. Pulling the metrics over the network from a host this repo already
+# owns is the design.
+#
+# The consequence to keep in mind is that the exporter is remote from its database,
+# so a network or pgbouncer problem shows up here as missing metrics rather than as a
+# down target.
 #
 # --disable-default-metrics means this instance emits nothing that hazy's exporter
 # already publishes, so the two do not duplicate a single series.
