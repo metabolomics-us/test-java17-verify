@@ -27,10 +27,33 @@ sed 's/__PORT__/29090/' prometheus.yml > prometheus.runtime.yml
 curl -X POST http://<node>:29090/-/reload
 ```
 
-The metrics reach `grafana.metabolomics.us` through the existing hive federation via
-fry — see the `hive-federation` job in `templates/prometheus.yml.j2`, whose `match[]`
-must list both the `lcb-slurm` job and the `lcb_.*` name prefix or the series are
-dropped at the federation endpoint.
+The metrics reach `grafana.metabolomics.us` by **push**: hive's Prometheus
+`remote_write`s them to `https://grafana.metabolomics.us/hive-remote-write`
+(see below). Its `write_relabel_configs` keep-filter must list both the
+`lcb-slurm` job and the `lcb_.*` name prefix or the series are never sent.
 
 The expected-daemon inventory in the exporter mirrors `carrot-health`'s
 `DefaultProductionInventory` and is kept in step by hand.
+
+## remote_write to whiteale (replaces the fry federation tunnel)
+
+Until 2026-09-21 whiteale scraped hive through fry: fry held an SSH tunnel to
+hive's Prometheus and re-resolved it every few seconds, which made ~100 SSH
+attempts an hour whenever hive refused them and helped trip the Slurm gateway's
+rate limit. Now hive pushes instead.
+
+```bash
+L=/quobyte/metabolomicsgrp/it/llm
+install -d -m 0700 $L/monitoring/secrets
+# the value of vault_hive_remote_write_token on whiteale:
+#   sudo ansible-vault view /root/cluster/ansible/group_vars/all/vault.yml | grep hive_remote_write
+( umask 077; printf %s "$TOKEN" > $L/monitoring/secrets/remote-write-token )
+cat remote_write.yml >> $L/monitoring/prometheus.yml      # once
+sed 's/__PORT__/29090/' $L/monitoring/prometheus.yml > $L/monitoring/prometheus.runtime.yml
+curl -X POST http://<node>:29090/-/reload
+```
+
+Verify from hive: `curl -s http://<node>:29090/api/v1/query?query=prometheus_remote_storage_samples_total`
+climbing, and `prometheus_remote_storage_samples_failed_total` flat. From
+whiteale: `up{job="iw-slurm"}` has fresh samples. A 401 in hive's log means the
+token file does not match the vault.

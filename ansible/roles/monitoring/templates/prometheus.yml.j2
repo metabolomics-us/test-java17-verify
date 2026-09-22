@@ -86,18 +86,15 @@ scrape_configs:
       - targets: ['fry.fiehnlab.ucdavis.edu:443']
         labels: {instance: 'inferweave-gateway-fry', gateway_id: 'fry-edge', gateway_role: 'edge'}
 
-# InferWeave GPU history recording rules; source: gateway deploy/grafana
-  - job_name: hive-federation
-    honor_labels: true
-    scheme: https
-    metrics_path: /iw-hive-federate
-    tls_config:
-      insecure_skip_verify: true
-    params:
-      match[]:
-      - '{job=~"iw-gateway|iw-workers|iw-slurm|lcb-slurm",__name__=~"iw_.*|lcb_.*|inferweave_admission_.*|llamacpp:.*|up"}'
+  # MCP standalone server (mcp.metabolomics.us) per-tool call volume, latency,
+  # and errors -- see the go-assistant-mcp telemetry work (2026-09-21).
+  - job_name: mcp
     static_configs:
-    - targets:
-      - fry.fiehnlab.ucdavis.edu:443
+      - targets: ['127.0.0.1:8080']
+        labels: {instance: 'mcp.metabolomics.us', service: 'mcp-standalone'}
+  # hive is no longer scraped from here: its Prometheus pushes via remote_write
+  # to /hive-remote-write (see roles/monitoring/files/hive/remote_write.yml).
+
+# InferWeave GPU history recording rules; source: gateway deploy/grafana
 rule_files:
   - /etc/prometheus/iw-gpu-recording-rules.yml

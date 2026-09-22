@@ -17,3 +17,7 @@ nginx_packages: [nginx]
 # was captured into files/conf.d first and verified byte for byte; turning
 # it on before that would have deleted four production vhosts.
 nginx_conf_d_purge: true
+
+# Bearer token hive's Prometheus presents on /hive-remote-write (grafana vhost).
+# The same value goes in $L/monitoring/secrets/remote-write-token on hive.
+nginx_hive_remote_write_token: "{{ vault_hive_remote_write_token | default('') }}"
