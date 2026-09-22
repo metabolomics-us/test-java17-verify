@@ -28,6 +28,9 @@
     # cluster and GitHub must reach it for webhooks. Builds run on agents
     # elsewhere; this is the server only.
     - { role: woodpecker, tags: [woodpecker, ci] }
+    # Woodpecker's deploy hook for flasheic.metabolomics.us: a forced-command
+    # account, so CI can ask for a deploy of main's tip and nothing else.
+    - { role: flasheic_deploy, tags: [flasheic_deploy, ci] }
 
 - name: Cluster users (head accounts + live Warewulf users overlay)
   hosts: head
