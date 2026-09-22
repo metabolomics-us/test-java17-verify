@@ -42,6 +42,17 @@ hive's Prometheus and re-resolved it every few seconds, which made ~100 SSH
 attempts an hour whenever hive refused them and helped trip the Slurm gateway's
 rate limit. Now hive pushes instead.
 
+**Apply with one command from bender** (it has `gw@hive` access and sudo on whiteale):
+
+```bash
+bash ansible/roles/monitoring/files/hive/apply-remote-write.sh --check   # read-only
+bash ansible/roles/monitoring/files/hive/apply-remote-write.sh
+```
+
+It reads the token from the vault, then does everything below in **one** ssh
+session to hive (never retrying, because hive rate-limits SSH), and reports samples
+sent and failed. The manual equivalent:
+
 ```bash
 L=/quobyte/metabolomicsgrp/it/llm
 install -d -m 0700 $L/monitoring/secrets
