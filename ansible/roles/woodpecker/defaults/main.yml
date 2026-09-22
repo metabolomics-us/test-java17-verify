@@ -73,11 +73,10 @@ woodpecker_agent_version: "3.18.1"
 # hand-edited 10.)
 woodpecker_max_agents: 24
 woodpecker_ci_partition: compute
-woodpecker_ci_cpus: 24
-# Must exceed the longest workflow. A walltime that expires mid-build
-# kills the run with no useful error, and this cluster has lost a
-# long-running service to exactly that.
-woodpecker_ci_walltime: "02:00:00"
+# Agent CPUs, memory and walltime are NOT variables: they live in
+# files/cluster/ci-agent.sbatch, which is copied, not templated. Change
+# them there. (A woodpecker_ci_cpus: 24 / woodpecker_ci_walltime: 02:00
+# pair sat here feeding nothing while the real values were 8 and 4h.)
 # API token the dispatcher reads the queue with. Vault or -e; the agents
 # deliberately never receive it, only the shared agent secret.
 woodpecker_api_token: ""
