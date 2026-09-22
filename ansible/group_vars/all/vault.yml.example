@@ -29,14 +29,14 @@ vault_hive_remote_write_token: "CHANGE-ME-64-hex"   # hive Prometheus remote_wri
 # asserted non-empty before converging). They were missing from this example
 # until 2026-09-22, which is how a vault rebuild first learned of them the hard
 # way -- keep this list in step with roles/woodpecker/defaults/main.yml.
-woodpecker_agent_secret: "CHANGE-ME-64-hex"      # agents present this; openssl rand -hex 32
-woodpecker_grpc_secret: "CHANGE-ME-64-hex"       # signs the JWTs issued after that
+woodpecker_agent_secret: "CHANGE-ME"             # 64 hex chars: openssl rand -hex 32
+woodpecker_grpc_secret: "CHANGE-ME"              # 64 hex chars; signs the JWTs issued after that
 woodpecker_github_client: "CHANGE-ME"            # GitHub OAuth app client id
 woodpecker_github_secret: "CHANGE-ME"            # GitHub OAuth app client secret
 woodpecker_api_token: "CHANGE-ME"                # admin API token the dispatcher reads the queue with
 woodpecker_forge_token: "CHANGE-ME"              # GitHub PAT the agents clone with
 woodpecker_oidc_client_id: "CHANGE-ME"           # Cognito app client (oauth2-proxy)
 woodpecker_oidc_client_secret: "CHANGE-ME"
-woodpecker_oauth2_cookie_secret: "CHANGE-ME-32-hex"  # must decode to 16/24/32 BYTES
+woodpecker_oauth2_cookie_secret: "CHANGE-ME"     # 32 hex chars; must decode to 16/24/32 BYTES
 # Only when woodpecker_forward_auth is true (it is false here):
 # woodpecker_forward_auth_forge_token: "CHANGE-ME"
