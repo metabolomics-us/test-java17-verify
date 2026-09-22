@@ -68,3 +68,33 @@ Verify from hive: `curl -s http://<node>:29090/api/v1/query?query=prometheus_rem
 climbing, and `prometheus_remote_storage_samples_failed_total` flat. From
 whiteale: `up{job="iw-slurm"}` has fresh samples. A 401 in hive's log means the
 token file does not match the vault.
+
+## prometheus.sbatch + slurm-handoff.sh (the fleet Prometheus job)
+
+Both live in `$L/monitoring/bin/` on hive; these copies are the source (manual
+copy, like everything here). `prometheus.sbatch` runs the fleet Prometheus plus
+its exporters for 168 h. **It hands itself off:** `#SBATCH --signal=B:USR1@1800`
+warns the batch shell 30 min before the limit, and `slurm-handoff.sh` queues a
+successor with `--dependency=afterany:<this job>`, so the next one starts only
+after this one has released the TSDB. Before this, the job simply TIMEOUTed and
+monitoring stayed dark (job 23318265, 2026-09-21).
+
+- The successor is queued only if no `iw-prometheus` job is already pending,
+  and at most once per job. A command-line `--dependency` would replace an
+  `#SBATCH` singleton, so the check is explicit.
+- At startup a predecessor still in COMPLETING is waited out (up to 3 min)
+  instead of being treated as a duplicate. The old check refused and exited,
+  which would have ended the chain on its first handoff.
+- `scancel` does not trigger a handoff (TERM, not USR1). To stop the chain,
+  cancel the pending successor as well:
+  `squeue -u gw -n iw-prometheus` shows both.
+- The handoff logs `handoff: queued successor job N` in `logs/prometheus-<job>.log`.
+
+Tested on hive 2026-09-22 with a throwaway 10-min job: USR1 arrived on
+schedule, the successor was queued at once and started 2 s after its
+predecessor ended, and the chain stopped where told. A 4-min job with a 2-min
+margin got NO warning: hive enforced that limit about 3 min late. That is why
+the margin is 30 min.
+
+A change to `prometheus.sbatch` takes effect only for jobs submitted after it:
+Slurm runs a copy of the script taken at submit time.
