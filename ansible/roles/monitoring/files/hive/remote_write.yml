@@ -1,0 +1,21 @@
+# Append to $L/monitoring/prometheus.yml on hive (top level, beside
+# scrape_configs), then regenerate prometheus.runtime.yml and reload -- see
+# README.md. hive's Prometheus then PUSHES to whiteale; nothing polls hive and
+# nothing needs SSH, so this cannot feed the Slurm gateway's rate limit.
+#
+# Outbound HTTPS only, the same direction hive's gateway already uses to reach
+# fry. If whiteale is unreachable the WAL keeps ~2h and catches up afterwards.
+remote_write:
+  - name: whiteale
+    url: https://grafana.metabolomics.us/hive-remote-write
+    authorization:
+      type: Bearer
+      # Same value as vault_hive_remote_write_token on whiteale. Mode 0600.
+      credentials_file: /quobyte/metabolomicsgrp/it/llm/monitoring/secrets/remote-write-token
+    # Exactly what the old fry federation's match[] selected, so dashboards
+    # and whiteale's recording rules see the same series as before.
+    write_relabel_configs:
+      - source_labels: [job, __name__]
+        separator: ";"
+        regex: "(iw-gateway|iw-workers|iw-slurm|lcb-slurm);(iw_.*|lcb_.*|inferweave_admission_.*|llamacpp:.*|up)"
+        action: keep

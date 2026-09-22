@@ -26,14 +26,16 @@
 # ExecStart must stay one line; systemd's own backslash continuation would inject
 # unwanted leading whitespace into the value.
 # yamllint disable rule:line-length
-- name: Prometheus ExecStart override (retention, localhost bind, paths)
+# --web.enable-remote-write-receiver: hive's Prometheus pushes its series here
+# through nginx's /hive-remote-write (token-checked); the listener stays loopback.
+- name: Prometheus ExecStart override (retention, localhost bind, paths, remote-write receiver)
   ansible.builtin.copy:
     dest: /etc/systemd/system/prometheus.service.d/override.conf
     mode: "0644"
     content: |
       [Service]
       ExecStart=
-      ExecStart=/usr/bin/prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path={{ prometheus_tsdb_path }} --storage.tsdb.retention.time={{ prometheus_retention }} --web.listen-address=127.0.0.1:{{ prometheus_port }} --web.console.templates=/etc/prometheus/consoles --web.console.libraries=/etc/prometheus/console_libraries
+      ExecStart=/usr/bin/prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path={{ prometheus_tsdb_path }} --storage.tsdb.retention.time={{ prometheus_retention }} --web.listen-address=127.0.0.1:{{ prometheus_port }} --web.enable-remote-write-receiver --web.console.templates=/etc/prometheus/consoles --web.console.libraries=/etc/prometheus/console_libraries
   notify: Restart prometheus
 # yamllint enable rule:line-length
 

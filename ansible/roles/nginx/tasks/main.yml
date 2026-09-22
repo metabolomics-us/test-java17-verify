@@ -47,6 +47,40 @@
   when: nginx_conf_d_purge
   notify: reload nginx
 
+# Secrets a vhost includes. Kept OUT of conf.d so the purge above never sees
+# them and nginx never loads them on their own; readable by root only, since
+# the nginx master (root) reads includes at load time.
+- name: Require the hive remote-write token
+  ansible.builtin.assert:
+    that: nginx_hive_remote_write_token | length >= 32
+    fail_msg: >-
+      vault_hive_remote_write_token is missing or short. Add one to
+      group_vars/all/vault.yml (openssl rand -hex 32); without it the
+      grafana vhost's include does not exist and nginx -t fails.
+    quiet: true
+
+- name: Private include directory
+  ansible.builtin.file:
+    path: /etc/nginx/private
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: hive remote-write bearer check
+  ansible.builtin.copy:
+    dest: /etc/nginx/private/hive-remote-write-auth.inc
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      # Rendered by the nginx role from vault_hive_remote_write_token.
+      if ($http_authorization != "Bearer {{ nginx_hive_remote_write_token }}") {
+          return 401;
+      }
+  no_log: true
+  notify: reload nginx
+
 # A bad vhost only fails at reload, by which point the handler has already
 # been queued and the next play carries on. Validating here means a broken
 # template stops the converge instead of the web tier.
