@@ -1,6 +1,17 @@
 ---
+# Asked first, like the nginx role: `dnf` fails on ANY repo it cannot refresh
+# (whiteale's beegfs repo currently does not resolve), and an unrelated broken
+# repo must not stop config management for packages that are already there.
+- name: Check whether prometheus is already installed
+  ansible.builtin.command: rpm -q prometheus
+  register: prometheus_present
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
 - name: Prometheus package
   ansible.builtin.dnf: { name: prometheus, state: present }
+  when: prometheus_present.rc != 0
 
 - name: Prometheus systemd drop-in dir
   ansible.builtin.file:
