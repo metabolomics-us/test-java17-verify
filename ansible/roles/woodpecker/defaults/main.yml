@@ -65,7 +65,13 @@ woodpecker_ci_dir: /home/wohlgemuth/woodpecker
 woodpecker_agent_version: "3.18.1"
 # Ceiling on concurrently dispatched agents. Slurm fair-share still
 # applies underneath; this stops a stuck queue filling the cluster.
-woodpecker_max_agents: 6
+#
+# 24 is the cluster: eight compute nodes x three 8-CPU/18G agents each.
+# Dispatch is already bounded by pending work, so the cap only bites on a
+# genuine backlog, and then CI should be able to use the whole cluster --
+# Slurm queues whatever does not fit. (Was 6; the head carried a
+# hand-edited 10.)
+woodpecker_max_agents: 24
 woodpecker_ci_partition: compute
 woodpecker_ci_cpus: 24
 # Must exceed the longest workflow. A walltime that expires mid-build

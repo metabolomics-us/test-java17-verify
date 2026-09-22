@@ -12,6 +12,18 @@
 # own in-flight jobs -- queued AND running -- is what makes the decision
 # idempotent across ticks. Without it, a cron running every minute
 # launches a fresh agent every minute for one stuck build.
+#
+# BUT AN IN-FLIGHT AGENT IS ONLY SPARE CAPACITY UNTIL IT CLAIMS A WORKFLOW.
+# Subtracting every in-flight job from pending treated agents already busy
+# with a build as if they were still waiting for one, so once a few builds
+# were running, new work sat pending until one of them FINISHED:
+#
+#   pending=1 inflight=4 -- nothing to dispatch        (x20 minutes)
+#
+# with the queue reporting running_count=4 -- all four agents busy -- and
+# the cluster half idle. 442 ticks of the log looked like that. An agent
+# is one-shot (MAX_WORKFLOWS=1, single-workflow), so the spare ones are
+# the in-flight jobs minus the workflows the queue says are running.
 set -euo pipefail
 
 . /etc/woodpecker/dispatch.env
@@ -31,24 +43,32 @@ queue=$(curl -sS --max-time 15 -H "Authorization: Bearer $WOODPECKER_TOKEN" \
     exit 0
 }
 
-pending=$(printf '%s' "$queue" | python3 -c 'import json,sys; print(json.load(sys.stdin)["stats"]["pending_count"])' 2>/dev/null || echo 0)
+read -r pending running < <(printf '%s' "$queue" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)["stats"]
+print(s["pending_count"], s["running_count"])' 2>/dev/null || echo "0 0")
 
 # Our own jobs, queued or running. -h drops the header, -n matches the
 # exact name this script submits under.
 inflight=$(squeue -h -u "$USER" -n "$JOB_NAME" 2>/dev/null | wc -l | tr -d ' ')
 
-want=$(( pending - inflight ))
+# Agents that have not claimed a workflow yet: still queued in Slurm, or
+# started and waiting for work. Each will take one pending workflow.
+idle=$(( inflight - running ))
+(( idle < 0 )) && idle=0
+
+want=$(( pending - idle ))
 (( want < 0 )) && want=0
 room=$(( MAX_AGENTS - inflight ))
 (( room < 0 )) && room=0
 (( want > room )) && want=$room
 
 if (( want == 0 )); then
-    log "pending=$pending inflight=$inflight — nothing to dispatch"
+    log "pending=$pending running=$running inflight=$inflight idle=$idle — nothing to dispatch"
     exit 0
 fi
 
-log "pending=$pending inflight=$inflight — dispatching $want agent(s)"
+log "pending=$pending running=$running inflight=$inflight idle=$idle — dispatching $want agent(s)"
 for _ in $(seq 1 "$want"); do
     if id=$(sbatch --parsable "$SBATCH_FILE" 2>&1); then
         log "  submitted job $id"
