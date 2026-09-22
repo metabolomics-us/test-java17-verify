@@ -47,6 +47,7 @@
     - { src: build-image.sh, dest: build-image.sh, mode: "0755" }
     - { src: ci.def, dest: images/ci.def, mode: "0644" }
     - { src: prewarm-testdb-images.sh, dest: prewarm-testdb-images.sh, mode: "0755" }
+    - { src: prewarm-lfs.sh, dest: prewarm-lfs.sh, mode: "0755" }
     - { src: README.md, dest: README.md, mode: "0644" }
 
 # The shared Apptainer cache.
@@ -62,6 +63,24 @@
 # an image reference does. Run prewarm-testdb-images.sh ON THE HEAD after
 # changing one. The head has its own public address and is not behind the
 # compute NAT, which is why it can still pull when the nodes cannot.
+# The shared Git LFS object store.
+#
+# wcmc keeps 3.48 GB of test fixtures in LFS. Fetching that per build is
+# untenable, and fetching a subset means any suite touching an unfetched
+# file aborts on a pointer -- reported as "Unable to load a Suite class"
+# or a Jackson "Unrecognized token 'version'", neither of which names LFS.
+#
+# Objects are content-addressed, so one store backs every checkout: CI
+# sets lfs.storage here and downloads nothing. Populate it by running
+# prewarm-lfs.sh INSIDE the CI image (the head has no git-lfs).
+- name: Shared Git LFS object store
+  ansible.builtin.file:
+    path: "{{ woodpecker_ci_dir }}/lfs-cache"
+    state: directory
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    mode: "0755"
+
 - name: Shared Apptainer cache directory
   ansible.builtin.file:
     path: "{{ woodpecker_ci_dir }}/apptainer-cache"
