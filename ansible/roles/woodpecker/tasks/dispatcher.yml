@@ -35,20 +35,95 @@
     mode: "0755"
     creates: "{{ woodpecker_ci_dir }}/bin/woodpecker-agent"
 
-- name: Job script, image definition and notes
-  ansible.builtin.copy:
-    src: "cluster/{{ item.src }}"
-    dest: "{{ woodpecker_ci_dir }}/{{ item.dest }}"
+# The dispatcher, agent job script, CI image definition and pipeline step
+# scripts live in metabolomics-us/woodpecker-slurm, which hive clones too.
+# Cloned with a READ-ONLY deploy key of its own: the head's default key
+# is a deploy key for an unrelated repo, and the user's ~/.gitconfig
+# rewrites HTTPS to SSH anyway. The key is generated here; registering it
+# on GitHub is a one-time manual step (gh repo deploy-key add).
+- name: Deploy key for the woodpecker-slurm clone
+  become_user: "{{ woodpecker_ci_user }}"
+  ansible.builtin.command:
+    cmd: >-
+      ssh-keygen -q -t ed25519 -N ""
+      -C "whiteale-head woodpecker-slurm read-only"
+      -f /home/{{ woodpecker_ci_user }}/.ssh/woodpecker-slurm_deploy
+    creates: "/home/{{ woodpecker_ci_user }}/.ssh/woodpecker-slurm_deploy"
+
+# The key must be registered on GitHub as a read-only deploy key before
+# this can clone, and nothing here can do that for you. On a rebuilt head
+# the clone therefore fails -- and since this is `hosts: head`, a bare
+# failure would drop the host from every later play. So catch it and print
+# the public key with the command to register it.
+- name: woodpecker-slurm clone
+  block:
+    - name: Clone woodpecker-slurm
+      become_user: "{{ woodpecker_ci_user }}"
+      ansible.builtin.git:
+        repo: git@github.com:metabolomics-us/woodpecker-slurm.git
+        dest: "{{ woodpecker_ci_dir }}/runner"
+        version: "{{ woodpecker_slurm_version }}"
+        key_file: "/home/{{ woodpecker_ci_user }}/.ssh/woodpecker-slurm_deploy"
+        accept_newhostkey: true
+  rescue:
+    - name: Read the deploy key to show the operator
+      ansible.builtin.slurp:
+        src: "/home/{{ woodpecker_ci_user }}/.ssh/woodpecker-slurm_deploy.pub"
+      register: woodpecker_deploy_pub
+      failed_when: false
+
+    - name: Say how to register it
+      ansible.builtin.fail:
+        msg: >-
+          Cloning metabolomics-us/woodpecker-slurm failed. If this is a new
+          or rebuilt head, register this head's key as a READ-ONLY deploy
+          key and converge again:
+          gh repo deploy-key add - -R metabolomics-us/woodpecker-slurm
+          -t "whiteale head (read-only)" <<< '{{
+          (woodpecker_deploy_pub.content | b64decode | trim)
+          if woodpecker_deploy_pub.content is defined else "(no key at ~/.ssh/woodpecker-slurm_deploy.pub)" }}'
+
+# The cron entry and the image build below name paths INSIDE the clone. If
+# upstream moves them, converge would still succeed and cron would then
+# fail once a minute into a redirected log -- no mail, no alert, and CI
+# silently stops dispatching. Fail here instead.
+- name: The clone provides what this role points cron at
+  ansible.builtin.stat:
+    path: "{{ woodpecker_ci_dir }}/runner/{{ item }}"
+  register: woodpecker_runner_paths
+  loop:
+    - bin/wpci-dispatch
+    - clusters/whiteale.env
+    - scripts/install.sh
+    - image/build-image.sh
+
+- name: Refuse to converge against a clone that moved them
+  ansible.builtin.assert:
+    that: woodpecker_runner_paths.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: >-
+      woodpecker-slurm ({{ woodpecker_slurm_version }}) is missing:
+      {{ woodpecker_runner_paths.results | rejectattr('stat.exists')
+         | map(attribute='item') | join(', ') }}.
+      Fix the path here and in that repo, or pin a version that has them.
+
+# Where the dispatcher publishes the state hive reads (nginx serves it at
+# /ci-state/whiteale.json). Owned by the CI user: cron writes it, nginx
+# only reads it.
+- name: Directory for the published dispatcher state
+  ansible.builtin.file:
+    path: /opt/woodpecker-ci/state
+    state: directory
     owner: "{{ woodpecker_ci_user }}"
     group: "{{ woodpecker_ci_user }}"
-    mode: "{{ item.mode }}"
-  loop:
-    - { src: ci-agent.sbatch, dest: ci-agent.sbatch, mode: "0755" }
-    - { src: build-image.sh, dest: build-image.sh, mode: "0755" }
-    - { src: ci.def, dest: images/ci.def, mode: "0644" }
-    - { src: prewarm-testdb-images.sh, dest: prewarm-testdb-images.sh, mode: "0755" }
-    - { src: prewarm-lfs.sh, dest: prewarm-lfs.sh, mode: "0755" }
-    - { src: README.md, dest: README.md, mode: "0644" }
+    mode: "0755"
+
+# Idempotent: creates data dirs and points <data>/ci-steps at the clone,
+# which pipelines call by absolute path.
+- name: Lay out the CI data directory around the clone
+  become_user: "{{ woodpecker_ci_user }}"
+  ansible.builtin.command:
+    cmd: "{{ woodpecker_ci_dir }}/runner/scripts/install.sh {{ woodpecker_ci_dir }}/runner/clusters/whiteale.env"
+  changed_when: false
 
 # The shared Apptainer cache.
 #
@@ -60,7 +135,7 @@
 #   TOOMANYREQUESTS: You have reached your unauthenticated pull rate limit
 #
 # Pre-warming is not automatic: it costs bandwidth and only changes when
-# an image reference does. Run prewarm-testdb-images.sh ON THE HEAD after
+# an image reference does. Run runner/scripts/prewarm-testdb-images.sh ON THE HEAD after
 # changing one. The head has its own public address and is not behind the
 # compute NAT, which is why it can still pull when the nodes cannot.
 # The shared Git LFS object store.
@@ -72,7 +147,7 @@
 #
 # Objects are content-addressed, so one store backs every checkout: CI
 # sets lfs.storage here and downloads nothing. Populate it by running
-# prewarm-lfs.sh INSIDE the CI image (the head has no git-lfs).
+# runner/scripts/prewarm-lfs.sh INSIDE the CI image (the head has no git-lfs).
 - name: Shared Git LFS object store
   ansible.builtin.file:
     path: "{{ woodpecker_ci_dir }}/lfs-cache"
@@ -130,21 +205,22 @@
     # Group-readable: cron runs as the submitting user, not as root.
     mode: "0640"
 
-- name: The dispatcher
-  ansible.builtin.copy:
-    src: woodpecker-dispatch
-    dest: /usr/local/bin/woodpecker-dispatch
-    mode: "0755"
-
 - name: Dispatch on a schedule
   ansible.builtin.cron:
     name: woodpecker-dispatch
     user: "{{ woodpecker_ci_user }}"
     minute: "*"
     # Idempotent by construction: it counts its own queued and running
-    # jobs before submitting, so a tick that overlaps a build does
-    # nothing rather than launching a duplicate agent.
-    job: "/usr/local/bin/woodpecker-dispatch >> {{ woodpecker_ci_dir }}/logs/dispatch.log 2>&1"
+    # jobs before submitting. ONE entry only -- two dispatchers on one
+    # tick both see the same pending work and double-submit. The entry on
+    # the head in 2026-09 was written by hand (no "#Ansible:" marker), so
+    # the first converge must be preceded by deleting that line.
+    job: "{{ woodpecker_ci_dir }}/runner/bin/wpci-dispatch {{ woodpecker_ci_dir }}/runner/clusters/whiteale.env >> {{ woodpecker_ci_dir }}/logs/dispatch.log 2>&1"
+
+- name: Retire the pre-repo dispatcher
+  ansible.builtin.file:
+    path: /usr/local/bin/woodpecker-dispatch
+    state: absent
 
 - name: Note whether the CI image has been built
   ansible.builtin.stat:
@@ -157,5 +233,5 @@
       No ci.sif yet. Build it ON A COMPUTE NODE, not the head -- the head
       has too little free space and apptainer fails there with "Bug in
       orderer", which reads like a squashfs defect and is really no room:
-      sbatch --partition={{ woodpecker_ci_partition }} {{ woodpecker_ci_dir }}/build-image.sh
+      sbatch --partition={{ woodpecker_ci_partition }} {{ woodpecker_ci_dir }}/runner/image/build-image.sh
   when: not woodpecker_ci_image.stat.exists

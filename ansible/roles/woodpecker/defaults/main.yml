@@ -63,20 +63,13 @@ woodpecker_ci_user: wohlgemuth
 # On shared storage: compute nodes see beegfs, not the head's /usr/local.
 woodpecker_ci_dir: /home/wohlgemuth/woodpecker
 woodpecker_agent_version: "3.18.1"
-# Ceiling on concurrently dispatched agents. Slurm fair-share still
-# applies underneath; this stops a stuck queue filling the cluster.
-#
-# 24 is the cluster: eight compute nodes x three 8-CPU/18G agents each.
-# Dispatch is already bounded by pending work, so the cap only bites on a
-# genuine backlog, and then CI should be able to use the whole cluster --
-# Slurm queues whatever does not fit. (Was 6; the head carried a
-# hand-edited 10.)
-woodpecker_max_agents: 24
+# The woodpecker-slurm commit the head runs. PINNED, not `main`: agent pool
+# size, CPUs, memory, walltime and the concurrency cap moved into that
+# repo's clusters/whiteale.env, so a floating ref would let a fleet-sizing
+# change reach production with no diff here. Bump it deliberately, and say
+# in the commit what changed upstream.
+woodpecker_slurm_version: 2990a5d147e34866a32bb15b8de88bf8cfb623d5
 woodpecker_ci_partition: compute
-# Agent CPUs, memory and walltime are NOT variables: they live in
-# files/cluster/ci-agent.sbatch, which is copied, not templated. Change
-# them there. (A woodpecker_ci_cpus: 24 / woodpecker_ci_walltime: 02:00
-# pair sat here feeding nothing while the real values were 8 and 4h.)
 # API token the dispatcher reads the queue with. Vault or -e; the agents
 # deliberately never receive it, only the shared agent secret.
 woodpecker_api_token: ""
