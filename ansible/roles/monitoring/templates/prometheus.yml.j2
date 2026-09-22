@@ -86,6 +86,12 @@ scrape_configs:
       - targets: ['fry.fiehnlab.ucdavis.edu:443']
         labels: {instance: 'inferweave-gateway-fry', gateway_id: 'fry-edge', gateway_role: 'edge'}
 
+  # MCP standalone server (mcp.metabolomics.us) per-tool call volume, latency,
+  # and errors -- see the go-assistant-mcp telemetry work (2026-09-21).
+  - job_name: mcp
+    static_configs:
+      - targets: ['127.0.0.1:8080']
+        labels: {instance: 'mcp.metabolomics.us', service: 'mcp-standalone'}
   # hive is no longer scraped from here: its Prometheus pushes via remote_write
   # to /hive-remote-write (see roles/monitoring/files/hive/remote_write.yml).
 
