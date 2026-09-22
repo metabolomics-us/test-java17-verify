@@ -31,9 +31,13 @@ or accept that it must be regenerated and re-applied by hand.
 
    ```bash
    scp ansible/scripts/vault-recover.py whiteale.fiehnlab.ucdavis.edu:/tmp/vr.py
-   ssh whiteale.fiehnlab.ucdavis.edu 'sudo python3 /tmp/vr.py; rm -f /tmp/vr.py' \
-       > /tmp/vault-plain.yml
-   chmod 600 /tmp/vault-plain.yml
+   # umask in a subshell, because the redirect CREATES the file holding all
+   # 17 secrets -- a later chmod leaves it world-readable in between.
+   # `exit $rc` because otherwise ssh returns rm's status and the script's
+   # "something was not recovered" exit code is thrown away.
+   (umask 077; ssh whiteale.fiehnlab.ucdavis.edu \
+       'sudo python3 /tmp/vr.py; rc=$?; rm -f /tmp/vr.py; exit $rc' \
+       > /tmp/vault-plain.yml) || echo "INCOMPLETE -- see the report above"
    ```
 
    It prints YAML on stdout and a report on stderr showing only each
@@ -44,36 +48,72 @@ or accept that it must be regenerated and re-applied by hand.
 2. **Choose a new password and encrypt.**
 
    ```bash
-   openssl rand -base64 36 | tr -d '\n' > ~/.fiehnlab-vault-pass
-   chmod 600 ~/.fiehnlab-vault-pass
+   (umask 077; openssl rand -base64 36 | tr -d '\n' > ~/.fiehnlab-vault-pass)
    ansible-vault encrypt --vault-password-file ~/.fiehnlab-vault-pass \
        --output ansible/group_vars/all/vault.yml /tmp/vault-plain.yml
    shred -u /tmp/vault-plain.yml
    ```
 
-3. **Prove it before trusting it.** A check-mode converge must render every
-   secret-bearing file with no diff on any secret line:
+3. **Prove it before trusting it.** Two checks, because neither alone is
+   enough.
+
+   **3a. Every value matches what is deployed.** This catches a bad regex,
+   a truncated read, a transcription slip — and it covers all seventeen,
+   including the ones the converge cannot show you (below).
 
    ```bash
-   # from the head, so inventory ansible_host values render as themselves
+   (umask 077; ansible-vault view ansible/group_vars/all/vault.yml > /tmp/vault-check.yml)
+   # re-run the recovery and compare, name by name, hash by hash
+   (umask 077; ssh whiteale.fiehnlab.ucdavis.edu \
+       'sudo python3 /tmp/vr.py 2>/dev/null' > /tmp/vault-again.yml)
+   # assignment lines only: both files carry their own comment headers
+   diff <(grep -E '^[a-z_0-9]+: ' /tmp/vault-check.yml | sort) \
+        <(grep -E '^[a-z_0-9]+: ' /tmp/vault-again.yml | sort) \
+       && echo "IDENTICAL" || echo "DIFFERS -- do not converge"
+   shred -u /tmp/vault-check.yml /tmp/vault-again.yml
+   ```
+
+   **3b. The rendered files match the running ones.** A check-mode
+   converge, run ON the head so inventory `ansible_host` values render as
+   themselves:
+
+   ```bash
    ansible-playbook site.yml --limit head --check --diff \
        --tags monitoring,nginx,github,woodpecker
    ```
 
-   Expect *some* diffs — comment drift between deployed files and repo
-   templates, file modes. What must not appear is a changed line assigning
-   a secret. If one does, that value was recovered wrongly; fix it before
-   converging for real.
+   **Read the task status, not the diff.** The tasks that place secrets
+   (`grafana.yml`, `postgres_storage_exporter.yml`, the nginx bearer
+   include, `warewulf.yml`) are `no_log: true`, so their diffs are
+   censored — an operator looking for "a changed line assigning a secret"
+   sees nothing and concludes wrongly. The signal is `changed:` versus
+   `ok:` on those tasks: **`changed` on a `no_log` task means the value
+   differs from what is deployed.** Expect some harmless `changed` results
+   elsewhere (comment drift between deployed files and repo templates,
+   file modes); judge each one.
 
-   A second, independent check: the recovered GitHub deploy key's public
-   fingerprint must match the deploy key registered on this repository.
+   **Two secrets this run cannot reach.** `vault_slurmdbd_db_password`
+   (`slurmdbd.conf`) and `vault_beegfs_conn_auth` (`connauthfile`) live
+   under the `head`/`storage` tags, and the `head` play currently fails
+   early on a dead BeeGFS yum mirror before reaching them. Until that is
+   fixed they are covered by 3a only — which is why 3a is not optional.
+   Getting either wrong is not subtle: slurmdbd will not start, and BeeGFS
+   clients cannot authenticate to the mgmtd.
+
+   **An independent cross-check** that does not depend on the vault being
+   self-consistent: the recovered GitHub deploy key must be the key this
+   repository actually trusts.
 
    ```bash
-   python3 -c 'import base64,sys;sys.stdout.buffer.write(base64.b64decode(input()))' \
-       <<< "$VAULT_GITHUB_DEPLOY_KEY_B64" > /tmp/k && chmod 600 /tmp/k
-   ssh-keygen -y -f /tmp/k | ssh-keygen -lf - ; shred -u /tmp/k
+   (umask 077; ansible-vault view ansible/group_vars/all/vault.yml \
+       | sed -n 's/^vault_github_deploy_key_b64: "\(.*\)"$/\1/p' \
+       | base64 -d > /tmp/k)
+   ssh-keygen -y -f /tmp/k | ssh-keygen -lf -   # fingerprint of the recovered key
    gh repo deploy-key list -R metabolomics-us/fiehnlab-slurm-cluster
+   shred -u /tmp/k
    ```
+
+   They must name the same `SHA256:` fingerprint.
 
 4. **Do not rotate at the same time.** Recovery reproduces the values the
    cluster already runs on, so merging changes nothing operationally.

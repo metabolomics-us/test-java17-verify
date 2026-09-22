@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Rebuild group_vars/all/vault.yml by reading the secrets back off a live host.
 
-    # on the head (needs root to read the files the secrets live in):
-    sudo python3 vault-recover.py > /tmp/vault-plain.yml
+    # on the head (needs root to read the files the secrets live in).
+    # The subshell umask matters: without it the file holding all 17
+    # secrets is created world-readable and only chmod-ed afterwards.
+    (umask 077; sudo python3 vault-recover.py > /tmp/vault-plain.yml)
 
     # then, on the control host:
     ansible-vault encrypt --vault-password-file ~/.fiehnlab-vault-pass \
@@ -32,6 +34,7 @@ import hashlib
 import json
 import re
 import sys
+import urllib.parse
 
 # (variable, path, how to pull the value out of that file's bytes)
 #
@@ -39,25 +42,31 @@ import sys
 # names are NOT vault_-prefixed -- the role reads them directly, which is
 # how they were nearly missed during the 2026-09 rebuild.
 def _line(key):
-    return lambda b: (lambda m: m.group(1).decode().strip() if m else None)(
+    return lambda b: (lambda m: m.group(1).decode("utf-8", "replace").strip() if m else None)(
         re.search(rb"(?m)^%s\s*=\s*(.*)$" % re.escape(key.encode()), b))
 
 def _quoted(pattern):
-    return lambda b: (lambda m: m.group(1).decode() if m else None)(re.search(pattern, b))
+    return lambda b: (lambda m: m.group(1).decode("utf-8", "replace") if m else None)(re.search(pattern, b))
 
 def _b64(b):
     return base64.b64encode(b).decode()
 
 def _whole(b):
-    return b.decode().strip()
+    return b.decode("utf-8", "replace").strip()
 
 SOURCES = [
     ("vault_slurmdbd_db_password",        "/etc/slurm/slurmdbd.conf",        _line("StoragePass")),
     ("vault_beegfs_conn_auth",            "/etc/beegfs/connauthfile",        _whole),
     ("vault_grafana_admin_password",      "/etc/grafana/grafana.ini",        _quoted(rb"(?m)^\s*admin_password\s*=\s*(.*)$")),
     ("vault_prometheus_scrape_password",  "/etc/prometheus/prometheus.yml",  _quoted(rb"password:\s*'([^']+)'")),
+    # The DSN is rendered through Jinja's `urlencode`, so what is stored is
+    # percent-escaped. Decoding is not cosmetic: today's alphanumeric
+    # password survives a round trip, but one containing @ : % + & = , ;
+    # or a space would be re-encoded on the next converge and the exporter
+    # would fail to authenticate.
     ("vault_postgres_storage_password",   "/etc/prometheus/postgres-storage-exporter-*.env",
-                                          _quoted(rb"DATA_SOURCE_NAME=postgresql://[^:]+:([^@]+)@")),
+                                          lambda b: (lambda m: urllib.parse.unquote(m.group(1).decode()) if m else None)(
+                                              re.search(rb"DATA_SOURCE_NAME=postgresql://[^:]+:([^@]+)@", b))),
     ("vault_github_deploy_key_b64",       "/root/.ssh/github_deploy",        _b64),
     ("vault_cluster_ssh_private_key_b64", "/root/.ssh/cluster",              _b64),
     ("vault_hive_remote_write_token",     "/etc/nginx/private/hive-remote-write-auth.inc",
@@ -78,13 +87,16 @@ SOURCES = [
 
 
 def read(path):
+    """First READABLE match, not merely the first match: one unreadable
+    exporter env must not hide a readable sibling."""
+    why = path
     for p in sorted(glob.glob(path)) or [path]:
         try:
             with open(p, "rb") as f:
                 return f.read(), p
         except OSError as e:
-            return None, "%s (%s)" % (p, e.__class__.__name__)
-    return None, path
+            why = "%s (%s)" % (p, e.__class__.__name__)
+    return None, why
 
 
 def main():
