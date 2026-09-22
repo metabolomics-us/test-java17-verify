@@ -59,6 +59,17 @@
     key_file: "/home/{{ woodpecker_ci_user }}/.ssh/woodpecker-slurm_deploy"
     accept_newhostkey: true
 
+# Where the dispatcher publishes the state hive reads (nginx serves it at
+# /ci-state/whiteale.json). Owned by the CI user: cron writes it, nginx
+# only reads it.
+- name: Directory for the published dispatcher state
+  ansible.builtin.file:
+    path: /opt/woodpecker-ci/state
+    state: directory
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    mode: "0755"
+
 # Idempotent: creates data dirs and points <data>/ci-steps at the clone,
 # which pipelines call by absolute path.
 - name: Lay out the CI data directory around the clone
