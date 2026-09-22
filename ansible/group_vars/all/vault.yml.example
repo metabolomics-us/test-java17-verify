@@ -1,6 +1,14 @@
 ---
 # Encrypted twin lives at group_vars/all/vault.yml (ansible-vault,
-# password file: ~/.fiehnlab-vault-pass — for a second admin: ask Diego).
+# password file: ~/.fiehnlab-vault-pass).
+#
+# KEEP THE PASSWORD IN THE TEAM PASSWORD MANAGER, not only in that file.
+# The original vault was encrypted with a password that left with a past
+# employee, so nothing in this repository could be converged until the
+# vault was rebuilt on 2026-09-22 by reading every value back out of the
+# running head. That recovery worked only because each secret was also
+# present in plaintext on the live system; a value that exists ONLY in the
+# vault would simply have been lost.
 # From the ansible/ directory:
 #   ansible-vault create group_vars/all/vault.yml
 # Rotate vault password: ansible-vault rekey group_vars/all/vault.yml
@@ -14,3 +22,20 @@ vault_github_deploy_key_b64: "CHANGE-ME"         # base64 of the GitHub deploy p
                                                   #   base64 -w0 /tmp/gh_deploy && echo
                                                   # Then add /tmp/gh_deploy.pub as a deploy key on the GitHub repo.
 vault_hive_remote_write_token: "CHANGE-ME-64-hex"   # hive Prometheus remote_write bearer: openssl rand -hex 32
+
+# The Woodpecker CI secrets live in the same vault but are NOT vault_-prefixed:
+# the role reads these names directly (defaults are "" and every one of them is
+# asserted non-empty before converging). They were missing from this example
+# until 2026-09-22, which is how a vault rebuild first learned of them the hard
+# way -- keep this list in step with roles/woodpecker/defaults/main.yml.
+woodpecker_agent_secret: "CHANGE-ME-64-hex"      # agents present this; openssl rand -hex 32
+woodpecker_grpc_secret: "CHANGE-ME-64-hex"       # signs the JWTs issued after that
+woodpecker_github_client: "CHANGE-ME"            # GitHub OAuth app client id
+woodpecker_github_secret: "CHANGE-ME"            # GitHub OAuth app client secret
+woodpecker_api_token: "CHANGE-ME"                # admin API token the dispatcher reads the queue with
+woodpecker_forge_token: "CHANGE-ME"              # GitHub PAT the agents clone with
+woodpecker_oidc_client_id: "CHANGE-ME"           # Cognito app client (oauth2-proxy)
+woodpecker_oidc_client_secret: "CHANGE-ME"
+woodpecker_oauth2_cookie_secret: "CHANGE-ME-32-hex"  # must decode to 16/24/32 BYTES
+# Only when woodpecker_forward_auth is true (it is false here):
+# woodpecker_forward_auth_forge_token: "CHANGE-ME"
