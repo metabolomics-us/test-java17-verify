@@ -63,10 +63,12 @@ woodpecker_ci_user: wohlgemuth
 # On shared storage: compute nodes see beegfs, not the head's /usr/local.
 woodpecker_ci_dir: /home/wohlgemuth/woodpecker
 woodpecker_agent_version: "3.18.1"
-# The woodpecker-slurm ref the head runs. Agent pool sizes, CPUs, memory,
-# walltime and the concurrency cap are in its clusters/whiteale.env, not
-# here.
-woodpecker_slurm_version: main
+# The woodpecker-slurm commit the head runs. PINNED, not `main`: agent pool
+# size, CPUs, memory, walltime and the concurrency cap moved into that
+# repo's clusters/whiteale.env, so a floating ref would let a fleet-sizing
+# change reach production with no diff here. Bump it deliberately, and say
+# in the commit what changed upstream.
+woodpecker_slurm_version: 2990a5d147e34866a32bb15b8de88bf8cfb623d5
 woodpecker_ci_partition: compute
 # API token the dispatcher reads the queue with. Vault or -e; the agents
 # deliberately never receive it, only the shared agent secret.

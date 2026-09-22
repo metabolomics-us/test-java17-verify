@@ -50,14 +50,61 @@
       -f /home/{{ woodpecker_ci_user }}/.ssh/woodpecker-slurm_deploy
     creates: "/home/{{ woodpecker_ci_user }}/.ssh/woodpecker-slurm_deploy"
 
+# The key must be registered on GitHub as a read-only deploy key before
+# this can clone, and nothing here can do that for you. On a rebuilt head
+# the clone therefore fails -- and since this is `hosts: head`, a bare
+# failure would drop the host from every later play. So catch it and print
+# the public key with the command to register it.
 - name: woodpecker-slurm clone
-  become_user: "{{ woodpecker_ci_user }}"
-  ansible.builtin.git:
-    repo: git@github.com:metabolomics-us/woodpecker-slurm.git
-    dest: "{{ woodpecker_ci_dir }}/runner"
-    version: "{{ woodpecker_slurm_version }}"
-    key_file: "/home/{{ woodpecker_ci_user }}/.ssh/woodpecker-slurm_deploy"
-    accept_newhostkey: true
+  block:
+    - name: Clone woodpecker-slurm
+      become_user: "{{ woodpecker_ci_user }}"
+      ansible.builtin.git:
+        repo: git@github.com:metabolomics-us/woodpecker-slurm.git
+        dest: "{{ woodpecker_ci_dir }}/runner"
+        version: "{{ woodpecker_slurm_version }}"
+        key_file: "/home/{{ woodpecker_ci_user }}/.ssh/woodpecker-slurm_deploy"
+        accept_newhostkey: true
+  rescue:
+    - name: Read the deploy key to show the operator
+      ansible.builtin.slurp:
+        src: "/home/{{ woodpecker_ci_user }}/.ssh/woodpecker-slurm_deploy.pub"
+      register: woodpecker_deploy_pub
+      failed_when: false
+
+    - name: Say how to register it
+      ansible.builtin.fail:
+        msg: >-
+          Cloning metabolomics-us/woodpecker-slurm failed. If this is a new
+          or rebuilt head, register this head's key as a READ-ONLY deploy
+          key and converge again:
+          gh repo deploy-key add - -R metabolomics-us/woodpecker-slurm
+          -t "whiteale head (read-only)" <<< '{{
+          (woodpecker_deploy_pub.content | b64decode | trim)
+          if woodpecker_deploy_pub.content is defined else "(no key at ~/.ssh/woodpecker-slurm_deploy.pub)" }}'
+
+# The cron entry and the image build below name paths INSIDE the clone. If
+# upstream moves them, converge would still succeed and cron would then
+# fail once a minute into a redirected log -- no mail, no alert, and CI
+# silently stops dispatching. Fail here instead.
+- name: The clone provides what this role points cron at
+  ansible.builtin.stat:
+    path: "{{ woodpecker_ci_dir }}/runner/{{ item }}"
+  register: woodpecker_runner_paths
+  loop:
+    - bin/wpci-dispatch
+    - clusters/whiteale.env
+    - scripts/install.sh
+    - image/build-image.sh
+
+- name: Refuse to converge against a clone that moved them
+  ansible.builtin.assert:
+    that: woodpecker_runner_paths.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: >-
+      woodpecker-slurm ({{ woodpecker_slurm_version }}) is missing:
+      {{ woodpecker_runner_paths.results | rejectattr('stat.exists')
+         | map(attribute='item') | join(', ') }}.
+      Fix the path here and in that repo, or pin a version that has them.
 
 # Where the dispatcher publishes the state hive reads (nginx serves it at
 # /ci-state/whiteale.json). Owned by the CI user: cron writes it, nginx
