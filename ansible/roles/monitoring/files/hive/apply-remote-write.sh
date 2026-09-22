@@ -38,10 +38,15 @@ snippet=$(cat "$HERE/remote_write.yml")
 set -euo pipefail
 M=$L/monitoring
 EP=$L/state/prometheus-endpoint
-url=$(sed -n 's/^url=//p' "$EP")
-port=$(sed -n 's/^port=//p' "$EP")
+# The file is "key<TAB>value" per line (written by prometheus.sbatch); key=value
+# is accepted too.
+field() { awk -v k="$1" '{ sub(/\r$/, "") } $1 == k { print $2; exit } index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "$EP"; }
+url=$(field url)
+port=$(field port)
 [[ $url =~ ^http://[A-Za-z0-9.-]+:[0-9]+$ && $port =~ ^[0-9]+$ ]] || { echo "bad endpoint file $EP" >&2; exit 1; }
 echo "hive Prometheus: $url"
+code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$url/-/ready" || true)
+[[ $code == 200 ]] || { echo "hive Prometheus at $url is not answering (/-/ready: $code); is its Slurm job still running?" >&2; exit 1; }
 if grep -q '^remote_write:' "$M/prometheus.yml"; then have=yes; else have=no; fi
 echo "remote_write already in prometheus.yml: $have"
 if [[ $MODE == --check ]]; then
