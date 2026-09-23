@@ -87,11 +87,15 @@
     mode: "0644"
   tags: [head, cvmfs]
 
+# The cache lives on the head's 65G root filesystem, which it shares with
+# /var/log, /var/lib/prometheus, spack and the warewulf chroots. At 20000 the
+# cache alone grew to 16G and left the disk at 92% full, so keep the limit at
+# 8000 -- comfortably above the ~4G the mounted repositories actually use.
 - name: CVMFS local defaults (direct — no proxy needed, head has campus IP)
   ansible.builtin.copy:
     content: |
       CVMFS_HTTP_PROXY=DIRECT
-      CVMFS_QUOTA_LIMIT=20000
+      CVMFS_QUOTA_LIMIT=8000
       CVMFS_CACHE_BASE=/var/cache/cvmfs
       CVMFS_CONFIG_REPOSITORY=
     dest: /etc/cvmfs/default.local
