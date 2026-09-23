@@ -43,6 +43,13 @@ Optional per-user cron: `0 */8 * * * /usr/local/bin/ecr-login`
     cp -a /etc/munge/munge.key /mnt/beegfs/admin/backups/
 (cron on head; /mnt/beegfs/admin is root-only)
 
+The ansible-vault password (`~/.fiehnlab-vault-pass` on the control host) is
+deliberately NOT in that set: losing it costs about twenty minutes, not the
+cluster, because every secret it holds is also deployed on the head and can
+be read back — see [vault-recovery.md](vault-recovery.md). Losing it was a
+real event on 2026-09-22, and the repository could not be converged at all
+until the vault was rebuilt.
+
 ## Security posture (accepted; revisit if subnet trust changes)
 The compute image embeds `munge.key` + BeeGFS `connauthfile` and is served over
 unauthenticated HTTP by Warewulf; known-MACs-only DHCP does not defeat MAC spoofing

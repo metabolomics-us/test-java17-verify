@@ -24,6 +24,7 @@ ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -L 3000:192.168.5.31:3000 -N -f
 - **Login:** user `admin`; password is in the ansible-vault (`vault_grafana_admin_password` in
   `ansible/group_vars/all/vault.yml`). View it on the head:
   `cd /root/cluster/ansible && ansible-vault view group_vars/all/vault.yml | grep grafana`.
+  (No vault password? It is recoverable: [vault-recovery.md](vault-recovery.md).)
 - **Dashboards** (folder *Cluster*): **Node Exporter Full** (per-node CPU/mem/disk/net), **SLURM
   Dashboard** (node states, partitions, jobs), **BeeGFS Health** (target reachable + consistency).
 
