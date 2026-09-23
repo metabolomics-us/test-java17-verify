@@ -6,3 +6,9 @@ collections:
     version: ">=13.0.0,<14.0.0"
   - name: community.mysql    # mysql_db, mysql_user
     version: ">=5.0.0,<6.0.0"
+  # openssh_keypair, used by roles/flasheic_deploy. It was missing here,
+  # so `main` failed to converge at all: an unresolvable module is a
+  # PARSE error, which kills the whole head play whatever --tags says.
+  # 2.x is the last series supporting the head's ansible-core 2.14.
+  - name: community.crypto   # openssh_keypair
+    version: ">=2.0.0,<3.0.0"
