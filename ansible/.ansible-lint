@@ -18,3 +18,9 @@ skip_list:
   - no-changed-when              # thin command shims set changed_when explicitly where it matters
 warn_list:
   - experimental
+  # Cosmetic, and the fix is not free: three of the offenders are HANDLERS
+  # ("reload nginx", "restart woodpecker-server", "restart oauth2-proxy-ci"),
+  # and renaming a handler silently breaks every `notify:` that still uses the
+  # old name -- neither syntax-check nor lint catches a dangling notify, it only
+  # fails at run time on the head. Kept visible as a warning, not fatal.
+  - name[casing]

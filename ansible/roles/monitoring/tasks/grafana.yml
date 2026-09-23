@@ -3,7 +3,8 @@
 # (whiteale's beegfs repo currently does not resolve), and an unrelated broken
 # repo must not stop config management for packages that are already there.
 - name: Check whether grafana is already installed
-  ansible.builtin.command: rpm -q grafana
+  # rpm -q is a read-only query; the package module would refresh repos (the point of asking first).
+  ansible.builtin.command: rpm -q grafana  # noqa: command-instead-of-module
   register: grafana_present
   changed_when: false
   failed_when: false

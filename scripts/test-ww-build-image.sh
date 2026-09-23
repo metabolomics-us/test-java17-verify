@@ -54,7 +54,6 @@ check_not "does not enable bind automounts"  'systemctl enable [^;]*automount' "
 check "configless slurmd points at head"     'conf-server 192\.168\.5\.31' "$OUT"
 check "chrony points at head"                'server 192\.168\.5\.31 iburst' "$OUT"
 check "beegfs kernel module built for image kernel" 'KDIR=/usr/src/kernels' "$OUT"
-check "users synced into image"              'wwctl image syncuser --write rocky9' "$OUT"
 check "image built last"                     'wwctl image build rocky9' "$OUT"
 # regressions we must never reintroduce:
 check_not "no submission-only slurm client pkg" 'ohpc-slurm-client' "$OUT"
@@ -67,13 +66,12 @@ check "compute image ships the modules autoload profile.d script" \
   '/etc/profile\.d/zzz-hpc-modules-autoload\.sh' "$OUT"
 check "compute image autoload script loads the local slurm module" \
   'module load slurm' "$OUT"
-# build must come after syncuser
-[ "$(grep -n 'syncuser' "$OUT" | head -1 | cut -d: -f1)" -lt \
-  "$(grep -n 'image build rocky9' "$OUT" | head -1 | cut -d: -f1)" ] \
-  && echo "  ok: syncuser precedes build" || { echo "  FAIL: build before syncuser"; fail=1; }
+# users are NOT baked into the image (888ebd0): they ship via the 'users' runtime
+# overlay, so a syncuser here would freeze a stale passwd/group into the image.
+check_not "users not baked into image (users overlay is authoritative)" 'syncuser' "$OUT"
 
 # HEAD_IP is mandatory
-if DRY_RUN=1 DNS=1.2.3.4 HEAD_IP= "$DIR/ww-build-image.sh" >/dev/null 2>&1; then
+if DRY_RUN=1 DNS=1.2.3.4 HEAD_IP='' "$DIR/ww-build-image.sh" >/dev/null 2>&1; then
   echo "  FAIL: missing HEAD_IP did not error"; fail=1
 else echo "  ok: missing HEAD_IP errors out"; fi
 
@@ -143,7 +141,7 @@ check "creates /var/log/slurm (the old RPM implicitly owned this dir; nothing el
   'mkdir -p [^ ]*rocky9/rootfs/var/log/slurm' "$OUT"
 
 # SLURM_SPACK_PREFIX is mandatory
-if DRY_RUN=1 HEAD_IP=192.168.5.31 DNS=1.2.3.4 SLURM_SPACK_PREFIX= "$DIR/ww-build-image.sh" >/dev/null 2>&1; then
+if DRY_RUN=1 HEAD_IP=192.168.5.31 DNS=1.2.3.4 SLURM_SPACK_PREFIX='' "$DIR/ww-build-image.sh" >/dev/null 2>&1; then
   echo "  FAIL: missing SLURM_SPACK_PREFIX did not error"; fail=1
 else echo "  ok: missing SLURM_SPACK_PREFIX errors out"; fi
 

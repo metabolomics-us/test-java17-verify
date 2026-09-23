@@ -231,7 +231,9 @@
     # tick both see the same pending work and double-submit. The entry on
     # the head in 2026-09 was written by hand (no "#Ansible:" marker), so
     # the first converge must be preceded by deleting that line.
-    job: "{{ woodpecker_ci_dir }}/runner/bin/wpci-dispatch {{ woodpecker_ci_dir }}/runner/clusters/whiteale.env >> {{ woodpecker_ci_dir }}/logs/dispatch.log 2>&1"
+    job: >-
+      {{ woodpecker_ci_dir }}/runner/bin/wpci-dispatch {{ woodpecker_ci_dir }}/runner/clusters/whiteale.env
+      >> {{ woodpecker_ci_dir }}/logs/dispatch.log 2>&1
 
 - name: Retire the pre-repo dispatcher
   ansible.builtin.file:

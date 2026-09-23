@@ -25,8 +25,10 @@
     mode: "0755"
 
 - name: Fetch pinned postgres_exporter release
+  vars:
+    _pge_base: https://github.com/prometheus-community/postgres_exporter/releases/download
   ansible.builtin.unarchive:
-    src: "https://github.com/prometheus-community/postgres_exporter/releases/download/v{{ postgres_exporter_version }}/postgres_exporter-{{ postgres_exporter_version }}.linux-amd64.tar.gz"
+    src: "{{ _pge_base }}/v{{ postgres_exporter_version }}/postgres_exporter-{{ postgres_exporter_version }}.linux-amd64.tar.gz"
     dest: /opt/postgres_exporter
     remote_src: true
     extra_opts: [--strip-components=1]

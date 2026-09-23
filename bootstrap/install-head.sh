@@ -50,7 +50,7 @@ if [ "$EMBED" = "1" ]; then
 else
   # The head reaches the workstation over the .5 fabric during install; serve the ks there.
   KS_SERVE_IP="${KS_SERVE_IP:-$(ip -o -4 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 \
-                 | grep -E '^192\.168\.5\.' | head -1)}"
+                 | grep -E '^192\.168\.5\.' | head -1 || true)}"
   if [ -z "${KS_SERVE_IP:-}" ]; then
     [ "${DRY_RUN:-0}" = "1" ] && KS_SERVE_IP="192.168.5.DRY_RUN" || \
       { echo "FATAL: no 192.168.5.x IP on this host; set KS_SERVE_IP to a workstation IP the head can reach during install" >&2; exit 1; }

@@ -21,7 +21,6 @@ check "handoff clones to /root/cluster" '/root/cluster'                 "$H"
 check "handoff installs ansible-core"   'ansible-core'                  "$H"
 check "handoff installs collections"    'ansible-galaxy .*requirements\.yml' "$H"
 
-P="$ROOT/ansible/playbooks/bootstrap-head.yml"
 ( cd "$ROOT/ansible" && ansible-playbook playbooks/bootstrap-head.yml --syntax-check >/dev/null 2>&1 ) \
   && echo "  ok: bootstrap-head.yml syntax" || { echo "  FAIL: bootstrap-head.yml syntax"; fail=1; }
 [ $fail -eq 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

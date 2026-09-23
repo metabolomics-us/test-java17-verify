@@ -95,7 +95,7 @@ postgres_storage_user: grafana_ro          # read-only, pg_monitor; see role tas
 # pressure rather than removing the queries.
 pg_storage_min_bytes: 1073741824
 postgres_storage_targets:
-  - {name: hazy,   host: hazy.fiehnlab.ucdavis.edu,   port_db: 6432, dbname: 'carrot-prod', port: 9188}
+  - {name: hazy, host: hazy.fiehnlab.ucdavis.edu, port_db: 6432, dbname: 'carrot-prod', port: 9188}
   - {name: radler, host: radler.fiehnlab.ucdavis.edu, port_db: 6432, dbname: 'carrot-prod', port: 9189}
 
 # ---- Slurm/hive version parity (see docs/superpowers/specs/

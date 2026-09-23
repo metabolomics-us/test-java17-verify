@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by long-running service jobs (prometheus.sbatch) so they outlive
 # their walltime: Slurm warns the batch shell with USR1 shortly before the
 # limit (#SBATCH --signal=B:USR1@<seconds>), and the job then queues its own
@@ -63,10 +64,10 @@ SLURM_JOB_ID_SAVED=${SLURM_JOB_ID:-0}
 # out instead of treating it as a live duplicate and refusing to start, which
 # would end the chain in silence. Prints the jobs still present after the wait.
 handoff_wait_for_predecessors() {
-  local name=$1 sq jobs others i
+  local name=$1 sq jobs others
   local slurm_bin=/cvmfs/hpc.ucdavis.edu/sw/spack/environments/core/view/generic/slurm/bin
   sq=$(command -v squeue || printf '%s/squeue' "$slurm_bin")
-  for i in $(seq 1 18); do
+  for _ in $(seq 1 18); do
     jobs=$("$sq" -h -u "$(id -un)" -n "$name" -t R,S,CG -o '%i %t' 2>/dev/null) || return 1
     others=$(printf '%s\n' "$jobs" | awk -v me="${SLURM_JOB_ID:-0}" 'NF && $1 != me')
     [ -z "$others" ] && return 0

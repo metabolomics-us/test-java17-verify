@@ -50,7 +50,7 @@ nssh(){ if [ "$DRY_RUN" = "1" ]; then echo "+ ssh root@${NODE_IP} $*"; return 0;
 # 1. Re-register the node (reuse ww-register-nodes.sh; exclude every OTHER node so
 #    only this one is (re)added). Delete first — `wwctl node add` errors if it exists.
 say "1/6 re-register ${NODE} (fspath ${TMPFS})"
-others="$(CSV="$CSV" python3 - "$CSV" "$NODE" <<'EOF'
+others="$(python3 - "$CSV" "$NODE" <<'EOF'
 import csv, sys
 csv_path, keep = sys.argv[1], sys.argv[2]
 seen = []

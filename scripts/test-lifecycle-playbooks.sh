@@ -8,21 +8,30 @@ syn(){ ( cd "$ROOT" && ansible-playbook "playbooks/$1" --syntax-check >/dev/null
 hasrun(){ if grep -qiE -- "$2" "$ROOT/playbooks/$1"; then echo "  ok: $1 $3"; else echo "  FAIL: $1 $3"; fail=1; fi; }
 hasnot(){ if grep -qiE -- "$2" "$ROOT/playbooks/$1"; then echo "  FAIL: $1 $3"; fail=1; else echo "  ok: $1 $3"; fi; }
 
-# guard: refuses without confirm, passes with it (run against localhost, offline)
-if ( cd "$ROOT" && ansible-playbook playbooks/_test-guard.yml -e node=kvm-node-7 >/dev/null 2>&1 ); then
-  echo "  FAIL: guard passed without confirm=yes"; fail=1
-else echo "  ok: guard refuses without confirm=yes"; fi
-if ( cd "$ROOT" && ansible-playbook playbooks/_test-guard.yml -e node=kvm-node-7 -e confirm=yes >/dev/null 2>&1 ); then
-  echo "  ok: guard passes with confirm=yes"
-else echo "  FAIL: guard rejected confirm=yes"; fail=1; fi
-# guard rejects a malformed node name
-if ( cd "$ROOT" && ansible-playbook playbooks/_test-guard.yml -e node=bogus -e confirm=yes >/dev/null 2>&1 ); then
-  echo "  FAIL: guard accepted malformed node"; fail=1
-else echo "  ok: guard rejects malformed node name"; fi
+# guard: refuses without confirm, passes with it (run against localhost, offline).
+# The guard runs against a COPY of hosts.ini with no group_vars beside it: the
+# guard only needs groups['storage'], and the real inventory dir would load the
+# encrypted vault (group_vars/all/vault.yml), which needs a vault password this
+# harness must not depend on. A refusal only counts when the guard's own
+# fail_msg is in the output -- a bare nonzero exit is also what a vault or
+# parse error looks like, and would make the negative cases pass vacuously.
+GINV="$(mktemp -d)"; trap 'rm -rf "$GINV"' EXIT
+cp "$ROOT/inventory/hosts.ini" "$GINV/hosts.ini"
+guard(){ ( cd "$ROOT" && ansible-playbook -i "$GINV/hosts.ini" playbooks/_test-guard.yml "$@" 2>&1 ); }
+refuses(){ # $1 = expected fail_msg fragment, $2 = label, rest = extra vars
+  local want=$1 label=$2 out; shift 2
+  if out="$(guard "$@")"; then echo "  FAIL: guard passed: $label"; fail=1
+  elif grep -qF -- "$want" <<<"$out"; then echo "  ok: guard refuses: $label"
+  else echo "  FAIL: guard failed for another reason ($label):"; tail -5 <<<"$out" | sed 's/^/      /'; fail=1; fi; }
+passes(){ # $1 = label, rest = extra vars
+  local label=$1 out; shift
+  if out="$(guard "$@")"; then echo "  ok: guard passes: $label"
+  else echo "  FAIL: guard rejected: $label"; tail -5 <<<"$out" | sed 's/^/      /'; fail=1; fi; }
+refuses 'Refusing destructive action' 'without confirm=yes' -e node=kvm-node-7
+passes  'with confirm=yes'                                   -e node=kvm-node-7 -e confirm=yes
+refuses 'Set -e node=' 'malformed node name'                 -e node=bogus -e confirm=yes
 # guard accepts a registered [storage] hostname that doesn't match the kvm-node-N pattern
-if ( cd "$ROOT" && ansible-playbook playbooks/_test-guard.yml -e node=eclipse -e confirm=yes >/dev/null 2>&1 ); then
-  echo "  ok: guard passes for registered non-kvm-node storage hostname (eclipse)"
-else echo "  FAIL: guard rejected registered storage hostname eclipse"; fail=1; fi
+passes  'registered non-kvm-node storage hostname (eclipse)' -e node=eclipse -e confirm=yes
 
 syn reprovision.yml
 hasrun reprovision.yml '_confirm\.yml'      "imports confirm guard"
@@ -48,7 +57,7 @@ hasrun _resolve-slurm-client.yml 'spack location -i slurm@' "looks up the head-n
 hasrun _resolve-slurm-client.yml 'target=\$\(spack arch --target\)' "disambiguates from the separate compute-targeted build"
 syn add-storage.yml
 syn remove-storage.yml
-hasrun add-storage.yml 'tags=storage|--tags storage' "runs storage phase"
+hasrun add-storage.yml 'tags=[a-z_,]*storage|--tags [a-z_,]*storage' "runs storage phase"
 hasrun add-storage.yml 'addmirrorbuddygroup'         "pairs into a buddy group"
 hasrun remove-storage.yml 'buddy|redundanc'          "guards buddy-group redundancy"
 hasrun remove-storage.yml "groups..storage"           "redundancy guard counts the storage inventory group (not raw grep)"

@@ -1,0 +1,45 @@
+# Woodpecker CI (ci.metabolomics.us) -- the fiehnlab-slurm-cluster gate.
+#
+# Runs scripts/test-all.sh (the repo's own pre-merge gate) on a pinned
+# toolchain; see ops/ci/woodpecker-gates.sh for exactly what is and is not
+# checked. It needs NO secrets: the Ansible vault is never decrypted in CI.
+#
+# Exec hosts are Slurm jobs and the agent runs its whole workflow inside one
+# Apptainer image, so:
+#
+#  * `image:` names an EXECUTABLE on the agent, not a container to pull:
+#    `bash` is the agent's own shell. There is no docker, no apt and no sudo.
+#  * The clone plugin fails invisibly on this backend (plugins produce no step
+#    logs), so skip_clone + a plain git checkout, with the forge credential
+#    staged by the agent at /etc/woodpecker-git-credentials.
+#  * Woodpecker substitutes dollar-brace and dollar-NAME forms everywhere in
+#    this file, comments included; a literal shell variable is written with a
+#    doubled dollar sign.
+#
+# The step logic lives in ops/ci/woodpecker-gates.sh so a check changes in the
+# same commit as the code it covers. `bash ops/ci/woodpecker-gates.sh` from a
+# clean checkout reproduces CI exactly.
+when:
+  - event: [pull_request, manual]
+  - event: push
+    branch: main
+
+skip_clone: true
+
+steps:
+  - name: checkout
+    image: bash
+    commands:
+      - 'set -eu'
+      - 'test -r /etc/woodpecker-git-credentials || { echo "the job staged no forge credential" >&2; exit 1; }'
+      - 'git init -q -b "${CI_COMMIT_BRANCH:-main}" .'
+      - 'git remote add origin "https://github.com/${CI_REPO}.git"'
+      - 'git fetch --no-tags --depth=1 origin "$CI_COMMIT_SHA"'
+      - 'git checkout -q FETCH_HEAD'
+      - 'git --no-pager log --oneline -1'
+
+  - name: gates
+    image: bash
+    commands:
+      - 'set -eu'
+      - 'bash ops/ci/woodpecker-gates.sh'

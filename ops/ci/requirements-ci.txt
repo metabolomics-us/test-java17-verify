@@ -1,0 +1,38 @@
+# Exact dependency tree for the CI gate (ops/ci/woodpecker-gates.sh), frozen
+# from a venv that passed it: ansible-core 2.14.18 (what the whiteale head runs,
+# Rocky 9 dnf) + ansible-lint 6.12.2 (requirements-dev.txt), on CPython 3.11.
+# ansible-lint declares loose bounds; without this a new upstream release can
+# turn the gate red (or quietly change what it checks) with no commit here.
+ansible-core==2.14.18
+ansible-lint==6.12.2
+attrs==26.1.0
+black==26.5.1
+bracex==3.0.1
+cffi==2.1.1
+click==8.5.0
+cryptography==50.0.1
+filelock==4.0.1
+jinja2==3.1.6
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+markdown-it-py==4.2.0
+markupsafe==3.0.3
+mdurl==0.1.2
+mypy-extensions==1.1.0
+packaging==26.3
+pathspec==1.1.1
+platformdirs==4.11.12
+pycparser==3.0
+pygments==2.21.0
+pytokens==0.4.1
+pyyaml==6.0.3
+referencing==0.37.0
+resolvelib==0.8.1
+rich==15.0.0
+rpds-py==2026.6.3
+ruamel-yaml==0.17.40
+ruamel-yaml-clib==0.2.15
+subprocess-tee==0.4.2
+typing-extensions==4.16.0
+wcmatch==11.0.1
+yamllint==1.38.0
