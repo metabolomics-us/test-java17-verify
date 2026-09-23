@@ -9,10 +9,14 @@
     mode: "0755"
   tags: [head, dev-tools]
 
+# creates: must name a file the script ACTUALLY writes. It writes
+# nodesource-nodejs.repo (and nodesource-nsolid.repo); nothing ever
+# creates nodesource-lts.repo, so the guard never matched and this vendor
+# script re-ran on every single converge -- verified on 2026-09-23.
 - name: Run NodeSource LTS setup script (adds the repo)
   ansible.builtin.command: /tmp/nodesource-setup-lts.sh
   args:
-    creates: /etc/yum.repos.d/nodesource-lts.repo
+    creates: /etc/yum.repos.d/nodesource-nodejs.repo
   tags: [head, dev-tools]
 
 - name: Install Node.js

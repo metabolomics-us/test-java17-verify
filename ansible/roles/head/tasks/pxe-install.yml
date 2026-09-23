@@ -11,8 +11,20 @@
     - /srv/provision/ks
     - /srv/provision/rocky9
 
+# Which images are already staged. get_url with force:false is idempotent
+# on a real run, but in CHECK mode it cannot look at the remote and so
+# reports a download that will not happen -- which made every check-mode
+# converge claim a change and taught the reader to ignore the output.
+- name: Staged Rocky 9 netboot images
+  ansible.builtin.stat:
+    path: "/srv/provision/rocky9/{{ item }}"
+  register: pxe_images
+  changed_when: false
+  loop:
+    - vmlinuz
+    - initrd.img
+
 - name: Stage Rocky 9 netboot installer images
-  # force: false → download only if dest is missing (idempotent; no re-pull each run).
   # The URL floats to the current 9.x point release; pinning a checksum/version is deferred
   # to the local-mirror follow-on (when these come off-line from the head's own mirror).
   ansible.builtin.get_url:
@@ -20,9 +32,7 @@
     dest: "/srv/provision/rocky9/{{ item }}"
     mode: "0644"
     force: false
-  loop:
-    - vmlinuz
-    - initrd.img
+  loop: "{{ pxe_images.results | rejectattr('stat.exists') | map(attribute='item') | list }}"
 
 - name: Rocky installer iPXE script in the TFTP root
   ansible.builtin.template:
