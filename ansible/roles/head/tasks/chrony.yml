@@ -28,6 +28,10 @@
   ansible.builtin.command: ss -uln
   register: chrony_listen_check
   changed_when: false
+  # Read-only, so run it in check mode too. Otherwise the register is
+  # empty there, the restart below always evaluates true, and every
+  # check-mode converge reports a chronyd restart that would not happen.
+  check_mode: false
 
 - name: Restart chronyd if it isn't actually serving NTP despite the config being correct
   ansible.builtin.systemd:
