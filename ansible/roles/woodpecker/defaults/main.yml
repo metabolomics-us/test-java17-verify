@@ -15,8 +15,18 @@ woodpecker_host: "https://ci.metabolomics.us"
 woodpecker_server_addr: "127.0.0.1:8000"
 woodpecker_grpc_addr: "127.0.0.1:9000"
 woodpecker_admins: "berlinguyinca"
-# Nobody self-registers into this instance.
-woodpecker_open: false
+# Anyone who gets past Cognito may register. That is only safe because of
+# the two gates below: the Cognito pool allows open self-signup (it serves
+# BinBase and the LLM gateway to outside researchers), so the proxy -- not
+# the pool -- decides who reaches this site.
+woodpecker_open: true
+# Only repositories owned by these forge accounts can be activated. Without
+# it a newly registered user could enable their own repo and run arbitrary
+# code on the cluster as woodpecker_ci_user.
+woodpecker_repo_owners:
+  - metabolomics-us
+  - InferWeave
+  - berlinguyinca
 woodpecker_data_dir: /var/lib/woodpecker
 
 # Secrets: supply from vault or an environment override; never commit them.
@@ -44,6 +54,10 @@ woodpecker_grpc_secret: ""
 woodpecker_oauth2_proxy: true
 woodpecker_oauth2_listen: "127.0.0.1:4181"
 woodpecker_oidc_issuer: "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0PCp"
+# Cognito groups allowed through the proxy; membership is how CI access is
+# granted. Empty lets every pool user in -- see woodpecker_open above.
+woodpecker_oauth2_allowed_groups:
+  - ci-users
 woodpecker_oidc_client_id: ""
 # From vault or -e; never committed.
 woodpecker_oidc_client_secret: ""
