@@ -48,6 +48,16 @@ def _line(key):
 def _quoted(pattern):
     return lambda b: (lambda m: m.group(1).decode("utf-8", "replace") if m else None)(re.search(pattern, b))
 
+def _tokens(key):
+    """WPCI_GIT_TOKENS="<owner>=<token> ..." -> {owner: token}."""
+    def get(b):
+        raw = _line(key)(b)
+        if not raw:
+            return None
+        pairs = [p.split("=", 1) for p in raw.strip("'\"").split() if "=" in p]
+        return {o: t for o, t in pairs} or None
+    return get
+
 def _b64(b):
     return base64.b64encode(b).decode()
 
@@ -76,7 +86,9 @@ SOURCES = [
     ("woodpecker_github_client",          "/etc/woodpecker/server.env",      _line("WOODPECKER_GITHUB_CLIENT")),
     ("woodpecker_github_secret",          "/etc/woodpecker/server.env",      _line("WOODPECKER_GITHUB_SECRET")),
     ("woodpecker_api_token",              "/etc/woodpecker/dispatch.env",    _line("WOODPECKER_TOKEN")),
-    ("woodpecker_forge_token",            "/home/wohlgemuth/woodpecker/agent.env", _line("GITHUB_TOKEN")),
+    # Per-owner read-only clone tokens. The bare GITHUB_TOKEN is the
+    # deprecated fallback and is normally absent, hence not listed.
+    ("woodpecker_forge_tokens",           "/home/wohlgemuth/.woodpecker-ci/agent.env", _tokens("WPCI_GIT_TOKENS")),
     ("woodpecker_oidc_client_id",         "/etc/oauth2-proxy/ci.env",        _line("OAUTH2_PROXY_CLIENT_ID")),
     ("woodpecker_oidc_client_secret",     "/etc/oauth2-proxy/ci.env",        _line("OAUTH2_PROXY_CLIENT_SECRET")),
     ("woodpecker_oauth2_cookie_secret",   "/etc/oauth2-proxy/ci.env",        _line("OAUTH2_PROXY_COOKIE_SECRET")),
@@ -108,9 +120,10 @@ def main():
             missing.append(var)
             print("%-38s MISSING   %s" % (var, where), file=sys.stderr)
             continue
-        out[var] = value.strip("'\"")
+        out[var] = value if isinstance(value, dict) else value.strip("'\"")
+        shown = json.dumps(out[var], sort_keys=True)
         print("%-38s len=%-4d sha256=%s  %s" % (
-            var, len(out[var]), hashlib.sha256(out[var].encode()).hexdigest()[:12], where),
+            var, len(shown), hashlib.sha256(shown.encode()).hexdigest()[:12], where),
             file=sys.stderr)
 
     print("---")

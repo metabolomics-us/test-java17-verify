@@ -38,7 +38,10 @@ woodpecker_grpc_secret: "CHANGE-ME"              # 64 hex chars; signs the JWTs 
 woodpecker_github_client: "CHANGE-ME"            # GitHub OAuth app client id
 woodpecker_github_secret: "CHANGE-ME"            # GitHub OAuth app client secret
 woodpecker_api_token: "CHANGE-ME"                # admin API token the dispatcher reads the queue with
-woodpecker_forge_token: "CHANGE-ME"              # GitHub PAT the agents clone with
+woodpecker_forge_tokens:                          # one fine-grained, Contents READ-ONLY token per owner
+  metabolomics-us: "CHANGE-ME"
+  InferWeave: "CHANGE-ME"
+  berlinguyinca: "CHANGE-ME"
 woodpecker_oidc_client_id: "CHANGE-ME"           # Cognito app client (oauth2-proxy)
 woodpecker_oidc_client_secret: "CHANGE-ME"
 woodpecker_oauth2_cookie_secret: "CHANGE-ME"     # 32 hex chars; must decode to 16/24/32 BYTES

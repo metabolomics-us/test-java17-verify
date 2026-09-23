@@ -76,13 +76,19 @@ woodpecker_dispatcher: true
 woodpecker_ci_user: wohlgemuth
 # On shared storage: compute nodes see beegfs, not the head's /usr/local.
 woodpecker_ci_dir: /home/wohlgemuth/woodpecker
+# agent.env and the Maven settings. NOT inside woodpecker_ci_dir: that is
+# bound into every container that runs pipeline code, and wpci-agent
+# (woodpecker-slurm >= e8a0022) reads its secrets from here on the host and
+# passes on only what the agent needs. Must match WPCI_SECRETS_DIR in the
+# clone's clusters/whiteale.env.
+woodpecker_ci_secrets_dir: /home/wohlgemuth/.woodpecker-ci
 woodpecker_agent_version: "3.18.1"
 # The woodpecker-slurm commit the head runs. PINNED, not `main`: agent pool
 # size, CPUs, memory, walltime and the concurrency cap moved into that
 # repo's clusters/whiteale.env, so a floating ref would let a fleet-sizing
 # change reach production with no diff here. Bump it deliberately, and say
 # in the commit what changed upstream.
-woodpecker_slurm_version: 2990a5d147e34866a32bb15b8de88bf8cfb623d5
+woodpecker_slurm_version: e8a0022dbb994971b969c791d25614feee9a8ed5
 woodpecker_ci_partition: compute
 # API token the dispatcher reads the queue with. Vault or -e; the agents
 # deliberately never receive it, only the shared agent secret.
@@ -108,9 +114,14 @@ woodpecker_forward_auth: false
 # GitHub credential. Vault or -e; never committed. Only set when
 # woodpecker_forward_auth is true. Needs a scope at least as broad as cloning.
 woodpecker_forward_auth_forge_token: ""
-# Forge credential for cloning. Vault or -e; never committed. A
-# fine-grained token with contents:read on the built repositories is
-# enough, and is what this should be rather than a personal one.
+# Forge credentials for cloning: {owner: token}, one fine-grained token
+# per owner with Contents READ-ONLY on that owner's repositories (a
+# fine-grained token covers a single owner). Vault or -e; never committed.
+# wpci-agent picks the token by the owner in the request path.
+woodpecker_forge_tokens: {}
+# DEPRECATED fallback, answered for any owner without an entry above. It
+# was a personal OAuth token (repo + admin:public_key, reachable by every
+# pipeline step); leave it empty once woodpecker_forge_tokens is set.
 woodpecker_forge_token: ""
 
 # Maven settings handed to the CI agents, read from the CONTROL host.

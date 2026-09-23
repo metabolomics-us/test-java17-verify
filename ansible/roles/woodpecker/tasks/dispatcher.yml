@@ -10,10 +10,10 @@
     that:
       - woodpecker_api_token | length > 0
       - woodpecker_agent_secret | length > 0
-      - woodpecker_forge_token | length > 0
+      - (woodpecker_forge_tokens | length > 0) or (woodpecker_forge_token | length > 0)
     fail_msg: >-
       Set woodpecker_api_token, woodpecker_agent_secret and
-      woodpecker_forge_token (vault or -e).
+      woodpecker_forge_tokens (vault or -e).
       Converging with them empty leaves a dispatcher that cannot read the
       queue and agents that cannot authenticate.
 
@@ -23,8 +23,16 @@
     state: directory
     owner: "{{ woodpecker_ci_user }}"
     group: "{{ woodpecker_ci_user }}"
-    mode: "0755"
+    mode: "{{ '0700' if item == '' else '0755' }}"
   loop: ["", bin, images, logs]
+
+- name: Secrets directory, outside the directory pipelines can see
+  ansible.builtin.file:
+    path: "{{ woodpecker_ci_secrets_dir }}"
+    state: directory
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    mode: "0700"
 
 - name: Agent binary, where compute nodes can reach it
   ansible.builtin.unarchive:
@@ -180,7 +188,7 @@
 - name: Maven settings for the CI agents
   ansible.builtin.copy:
     src: "{{ woodpecker_maven_settings_src }}"
-    dest: "{{ woodpecker_ci_dir }}/m2-settings.xml"
+    dest: "{{ woodpecker_ci_secrets_dir }}/m2-settings.xml"
     owner: "{{ woodpecker_ci_user }}"
     group: "{{ woodpecker_ci_user }}"
     mode: "0600"
@@ -190,11 +198,19 @@
 - name: Agent environment (beegfs, reachable from the nodes)
   ansible.builtin.template:
     src: agent.env.j2
-    dest: "{{ woodpecker_ci_dir }}/agent.env"
+    dest: "{{ woodpecker_ci_secrets_dir }}/agent.env"
     owner: "{{ woodpecker_ci_user }}"
     group: "{{ woodpecker_ci_user }}"
-    # Carries the shared agent secret.
+    # Carries the shared agent secret and the forge tokens.
     mode: "0600"
+
+# The copies that used to live in the data directory, where every
+# pipeline step could read them. Only after the new ones are in place.
+- name: Remove the secrets from the directory pipelines can see
+  ansible.builtin.file:
+    path: "{{ woodpecker_ci_dir }}/{{ item }}"
+    state: absent
+  loop: [agent.env, m2-settings.xml]
 
 - name: Dispatcher environment (head only)
   ansible.builtin.template:
