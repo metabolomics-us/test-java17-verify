@@ -54,7 +54,7 @@
     owner: grafana
     group: grafana
     mode: "0755"
-  loop: [Wall, LLM, Infrastructure, BinBase]
+  loop: [Wall, LLM, Infrastructure, BinBase, LibreChat_MCP]
 
 - name: Bundled BeeGFS dashboard
   ansible.builtin.copy:
