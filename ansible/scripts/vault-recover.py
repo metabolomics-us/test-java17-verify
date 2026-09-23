@@ -86,9 +86,14 @@ SOURCES = [
     ("woodpecker_github_client",          "/etc/woodpecker/server.env",      _line("WOODPECKER_GITHUB_CLIENT")),
     ("woodpecker_github_secret",          "/etc/woodpecker/server.env",      _line("WOODPECKER_GITHUB_SECRET")),
     ("woodpecker_api_token",              "/etc/woodpecker/dispatch.env",    _line("WOODPECKER_TOKEN")),
-    # Per-owner read-only clone tokens. The bare GITHUB_TOKEN is the
-    # deprecated fallback and is normally absent, hence not listed.
+    # Clone credentials. BOTH are listed and BOTH are optional, because
+    # exactly which one is in use changes as the per-owner tokens are
+    # minted -- and the role accepts either. Recovering only the modern
+    # one would have been silent data loss while WPCI_GIT_TOKENS was
+    # still empty and the deprecated GITHUB_TOKEN was the single
+    # credential every clone depended on (true on 2026-09-23).
     ("woodpecker_forge_tokens",           "/home/wohlgemuth/.woodpecker-ci/agent.env", _tokens("WPCI_GIT_TOKENS")),
+    ("woodpecker_forge_token",            "/home/wohlgemuth/.woodpecker-ci/agent.env", _line("GITHUB_TOKEN")),
     ("woodpecker_oidc_client_id",         "/etc/oauth2-proxy/ci.env",        _line("OAUTH2_PROXY_CLIENT_ID")),
     ("woodpecker_oidc_client_secret",     "/etc/oauth2-proxy/ci.env",        _line("OAUTH2_PROXY_CLIENT_SECRET")),
     ("woodpecker_oauth2_cookie_secret",   "/etc/oauth2-proxy/ci.env",        _line("OAUTH2_PROXY_COOKIE_SECRET")),
@@ -111,14 +116,22 @@ def read(path):
     return None, why
 
 
+# Optional individually, but the role asserts that at least one of them is
+# set, so the script does too.
+CLONE_CREDENTIALS = ("woodpecker_forge_tokens", "woodpecker_forge_token")
+
+
 def main():
     out, missing = {}, []
     for var, path, extract in SOURCES:
         blob, where = read(path)
         value = extract(blob) if blob else None
         if not value:
-            missing.append(var)
-            print("%-38s MISSING   %s" % (var, where), file=sys.stderr)
+            if var in CLONE_CREDENTIALS:
+                print("%-38s absent    %s" % (var, where), file=sys.stderr)
+            else:
+                missing.append(var)
+                print("%-38s MISSING   %s" % (var, where), file=sys.stderr)
             continue
         out[var] = value if isinstance(value, dict) else value.strip("'\"")
         shown = json.dumps(out[var], sort_keys=True)
@@ -130,6 +143,9 @@ def main():
     print("# Recovered from the live host by ansible/scripts/vault-recover.py.")
     for var, value in out.items():
         print("%s: %s" % (var, json.dumps(value)))
+
+    if not any(c in out for c in CLONE_CREDENTIALS):
+        missing.append(" or ".join(CLONE_CREDENTIALS))
 
     if missing:
         # Loud, and a non-zero exit: an incomplete vault converges into
