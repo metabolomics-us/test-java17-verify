@@ -8,6 +8,36 @@
     create_home: true
     password: "!"
 
+# Warewulf's /etc/profile.d/ssh_setup.sh runs on this account's first ssh
+# session (RHEL's /etc/bashrc sources profile.d even for `bash -c`), mints a
+# ~/.ssh/cluster key and appends it to authorized_keys UNRESTRICTED -- a
+# second way in that skips the forced command. The script does nothing when
+# ~/.ssh/config exists, so one is laid down, root-owned so the account
+# cannot remove it.
+- name: ~/.ssh for the deploy account
+  ansible.builtin.file:
+    path: "/var/lib/{{ flasheic_deploy_user }}-home/.ssh"
+    state: directory
+    owner: "{{ flasheic_deploy_user }}"
+    group: "{{ flasheic_deploy_user }}"
+    mode: "0700"
+
+- name: Keep Warewulf's ssh_setup.sh from minting a key here
+  ansible.builtin.copy:
+    dest: "/var/lib/{{ flasheic_deploy_user }}-home/.ssh/config"
+    content: |
+      # Managed by Ansible (flasheic_deploy role). Its existence is what stops
+      # /etc/profile.d/ssh_setup.sh adding an unrestricted key for this account.
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Remove a key ssh_setup.sh already minted
+  ansible.builtin.file:
+    path: "/var/lib/{{ flasheic_deploy_user }}-home/.ssh/{{ item }}"
+    state: absent
+  loop: [cluster, cluster.pub]
+
 - name: Only the CI key, only from the fabric, only the one command
   ansible.posix.authorized_key:
     user: "{{ flasheic_deploy_user }}"
