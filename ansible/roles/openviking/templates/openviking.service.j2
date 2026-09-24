@@ -1,0 +1,49 @@
+# {{ ansible_managed }} (openviking role)
+[Unit]
+Description=OpenViking durable-memory service (Apptainer, unprivileged; legacy, pre-Cognito)
+Documentation=https://github.com/berlinguyinca/pi-engineering-runtime
+After=postgresql.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ openviking_user }}
+Group={{ openviking_group }}
+EnvironmentFile={{ openviking_env_file }}
+ExecStart=/usr/bin/apptainer run --home {{ openviking_home }} --env-file {{ openviking_env_file }} {{ openviking_sif }}
+Restart=on-failure
+RestartSec=5
+# journald logs; keep the container in the foreground so systemd owns restarts
+
+# Loopback only. The image binds 0.0.0.0:{{ openviking_port }} and cannot be told
+# otherwise, so this cgroup IP filter is what keeps it off the network: in
+# from nginx / viking-portal, out to Postgres on 127.0.0.1:5432, nothing else.
+IPAddressAllow=localhost
+IPAddressDeny=any
+
+# Hardening, as in the certbot role. NOT set, on purpose: PrivateDevices
+# (hides /dev/fuse, squashfuse cannot mount the SIF), RestrictNamespaces /
+# PrivateUsers / SystemCallFilter (apptainer is a namespace tool),
+# MemoryDenyWriteExecute (node's JIT).
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+ReadWritePaths={{ openviking_home }}
+
+[Install]
+WantedBy=multi-user.target

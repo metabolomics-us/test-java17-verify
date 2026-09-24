@@ -1,0 +1,85 @@
+---
+# openviking as its own unprivileged account. See defaults/main.yml.
+
+- name: Look for the image and the secrets file
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ openviking_sif }}"
+    - "{{ openviking_env_file }}"
+  register: openviking_payload_stat
+
+- name: Refuse to converge without the image or the secrets file
+  ansible.builtin.assert:
+    that:
+      - openviking_payload_stat.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: >-
+      {{ openviking_sif }} or {{ openviking_env_file }} is missing. Both are
+      placed by hand; this role only runs what is there.
+    quiet: true
+
+- name: openviking group
+  ansible.builtin.group:
+    name: "{{ openviking_group }}"
+    system: true
+
+- name: openviking system account (no login)
+  ansible.builtin.user:
+    name: "{{ openviking_user }}"
+    group: "{{ openviking_group }}"
+    system: true
+    home: "{{ openviking_home }}"
+    create_home: false
+    shell: /sbin/nologin
+    comment: "openviking (Apptainer, unprivileged)"
+  register: openviking_account
+
+# See the llm_review role: in --check the account is only predicted.
+- name: Decide whether the account can be named yet
+  ansible.builtin.set_fact:
+    openviking_account_ready: "{{ not (ansible_check_mode and openviking_account is changed) }}"
+
+- name: openviking home
+  ansible.builtin.file:
+    path: "{{ openviking_home }}"
+    state: directory
+    owner: "{{ openviking_user }}"
+    group: "{{ openviking_group }}"
+    mode: "0700"
+  when: openviking_account_ready | bool
+
+# apptainer reads --env-file as the service account.
+- name: Secrets directory
+  ansible.builtin.file:
+    path: "{{ openviking_env_file | dirname }}"
+    state: directory
+    owner: "{{ openviking_user }}"
+    group: "{{ openviking_group }}"
+    mode: "0700"
+  when: openviking_account_ready | bool
+
+- name: Secrets file stays 0600 and owned by the service
+  ansible.builtin.file:
+    path: "{{ openviking_env_file }}"
+    state: file
+    owner: "{{ openviking_user }}"
+    group: "{{ openviking_group }}"
+    mode: "0600"
+  when: openviking_account_ready | bool
+  notify: restart openviking
+
+- name: openviking unit
+  ansible.builtin.template:
+    src: openviking.service.j2
+    dest: /etc/systemd/system/openviking.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart openviking
+
+- name: Enable and start
+  ansible.builtin.systemd:
+    name: openviking
+    enabled: true
+    state: started
+    daemon_reload: true

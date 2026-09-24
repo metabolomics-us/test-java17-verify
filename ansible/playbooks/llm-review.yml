@@ -1,0 +1,13 @@
+---
+# Apply ONLY the llm_review role to the head:
+#
+#   cd ansible && ansible-playbook playbooks/llm-review.yml --check --diff
+#   cd ansible && ansible-playbook playbooks/llm-review.yml
+#
+# site.yml runs the same role in the head play (tag `llm_review`); this exists so
+# a change to it can be converged without everything else the head play
+# carries.
+- name: llm-review in Apptainer (unprivileged)
+  hosts: head
+  roles:
+    - { role: llm_review, tags: [llm_review] }

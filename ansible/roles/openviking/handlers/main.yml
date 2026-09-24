@@ -1,0 +1,6 @@
+---
+- name: restart openviking
+  ansible.builtin.systemd:
+    name: openviking
+    state: restarted
+    daemon_reload: true

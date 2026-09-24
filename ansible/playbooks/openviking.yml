@@ -1,0 +1,13 @@
+---
+# Apply ONLY the openviking role to the head:
+#
+#   cd ansible && ansible-playbook playbooks/openviking.yml --check --diff
+#   cd ansible && ansible-playbook playbooks/openviking.yml
+#
+# site.yml runs the same role in the head play (tag `openviking`); this exists so
+# a change to it can be converged without everything else the head play
+# carries.
+- name: openviking in Apptainer (unprivileged)
+  hosts: head
+  roles:
+    - { role: openviking, tags: [openviking] }

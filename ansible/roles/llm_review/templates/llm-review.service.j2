@@ -1,0 +1,60 @@
+# {{ ansible_managed }} (llm_review role)
+[Unit]
+Description=llm-review (Apptainer, unprivileged: its own postgres + FastAPI + {{ llm_review_workers }} review workers, judge->llm.metabolomics.us)
+After=network.target
+
+[Service]
+Type=simple
+User={{ llm_review_user }}
+Group={{ llm_review_group }}
+EnvironmentFile={{ llm_review_env_file }}
+Environment=API_HOST={{ llm_review_api_host }} API_PORT={{ llm_review_api_port }} PG_PORT={{ llm_review_pg_port }} WORKER_COUNT={{ llm_review_workers }}
+Environment=PYTHON=/usr/local/bin/python3 PI_CODING_AGENT_DIR=/srv/pi/agent
+# exec, not run: the image's runscript is replaced by the unprivileged
+# entrypoint bound in from {{ llm_review_conf_dir }}.
+ExecStart=/usr/bin/apptainer exec --home {{ llm_review_home }} \
+    --bind {{ llm_review_conf_dir }}:{{ llm_review_conf_dir }}:ro \
+{% for d in llm_review_writable_dirs %}
+    --bind {{ llm_review_data }}/{{ d.name }}:{{ d.dest }} \
+{% endfor %}
+{% for d in llm_review_readonly_dirs %}
+    --bind {{ llm_review_data }}/{{ d.name }}:{{ d.dest }}:ro \
+{% endfor %}
+    --env-file {{ llm_review_env_file }} \
+    {{ llm_review_sif }} /bin/bash {{ llm_review_conf_dir }}/entrypoint.sh
+Restart=on-failure
+RestartSec=5
+# The entrypoint's TERM trap stops postgres with -m fast; give it the time.
+TimeoutStopSec=90
+
+# Hardening, as in the certbot role (probed against apptainer's unprivileged
+# user-namespace mode on whiteale). NOT set, on purpose:
+#   PrivateDevices          hides /dev/fuse; squashfuse cannot mount the SIF
+#   RestrictNamespaces,     apptainer IS a namespace/mount tool
+#   PrivateUsers,
+#   SystemCallFilter
+#   MemoryDenyWriteExecute  node (pi) and python need W+X pages
+#   IPAddressDeny           the judge calls llm.metabolomics.us
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+ReadWritePaths={{ llm_review_home }}{% for d in llm_review_writable_dirs %} {{ llm_review_data }}/{{ d.name }}{% endfor %}
+
+
+[Install]
+WantedBy=multi-user.target

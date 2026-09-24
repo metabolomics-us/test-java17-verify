@@ -1,0 +1,28 @@
+---
+# openviking: the pre-Cognito OpenViking memory service, on :8090. It is the
+# "legacy" upstream the viking role points at (viking_legacy_url) and nginx
+# still proxies /health and /metrics of viking.metabolomics.us to it. Its
+# storage is the head's own Postgres (database openviking on 127.0.0.1:5432),
+# so it keeps no files of its own.
+#
+# Separate from roles/viking on purpose: that role adopted three units byte for
+# byte; this one is rewritten (root -> its own account), and retiring it is a
+# decision of its own.
+
+openviking_user: openviking
+openviking_group: openviking
+openviking_home: /var/lib/openviking
+
+openviking_root: /opt/viking
+openviking_sif: "{{ openviking_root }}/openviking.sif"
+# Placed out of band (OPENVIKING_TOKEN, DATABASE_URL, POSTGRES_*, ...). This
+# role enforces its owner and mode and asserts it exists; it never reads it.
+openviking_env_file: "{{ openviking_root }}/data/secrets/.env"
+
+# The image hardcodes server.listen(port, "0.0.0.0"), so the socket cannot be
+# bound to loopback without rebuilding it. The unit confines the service to
+# loopback with systemd's IP filter instead (IPAddressAllow=localhost,
+# IPAddressDeny=any): `ss` still shows 0.0.0.0:8090, but a packet from any
+# other address never reaches it. openviking's only peers are nginx and the
+# viking portal (in) and Postgres on 127.0.0.1:5432 (out).
+openviking_port: 8090

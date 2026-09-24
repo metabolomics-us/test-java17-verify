@@ -46,6 +46,11 @@
     # everything else here, because nginx owns its vhost; nothing in Slurm or
     # the cluster fabric depends on it, so it goes last.
     - { role: viking, tags: [viking] }
+    # The pre-Cognito OpenViking on :8090 that viking-portal still falls back
+    # to, and review.metabolomics.us. Both are Apptainer images run as their
+    # own unprivileged accounts, never root.
+    - { role: openviking, tags: [openviking, viking] }
+    - { role: llm_review, tags: [llm_review] }
 
 - name: Cluster users (head accounts + live Warewulf users overlay)
   hosts: head
