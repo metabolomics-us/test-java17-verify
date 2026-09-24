@@ -168,7 +168,10 @@ snmp_exporter_version: "0.26.0"   # upstream static binary (no rpm in repos)
 # reachable from here. SwOS switches: pending credential recovery.
 mikrotik_snmp_targets:
   - {name: MAIN_ROUTER, address: 192.168.5.1}
-  - {name: SAC-1308,    address: 10.10.22.2}
+  # SAC-1308 (10.10.22.2) is reachable only via MAIN's GRE tunnel, not from the head
+  # (head routes it out the campus gateway). Its registry is still collected by the SSH
+  # inventory collector (which jumps through MAIN). To add SNMP interface metrics, put a
+  # static route on the head: 10.10.22.0/24 via 192.168.5.1, then re-add it here.
 
 # --- MikroTik monitoring secrets (inline-encrypted) ---
 vault_snmp_community: !vault |
