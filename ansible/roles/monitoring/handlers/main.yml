@@ -14,3 +14,8 @@
     daemon_reload: true
   loop: "{{ postgres_storage_targets }}"
   loop_control: {label: "{{ item.name }}"}
+- name: Restart oauth2-proxy-grafana
+  ansible.builtin.systemd:
+    name: oauth2-proxy-grafana
+    state: restarted
+    daemon_reload: true

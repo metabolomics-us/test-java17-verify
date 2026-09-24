@@ -1,0 +1,21 @@
+---
+# Restarting these is not free: viking-upstream reloads an embedding index and
+# the portal drops any in-flight memory write. Nothing above notifies unless a
+# managed file actually changed.
+- name: restart viking-ollama
+  ansible.builtin.systemd:
+    name: viking-ollama
+    state: restarted
+    daemon_reload: true
+
+- name: restart viking-upstream
+  ansible.builtin.systemd:
+    name: viking-upstream
+    state: restarted
+    daemon_reload: true
+
+- name: restart viking-portal
+  ansible.builtin.systemd:
+    name: viking-portal
+    state: restarted
+    daemon_reload: true

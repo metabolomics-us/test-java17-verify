@@ -82,6 +82,35 @@ slurm_exporter_version: "0.20"
 grafana_port: 3000
 grafana_bind_addr: "127.0.0.1"   # nginx (grafana.metabolomics.us) + oauth2-proxy front it; must stay loopback
 
+# ---- Cognito in front of Grafana (roles/monitoring/tasks/oauth2_proxy_grafana.yml) ----
+# Adopted 2026-09-23 from the hand-written unit that had been running since
+# 2026-09-07. Grafana itself has auth.proxy on and trusts X-Auth-Request-Email,
+# so this proxy is the login: with it off, grafana_bind_addr is the only thing
+# standing between the campus network and every dashboard.
+grafana_oauth2_proxy: true
+# Loopback; the vhost in roles/nginx/files/conf.d/grafana.metabolomics.us.conf
+# is the only way in, so a port changed here must be changed there too. 4180,
+# one below the CI proxy's 4181.
+grafana_oauth2_listen: "127.0.0.1:4180"
+grafana_oauth2_redirect_url: "https://grafana.metabolomics.us/oauth2/callback"
+grafana_oidc_issuer: "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0PCp"
+# The Cognito app client for Grafana, distinct from the CI one. An OAuth client
+# id travels in every redirect and is not a secret, so unlike its partner
+# secret it is not vaulted.
+grafana_oidc_client_id: "7ml3dkajbdas7331kg44erdaas"
+# Vault or -e; never committed. The role asserts both are non-empty before it
+# will rewrite the live env file.
+grafana_oidc_client_secret: "{{ vault_grafana_oidc_client_secret | default('') }}"
+# Must decode to 16, 24 or 32 BYTES; a 44 character base64 string is read
+# literally and refused. See the note in the CI proxy's template.
+grafana_oauth2_cookie_secret: "{{ vault_grafana_oauth2_cookie_secret | default('') }}"
+
+# ---- Viking memory stack (roles/viking) ----
+# Nothing here on purpose: the whole of it is in roles/viking/defaults/main.yml,
+# which is where the prose explaining the three units belongs, and its one
+# secret is read straight from the vault as vault_viking_upstream_root_api_key.
+# Adopted 2026-09-23.
+
 # ---- Postgres storage / bloat / index observability ----
 # The stock postgres_exporter collectors expose nothing per-table or per-index (the
 # only size metric is pg_database_size_bytes). That gap let a 2 TB table appear in

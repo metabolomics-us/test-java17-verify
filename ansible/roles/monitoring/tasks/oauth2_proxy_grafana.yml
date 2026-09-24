@@ -1,0 +1,100 @@
+---
+# Cognito in front of grafana.metabolomics.us.
+#
+# It lives in THIS role, not in nginx and not in woodpecker, because it is part
+# of how Grafana authenticates: grafana.ini trusts X-Auth-Request-Email and has
+# no local login for anyone but admin, so this proxy is the only thing between
+# the internet and every dashboard. Move it and the two halves of one auth
+# decision end up in different roles.
+#
+# The CI proxy in roles/woodpecker is the same pattern one port along, and this
+# was the instance it was copied from. Two units rather than one because they
+# terminate different hostnames with different Cognito clients and different
+# allowed groups; oauth2-proxy serves a single upstream per process.
+#
+# ADOPTED, not redesigned. The env file and the unit reproduce what is deployed
+# byte for byte and carry no `{{ ansible_managed }}` header, so converging a
+# running head does not rewrite the unit and restart the proxy. That header is a
+# follow-up for a window where dropping every Grafana session is acceptable.
+
+- name: Refuse to converge the Grafana proxy without its secrets
+  ansible.builtin.assert:
+    that:
+      - grafana_oidc_client_id | length > 0
+      - grafana_oidc_client_secret | length > 0
+      - grafana_oauth2_cookie_secret | length > 0
+    fail_msg: >-
+      Set vault_grafana_oidc_client_secret / vault_grafana_oauth2_cookie_secret
+      (vault or -e), and grafana_oidc_client_id. Converging with them empty
+      rewrites the live env file with blanks and locks everyone out of
+      grafana.metabolomics.us, including the wall displays.
+    quiet: true
+  when: grafana_oauth2_proxy
+
+# Nothing in this repository installs /usr/local/bin/oauth2-proxy; it was put
+# there by hand and the woodpecker role assumes it the same way. Asserted rather
+# than installed, because installing it is a change and this is an adoption: a
+# fresh head would otherwise enable a unit whose ExecStart does not exist and
+# only find out at the first restart.
+- name: Look for the oauth2-proxy binary
+  ansible.builtin.stat:
+    path: /usr/local/bin/oauth2-proxy
+  register: grafana_oauth2_bin
+  changed_when: false
+  when: grafana_oauth2_proxy
+
+- name: Refuse to converge without the oauth2-proxy binary
+  ansible.builtin.assert:
+    that:
+      - grafana_oauth2_bin.stat.exists
+    fail_msg: >-
+      /usr/local/bin/oauth2-proxy is missing. It is placed out of band (see the
+      oauth2-proxy releases page); no role installs it. Both this proxy and the
+      CI one in roles/woodpecker run that same binary.
+    quiet: true
+  when: grafana_oauth2_proxy
+
+# Shared with roles/woodpecker, which creates it with the same mode. Whichever
+# runs first wins and the other is a no-op; monitoring happens to be earlier in
+# site.yml, so this must not assume woodpecker has been here.
+- name: oauth2-proxy config directory
+  ansible.builtin.file:
+    path: /etc/oauth2-proxy
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: grafana_oauth2_proxy
+
+- name: oauth2-proxy environment for Grafana
+  ansible.builtin.template:
+    src: oauth2-proxy-grafana.env.j2
+    dest: /etc/oauth2-proxy/grafana.env
+    owner: root
+    group: root
+    # Carries the Cognito client secret and the cookie key.
+    mode: "0600"
+  no_log: true
+  notify: Restart oauth2-proxy-grafana
+  when: grafana_oauth2_proxy
+
+# A verbatim copy rather than a template: it carries no variables, and matching
+# the deployed bytes is what keeps a converge from restarting the proxy. The
+# equivalent CI unit is a template only because it was written new.
+- name: oauth2-proxy unit for Grafana
+  ansible.builtin.copy:
+    src: oauth2-proxy-grafana.service
+    dest: /etc/systemd/system/oauth2-proxy-grafana.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart oauth2-proxy-grafana
+  when: grafana_oauth2_proxy
+
+- name: oauth2-proxy for Grafana enabled and running
+  ansible.builtin.systemd:
+    name: oauth2-proxy-grafana
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: grafana_oauth2_proxy

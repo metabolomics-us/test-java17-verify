@@ -1,0 +1,91 @@
+---
+# Viking: the private memory stack on the head node (viking.metabolomics.us).
+#
+# Three units that only make sense together, which is why they share one role
+# rather than sitting beside whatever they resemble:
+#
+#   viking-ollama    CPU-only embedding + VLM models on 127.0.0.1:11434
+#   viking-upstream  a PINNED OpenViking build in an Apptainer image; the
+#                    memory store itself, on 127.0.0.1:1933
+#   viking-portal    the Cognito front door and the Pi compatibility API,
+#                    on 127.0.0.1:8091; the only one nginx proxies to
+#
+# The dependency runs ollama -> upstream -> portal and the units encode it
+# (viking-upstream is After= viking-ollama), so splitting them across roles
+# would scatter an ordering that has to be read as a whole.
+#
+# ADOPTION, NOT DESIGN. Every value below was read back off the running head on
+# 2026-09-23 and is what is live. The templates reproduce the deployed files
+# byte for byte, deliberately including their existing comments and deliberately
+# WITHOUT an `{{ ansible_managed }}` header, because a header would rewrite a
+# live unit and the notify would restart a running service. Same reasoning the
+# nginx role applies to the vhosts it adopted. See the PR for the follow-ups.
+
+# ---- viking-portal ----
+viking_portal_origin: "https://viking.metabolomics.us"
+# Loopback only: nginx terminates TLS and owns the vhost (roles/nginx/files/
+# conf.d/viking.conf), so a port changed here must be changed there too.
+viking_portal_port: 8091
+viking_cognito_issuer: "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0PCp"
+viking_cognito_domain: "https://us-west-2gjtcm0pcp.auth.us-west-2.amazoncognito.com"
+# A dedicated app client, NOT the scheduler client and not the one oauth2-proxy
+# uses for Grafana or CI. Public by construction (it travels in every redirect),
+# so it lives here rather than in the vault; its secret does not.
+viking_cognito_client_id: "4cve1a48rf1p827a85bu42c3ss"
+viking_upstream_url: "http://127.0.0.1:1933"
+# The pre-Cognito service that is still answering on 8090. Kept so old Pi
+# clients that hold a bearer token keep working; retiring it is a separate
+# decision from adopting this stack.
+viking_legacy_url: "http://127.0.0.1:8090"
+
+# ---- viking-upstream ----
+viking_upstream_bind: "127.0.0.1"
+viking_upstream_port: 1933
+viking_ollama_api_base: "http://127.0.0.1:11434/v1"
+# ov.conf's auth_mode is "trusted": this key IS the authentication, and the
+# portal presents it on every call. The same value is deployed a second time as
+# /etc/viking-portal/upstream-root-key (verified identical by hash on
+# 2026-09-23), which is the caller's copy and stays out of band.
+# Vault or -e; never committed.
+viking_upstream_root_api_key: "{{ vault_viking_upstream_root_api_key | default('') }}"
+
+# ---- secrets that are NOT templated ----
+#
+# portal.env reads its secrets through *_FILE indirection rather than inline, so
+# the values never pass through Ansible at all. This role manages the path,
+# owner and mode of each file and asserts it exists; the CONTENTS are placed out
+# of band and stay that way. Adding them to the vault would be a change of
+# posture, not an adoption, and it is a real decision rather than a detail:
+# database-url carries a live Postgres DSN.
+viking_portal_secret_files:
+  - cognito-secret
+  - database-url
+  - upstream-root-key
+  - legacy-token
+
+# ---- the units themselves ----
+#
+# Order matters on a cold start and the units encode it, so keep this list in
+# dependency order: ollama answers embeddings, upstream needs them, portal
+# needs upstream.
+viking_services:
+  - viking-ollama
+  - viking-upstream
+  - viking-portal
+
+# What is deployed, captured so a converge is a no-op. A hand-installed unit
+# keeps the mode and ownership of whoever copied it in, and these three were
+# copied in by a person. root:root 0644 is the right answer and it is a
+# follow-up, because changing it here rewrites three live units.
+viking_unit_owner: wohlgemuth
+viking_unit_group: wohlgemuth
+viking_unit_mode: "0664"
+
+# Top-level payload directories. The owner differs per service because the
+# deployment does: the node application under /opt/viking-portal is written by
+# root and only READ by its service account, while the other two own their own
+# trees. Group is always the service account.
+viking_payload_dirs:
+  - { name: viking-ollama, owner: viking-ollama }
+  - { name: viking-upstream, owner: viking-upstream }
+  - { name: viking-portal, owner: root }

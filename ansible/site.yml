@@ -35,6 +35,10 @@
     # Woodpecker's deploy hook for flasheic.metabolomics.us: a forced-command
     # account, so CI can ask for a deploy of main's tip and nothing else.
     - { role: flasheic_deploy, tags: [flasheic_deploy, ci] }
+    # The private memory stack behind viking.metabolomics.us. After nginx like
+    # everything else here, because nginx owns its vhost; nothing in Slurm or
+    # the cluster fabric depends on it, so it goes last.
+    - { role: viking, tags: [viking] }
 
 - name: Cluster users (head accounts + live Warewulf users overlay)
   hosts: head

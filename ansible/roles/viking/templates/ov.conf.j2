@@ -1,0 +1,34 @@
+{
+  "server": {
+    "host": "{{ viking_upstream_bind }}",
+    "port": {{ viking_upstream_port }},
+    "auth_mode": "trusted",
+    "root_api_key": "{{ viking_upstream_root_api_key }}",
+    "cors_origins": []
+  },
+  "storage": {
+    "workspace": "/data",
+    "vectordb": {
+      "name": "context",
+      "backend": "local"
+    },
+    "agfs": {
+      "backend": "local"
+    }
+  },
+  "embedding": {
+    "dense": {
+      "provider": "ollama",
+      "model": "nomic-embed-text",
+      "api_base": "{{ viking_ollama_api_base }}",
+      "dimension": 768,
+      "input": "text"
+    }
+  },
+  "vlm": {
+    "provider": "ollama",
+    "model": "qwen2.5:0.5b",
+    "api_base": "{{ viking_ollama_api_base }}",
+    "api_key": "ollama"
+  }
+}

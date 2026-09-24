@@ -58,6 +58,23 @@ def _tokens(key):
         return {o: t for o, t in pairs} or None
     return get
 
+def _json_path(*keys):
+    """Walk a JSON config. Returns None rather than raising on a file that
+    is unparseable or shaped differently, so one bad config is reported as
+    one MISSING line instead of aborting the whole recovery."""
+    def get(b):
+        try:
+            node = json.loads(b)
+        except ValueError:
+            return None
+        for k in keys:
+            if not isinstance(node, dict) or k not in node:
+                return None
+            node = node[k]
+        return node if isinstance(node, str) else None
+    return get
+
+
 def _b64(b):
     return base64.b64encode(b).decode()
 
@@ -100,6 +117,15 @@ SOURCES = [
     # Only when woodpecker_forward_auth is true; absent while it is false:
     # ("woodpecker_forward_auth_forge_token", "/etc/woodpecker/server.env",
     #  _line("WOODPECKER_FORWARD_AUTH_FORGE_TOKEN")),
+    # Added 2026-09-23 with the five hand-managed head services. Same file
+    # layout as the CI proxy above, one hostname along.
+    ("vault_grafana_oidc_client_secret",  "/etc/oauth2-proxy/grafana.env",   _line("OAUTH2_PROXY_CLIENT_SECRET")),
+    ("vault_grafana_oauth2_cookie_secret", "/etc/oauth2-proxy/grafana.env",  _line("OAUTH2_PROXY_COOKIE_SECRET")),
+    # ov.conf is JSON, not KEY=VALUE, so it needs its own extractor. The same
+    # key is ALSO deployed as /etc/viking-portal/upstream-root-key (the
+    # caller's copy, verified identical on 2026-09-23); ov.conf is read here
+    # because it is the definition rather than a copy of it.
+    ("vault_viking_upstream_root_api_key", "/etc/viking-upstream/ov.conf",   _json_path("server", "root_api_key")),
 ]
 
 

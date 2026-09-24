@@ -13,6 +13,43 @@
     dest: /etc/nmstate/head.yml
     mode: "0644"
 
+# head-netstate applies the file above once at boot and then deletes it, so the
+# head comes up on the right addresses before Ansible (or anything else) can
+# reach it. The kickstart writes the same unit inline, because on a fresh
+# install nothing else exists yet; this adopts the running copy so a rebuilt
+# head and a converged head agree. The two were compared byte for byte on
+# 2026-09-23 and are identical, so the duplication is a record, not drift.
+#
+# A verbatim copy, no ansible_managed header: this file is shipped by the
+# kickstart too, and the two must stay comparable.
+#
+# NOTE the interaction with the task above. ExecStartPost removes
+# /etc/nmstate/head.yml on a successful apply, and the render puts it straight
+# back, which is why ConditionPathExists is satisfied on a host that booted
+# months ago. That is harmless (the unit is Type=oneshot with
+# RemainAfterExit=yes and has already run) but it means the condition no longer
+# means "first boot" after the first converge.
+- name: head-netstate unit (first-boot nmstate apply)
+  ansible.builtin.copy:
+    src: head-netstate.service
+    dest: /etc/systemd/system/head-netstate.service
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [netstate]
+
+# enabled only, and deliberately NO state: and no handler. ExecStart is
+# `nmstatectl apply` against the head's own NICs, including the interface every
+# converge arrives over; a restart would reapply the network under the running
+# SSH session. systemd will not re-run it by itself (oneshot, RemainAfterExit,
+# already active), and that is exactly the property worth keeping.
+- name: head-netstate enabled for the next boot
+  ansible.builtin.systemd:
+    name: head-netstate
+    enabled: true
+    daemon_reload: true
+  tags: [netstate]
+
 - name: Apply network state (declarative, idempotent, reboot-proven)
   ansible.builtin.command: nmstatectl apply /etc/nmstate/head.yml
   # nmstatectl apply always exits 0 and prints the desired state whether or not it

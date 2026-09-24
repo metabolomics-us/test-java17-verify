@@ -1,0 +1,167 @@
+---
+# See defaults/main.yml for what this stack is and why the three units share a
+# role. This file adopts what is already running; it does not redesign it.
+
+- name: Refuse to converge without the upstream root key
+  ansible.builtin.assert:
+    that:
+      - viking_upstream_root_api_key | length > 0
+    fail_msg: >-
+      Set vault_viking_upstream_root_api_key (vault or -e). ov.conf runs
+      auth_mode "trusted", so that key IS the authentication between the portal
+      and the memory store. Converging with it empty rewrites the live config
+      with a blank key and every portal call starts failing.
+    quiet: true
+
+# The three accounts are separate on purpose. viking-upstream runs a pinned
+# third-party image with a workspace bound into it, and viking-portal holds a
+# Postgres DSN; neither should be able to read the other's state directory.
+#
+# /var/lib/<service> is both the state directory AND the account's home, which
+# is why create_home is on: the unit's ProtectHome=true plus ReadWritePaths is
+# written against exactly that layout.
+- name: Service accounts
+  ansible.builtin.user:
+    name: "{{ item }}"
+    system: true
+    home: "/var/lib/{{ item }}"
+    create_home: true
+    shell: /sbin/nologin
+  loop: "{{ viking_services }}"
+
+- name: State directories
+  ansible.builtin.file:
+    path: "/var/lib/{{ item }}"
+    state: directory
+    owner: "{{ item }}"
+    group: "{{ item }}"
+    mode: "0700"
+  loop: "{{ viking_services }}"
+
+# The PAYLOADS under /opt are deliberately unmanaged: an ollama build, a node
+# application deployed by its own pipeline, and a 320 MB Apptainer image. This
+# role owns the top directory's ownership and mode only, so the perimeter is
+# recorded without this repo pretending to be the thing that ships the code.
+#
+# NOT recursive. /opt/viking-ollama is owned by its service account but its
+# bin/ and lib/ below it are root-owned, and a recurse would rewrite that.
+- name: Payload directories (contents deliberately unmanaged)
+  ansible.builtin.file:
+    path: "/opt/{{ item.name }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.name }}"
+    mode: "0750"
+  loop: "{{ viking_payload_dirs }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# ---- viking-portal configuration ----
+
+- name: Portal configuration directory
+  ansible.builtin.file:
+    path: /etc/viking-portal
+    state: directory
+    owner: viking-portal
+    group: viking-portal
+    mode: "0750"
+
+- name: Portal environment
+  ansible.builtin.template:
+    src: portal.env.j2
+    dest: /etc/viking-portal/portal.env
+    owner: viking-portal
+    group: viking-portal
+    # No secret is in this file; every one of them is reached through *_FILE
+    # indirection. 0600 anyway, because it names where those files are and the
+    # deployed file is 0600.
+    mode: "0600"
+  notify: restart viking-portal
+
+# The four *_FILE targets. Their CONTENTS are out of band (see defaults), so
+# this asserts presence and enforces the mode rather than writing them. A
+# missing one is a hard stop: node reads them at startup and the portal would
+# come up unable to authenticate anybody.
+- name: Look for the out-of-band portal secrets
+  ansible.builtin.stat:
+    path: "/etc/viking-portal/{{ item }}"
+  loop: "{{ viking_portal_secret_files }}"
+  register: viking_portal_secret_stat
+  changed_when: false
+
+- name: Refuse to converge with a portal secret file missing
+  ansible.builtin.assert:
+    that:
+      - viking_portal_secret_stat.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: >-
+      One of /etc/viking-portal/{{ viking_portal_secret_files | join(', ') }} is
+      missing. These are placed by hand and are NOT in the vault; this role only
+      enforces their owner and mode. Restore them from the operator's copy
+      before converging.
+    quiet: true
+
+- name: Portal secret files stay 0600 and owned by the service
+  ansible.builtin.file:
+    path: "/etc/viking-portal/{{ item }}"
+    state: file
+    owner: viking-portal
+    group: viking-portal
+    mode: "0600"
+  loop: "{{ viking_portal_secret_files }}"
+
+# ---- viking-upstream configuration ----
+
+- name: Upstream configuration directory
+  ansible.builtin.file:
+    path: /etc/viking-upstream
+    state: directory
+    owner: viking-upstream
+    group: viking-upstream
+    mode: "0750"
+
+# The single file viking-upstream reads. The unit passes it with --config
+# through a read-only bind (/etc/viking-upstream into the container at the same
+# path), so it is the whole of the service's configuration: bind address, the
+# root key, the workspace inside the container, and which ollama models it
+# embeds with.
+- name: Upstream configuration
+  ansible.builtin.template:
+    src: ov.conf.j2
+    dest: /etc/viking-upstream/ov.conf
+    owner: viking-upstream
+    group: viking-upstream
+    # Carries root_api_key in plaintext, which is how the service is built.
+    mode: "0600"
+  no_log: true
+  notify: restart viking-upstream
+
+# ---- units ----
+
+# Verbatim copies, not templates: these carry no variables, and reproducing
+# them byte for byte is what makes a converge a no-op on a host whose services
+# are already up. Same approach as the nginx role's adopted vhosts.
+#
+# The owner and mode below (wohlgemuth:wohlgemuth 0664) are what is deployed,
+# not what is right. Normalising them to root:root 0644 is a one line change
+# that rewrites three live units, so it is a follow-up for a window where a
+# restart is acceptable, not part of the adoption.
+- name: systemd units
+  ansible.builtin.copy:
+    src: "{{ item }}.service"
+    dest: "/etc/systemd/system/{{ item }}.service"
+    owner: "{{ viking_unit_owner }}"
+    group: "{{ viking_unit_group }}"
+    mode: "{{ viking_unit_mode }}"
+  loop: "{{ viking_services }}"
+  notify: "restart {{ item }}"
+
+# daemon_reload lives here rather than in the handlers so a first, from-scratch
+# converge can start units systemd has never seen. On an adopted host nothing
+# above changes, so nothing here does either.
+- name: Enable and start
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: "{{ viking_services }}"

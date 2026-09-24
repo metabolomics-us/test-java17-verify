@@ -9,3 +9,8 @@
   ansible.builtin.import_tasks: postgres_storage_exporter.yml
 - name: Grafana
   ansible.builtin.import_tasks: grafana.yml
+# After grafana.yml: the proxy is only useful once Grafana is listening on
+# the loopback address it forwards to.
+- name: Oauth2_proxy_grafana
+  ansible.builtin.import_tasks: oauth2_proxy_grafana.yml
+  tags: [grafana_auth]
