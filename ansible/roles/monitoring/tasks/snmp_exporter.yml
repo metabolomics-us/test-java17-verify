@@ -17,7 +17,10 @@
 
 - name: Fetch + unpack snmp_exporter static binary (idempotent via creates)
   ansible.builtin.unarchive:
-    src: "https://github.com/prometheus/snmp_exporter/releases/download/v{{ snmp_exporter_version }}/snmp_exporter-{{ snmp_exporter_version }}.linux-amd64.tar.gz"
+    src: >-
+      {{ 'https://github.com/prometheus/snmp_exporter/releases/download/v'
+         ~ snmp_exporter_version ~ '/snmp_exporter-'
+         ~ snmp_exporter_version ~ '.linux-amd64.tar.gz' }}
     dest: /opt/snmp_exporter
     remote_src: true
     extra_opts: [--strip-components=1]
