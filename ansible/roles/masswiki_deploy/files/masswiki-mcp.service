@@ -1,0 +1,15 @@
+[Unit]
+Description=MassWiki MCP (read-only)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/node /opt/masswiki-mcp/dist/index.js
+WorkingDirectory=/opt/masswiki-mcp
+EnvironmentFile=/etc/masswiki-mcp/env
+Restart=always
+User=root
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

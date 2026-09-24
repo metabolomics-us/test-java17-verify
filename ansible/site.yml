@@ -35,6 +35,9 @@
     # Woodpecker's deploy hook for flasheic.metabolomics.us: a forced-command
     # account, so CI can ask for a deploy of main's tip and nothing else.
     - { role: flasheic_deploy, tags: [flasheic_deploy, ci] }
+    # masswiki.mcp.metabolomics.us: the service (unit + vaulted env) and the
+    # same forced-command deploy hook as flasheic, for metabolomics-us/masswiki-mcp.
+    - { role: masswiki_deploy, tags: [masswiki_deploy, ci] }
     # The private memory stack behind viking.metabolomics.us. After nginx like
     # everything else here, because nginx owns its vhost; nothing in Slurm or
     # the cluster fabric depends on it, so it goes last.

@@ -1,0 +1,143 @@
+---
+- name: Deploy account (reachable only through its forced command)
+  ansible.builtin.user:
+    name: "{{ masswiki_deploy_user }}"
+    system: true
+    shell: /bin/bash
+    home: "/var/lib/{{ masswiki_deploy_user }}-home"
+    create_home: true
+    password: "!"
+
+# Warewulf's /etc/profile.d/ssh_setup.sh runs on this account's first ssh
+# session (RHEL's /etc/bashrc sources profile.d even for `bash -c`), mints a
+# ~/.ssh/cluster key and appends it to authorized_keys UNRESTRICTED -- a
+# second way in that skips the forced command. The script does nothing when
+# ~/.ssh/config exists, so one is laid down, root-owned so the account
+# cannot remove it.
+- name: ~/.ssh for the deploy account
+  ansible.builtin.file:
+    path: "/var/lib/{{ masswiki_deploy_user }}-home/.ssh"
+    state: directory
+    owner: "{{ masswiki_deploy_user }}"
+    group: "{{ masswiki_deploy_user }}"
+    mode: "0700"
+
+- name: Keep Warewulf's ssh_setup.sh from minting a key here
+  ansible.builtin.copy:
+    dest: "/var/lib/{{ masswiki_deploy_user }}-home/.ssh/config"
+    content: |
+      # Managed by Ansible (masswiki_deploy role). Its existence is what stops
+      # /etc/profile.d/ssh_setup.sh adding an unrestricted key for this account.
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Remove a key ssh_setup.sh already minted
+  ansible.builtin.file:
+    path: "/var/lib/{{ masswiki_deploy_user }}-home/.ssh/{{ item }}"
+    state: absent
+  loop: [cluster, cluster.pub]
+
+- name: Only the CI key, only from the fabric, only the one command
+  ansible.posix.authorized_key:
+    user: "{{ masswiki_deploy_user }}"
+    exclusive: true
+    key: >-
+      restrict,from="{{ masswiki_deploy_from }}",command="/usr/local/bin/masswiki-deploy-request"
+      {{ masswiki_deploy_ci_pubkey }}
+
+- name: State and log directories (root only)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ masswiki_deploy_dir }}"
+    - "{{ masswiki_deploy_log_dir }}"
+
+# Generated here and never leaves the host. Registered on the GitHub repo
+# as a READ-ONLY deploy key; see the README note in the wrapper.
+- name: GitHub deploy key (read-only on metabolomics-us/masswiki-mcp)
+  community.crypto.openssh_keypair:
+    path: "{{ masswiki_deploy_dir }}/github_ed25519"
+    type: ed25519
+    comment: "whiteale masswiki-deploy (read-only)"
+    owner: root
+    group: root
+    mode: "0600"
+  register: masswiki_deploy_github_key
+
+- name: Pin github.com's host key
+  ansible.builtin.copy:
+    src: github_known_hosts
+    dest: "{{ masswiki_deploy_dir }}/github_known_hosts"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Wrappers
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - { src: masswiki-deploy-request.j2, dest: /usr/local/bin/masswiki-deploy-request }
+    - { src: masswiki-deploy.j2, dest: /usr/local/sbin/masswiki-deploy }
+    - { src: masswiki-deploy-run.j2, dest: /usr/local/sbin/masswiki-deploy-run }
+
+# validate: a malformed drop-in disables sudo for everyone on the head.
+- name: The one privileged command the deploy account may run
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/masswiki-deploy
+    content: |
+      # Managed by Ansible (masswiki_deploy role); edits are overwritten.
+      {{ masswiki_deploy_user }} ALL=(root) NOPASSWD: /usr/local/sbin/masswiki-deploy
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "visudo -cf %s"
+
+- name: Say which public key to register on GitHub
+  ansible.builtin.debug:
+    msg: >-
+      Read-only deploy key for metabolomics-us/masswiki-mcp:
+      {{ masswiki_deploy_github_key.public_key }}
+  when: masswiki_deploy_github_key.changed
+
+# ---- the service itself ----
+- name: Service unit
+  ansible.builtin.copy:
+    src: masswiki-mcp.service
+    dest: /etc/systemd/system/masswiki-mcp.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart masswiki-mcp
+
+- name: Runtime env directory
+  ansible.builtin.file:
+    path: /etc/masswiki-mcp
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Runtime env (DB password from the vault)
+  ansible.builtin.template:
+    src: masswiki-mcp.env.j2
+    dest: /etc/masswiki-mcp/env
+    owner: root
+    group: root
+    mode: "0600"
+  diff: false
+  notify: restart masswiki-mcp
+
+- name: Service enabled and running
+  ansible.builtin.systemd:
+    name: masswiki-mcp.service
+    enabled: true
+    state: started
