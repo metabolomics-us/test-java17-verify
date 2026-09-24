@@ -1,0 +1,236 @@
+---
+# certbot in Apptainer, as the unprivileged certbot user. See README.md.
+
+- name: Require the Route53 credentials
+  ansible.builtin.assert:
+    that:
+      - certbot_aws_access_key_id | length == 20
+      - certbot_aws_access_key_id is match('^AKIA')
+      - certbot_aws_secret_access_key | length == 40
+    fail_msg: >-
+      vault_certbot_aws_access_key_id / vault_certbot_aws_secret_access_key
+      are missing or malformed. Without them the dns-route53 lineages
+      (flasheic-onprem, mcp) stop renewing -- silently, until they expire.
+    quiet: true
+
+- name: Check apptainer is installed
+  ansible.builtin.command: /usr/bin/apptainer --version
+  register: certbot_apptainer_version
+  changed_when: false
+  check_mode: false
+
+# ---- the account --------------------------------------------------------
+- name: Certbot group
+  ansible.builtin.group:
+    name: "{{ certbot_group }}"
+    system: true
+
+- name: Certbot system account (no login)
+  ansible.builtin.user:
+    name: "{{ certbot_user }}"
+    group: "{{ certbot_group }}"
+    system: true
+    home: "{{ certbot_home }}"
+    create_home: false
+    shell: /sbin/nologin
+    comment: "certbot (Apptainer, unprivileged)"
+
+- name: Certbot's own directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ certbot_user }}"
+    group: "{{ certbot_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ certbot_home }}", mode: "0700" }
+    - { path: "{{ certbot_home }}/.aws", mode: "0700" }
+    - { path: "{{ certbot_image_dir }}", mode: "0700" }
+    - { path: "{{ certbot_work_dir }}", mode: "0700" }
+    - { path: "{{ certbot_reload_dir }}", mode: "0755" }
+    - { path: "{{ certbot_logs_dir }}", mode: "0750" }
+
+# Mirrors the file the way it was laid down by hand (byte for byte), so the
+# first converge reports it unchanged. diff:false as well as no_log: a
+# --diff run would otherwise print the key.
+- name: Route53 credentials (certbot only)
+  ansible.builtin.template:
+    src: aws-credentials.j2
+    dest: "{{ certbot_home }}/.aws/credentials"
+    owner: "{{ certbot_user }}"
+    group: "{{ certbot_group }}"
+    mode: "0600"
+  no_log: true
+  diff: false
+
+- name: AWS client config
+  ansible.builtin.template:
+    src: aws-config.j2
+    dest: "{{ certbot_home }}/.aws/config"
+    owner: "{{ certbot_user }}"
+    group: "{{ certbot_group }}"
+    mode: "0600"
+
+# ---- the image ------------------------------------------------------------
+- name: Image pull helper
+  ansible.builtin.template:
+    src: certbot-apptainer-pull.j2
+    dest: /usr/local/libexec/certbot-apptainer-pull
+    owner: root
+    group: root
+    mode: "0755"
+
+# runuser, not become_user: the pull runs as certbot, and nothing of
+# Ansible's module machinery has to be readable by that account.
+# `creates` is the digest-named SIF, which the helper only publishes after
+# certbot has run from it.
+- name: Pull the pinned image as certbot
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/runuser
+      - -u
+      - "{{ certbot_user }}"
+      - --
+      - /usr/local/libexec/certbot-apptainer-pull
+      - "{{ certbot_sif }}"
+    creates: "{{ certbot_sif }}"
+
+- name: Certbot wrapper
+  ansible.builtin.template:
+    src: certbot-apptainer.j2
+    dest: /usr/local/sbin/certbot-apptainer
+    owner: root
+    group: root
+    mode: "0755"
+
+# ---- state the container writes ----------------------------------------
+# The config dir keeps its path (every vhost reads /etc/letsencrypt/live/...)
+# but moves to certbot. Keys stay 0600/0700: nginx's master is root and
+# still reads them; nothing else can.
+- name: Find config-dir entries certbot does not own
+  ansible.builtin.command: >-
+    find {{ certbot_config_dir }}
+    ( ! -user {{ certbot_user }} -o ! -group {{ certbot_group }} ) -print -quit
+  register: certbot_config_foreign
+  changed_when: false
+  check_mode: false
+
+- name: Back up the config dir before changing its ownership
+  ansible.builtin.shell: >-
+    umask 077 &&
+    tar -C {{ certbot_config_dir | dirname }} -czpf
+    /root/letsencrypt-backup-{{ ansible_date_time.iso8601_basic_short }}.tgz
+    {{ certbot_config_dir | basename }}
+  when: certbot_config_foreign.stdout | length > 0
+
+# chown -h, not the file module: `file recurse` follows the live/ symlinks
+# into archive/ instead of changing the links themselves.
+- name: Hand the config dir to certbot
+  ansible.builtin.command: >-
+    find {{ certbot_config_dir }}
+    ( ! -user {{ certbot_user }} -o ! -group {{ certbot_group }} )
+    -exec chown -h {{ certbot_user }}:{{ certbot_group }} {} +
+  when: certbot_config_foreign.stdout | length > 0
+
+# The webroot's top stays as the RPM ships it (root 0755); only the challenge
+# directory is certbot's. certbot's webroot plugin leaves existing directories
+# alone, and an RPM upgrade that resets /var/lib/letsencrypt cannot touch a
+# directory it does not own.
+- name: ACME challenge directories in the webroot
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "0755"
+  loop:
+    - { path: "{{ certbot_webroot }}/.well-known", owner: root }
+    - { path: "{{ certbot_webroot }}/.well-known/acme-challenge", owner: "{{ certbot_user }}" }
+
+# The one that was here called systemctl -- which neither exists in the
+# container nor may be run by certbot.
+- name: Deploy hook (signals the reload unit)
+  ansible.builtin.template:
+    src: reload-nginx.sh.j2
+    dest: "{{ certbot_config_dir }}/renewal-hooks/deploy/reload-nginx.sh"
+    owner: "{{ certbot_user }}"
+    group: "{{ certbot_group }}"
+    mode: "0755"
+
+# force:false -- creating it must not look like a renewal to the path unit.
+- name: Reload stamp
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ certbot_reload_stamp }}"
+    force: false
+    owner: "{{ certbot_user }}"
+    group: "{{ certbot_group }}"
+    mode: "0644"
+
+- name: Rotate the new log dir
+  ansible.builtin.template:
+    src: logrotate.j2
+    dest: /etc/logrotate.d/certbot-apptainer
+    owner: root
+    group: root
+    mode: "0644"
+
+# ---- units ------------------------------------------------------------------
+- name: Certbot services
+  ansible.builtin.template:
+    src: certbot-apptainer.service.j2
+    dest: "/etc/systemd/system/{{ item.name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: certbot-apptainer.service
+      description: Renew Let's Encrypt certificates (certbot in Apptainer, unprivileged)
+      args: renew --noninteractive --no-random-sleep-on-renew
+    - name: certbot-apptainer-dryrun.service
+      description: Rehearse every renewal against the staging server (certbot in Apptainer, unprivileged)
+      args: renew --dry-run --noninteractive --no-random-sleep-on-renew
+  loop_control:
+    label: "{{ item.name }}"
+  register: certbot_units_service
+  notify: Reload systemd
+
+- name: Timer and nginx-reload units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - certbot-apptainer.timer
+    - certbot-nginx-reload.path
+    - certbot-nginx-reload.service
+  register: certbot_units_other
+  notify: Reload systemd
+
+- name: Load the units before enabling them
+  ansible.builtin.meta: flush_handlers
+
+# Root certbot never runs again. The RPMs stay installed (their removal is a
+# separate decision; see README), but their timer and service are masked.
+- name: Mask the RPM's root certbot timer and service
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+    masked: true
+  loop:
+    - certbot-renew.timer
+    - certbot-renew.service
+
+# In --check the unit files were never written, so there is nothing to enable.
+- name: Enable the renewal timer and the reload watcher
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - certbot-apptainer.timer
+    - certbot-nginx-reload.path
+  when: not (ansible_check_mode and (certbot_units_service.changed or certbot_units_other.changed))

@@ -1,0 +1,11 @@
+# {{ ansible_managed }} (certbot role)
+[Unit]
+Description=Twice-daily certbot renewal check (Apptainer, unprivileged)
+
+[Timer]
+OnCalendar={{ certbot_timer_oncalendar }}
+RandomizedDelaySec={{ certbot_timer_randomized_delay }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

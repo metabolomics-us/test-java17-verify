@@ -1,0 +1,46 @@
+---
+# certbot, run from an Apptainer image as the unprivileged `certbot` user.
+# Root never runs certbot on this host: the RPM's certbot-renew timer is
+# masked, and the wrapper refuses uid 0. See README.md.
+
+certbot_user: certbot
+certbot_group: certbot
+certbot_home: /var/lib/certbot
+
+# The official image with the Route53 plugin, pinned by the multi-arch INDEX
+# digest (docker.io/certbot/dns-route53:v5.8.0). Bumping it is a one-line
+# change: the role pulls a new SIF beside the old one and repoints the wrapper.
+#   curl -sI -H "Authorization: Bearer $T" \
+#     -H 'Accept: application/vnd.oci.image.index.v1+json' \
+#     https://registry-1.docker.io/v2/certbot/dns-route53/manifests/<tag>
+certbot_image: docker.io/certbot/dns-route53
+certbot_image_tag: v5.8.0
+certbot_image_digest: "sha256:38fdfaed25f1e2554b22b835d257756afcfe3acacb8f943ec0884c251e561130"
+certbot_image_dir: "{{ certbot_home }}/images"
+certbot_sif: "{{ certbot_image_dir }}/certbot-dns-route53-{{ certbot_image_tag }}-{{ (certbot_image_digest | regex_replace('^sha256:', ''))[:12] }}.sif"
+
+# Same config dir as before, so no nginx vhost changes. The work and log dirs
+# are NEW paths (not /var/lib/letsencrypt, /var/log/letsencrypt): those two
+# belong to the certbot RPM, and /var/lib/letsencrypt is also the ACME webroot
+# nginx serves.
+certbot_config_dir: /etc/letsencrypt
+certbot_work_dir: "{{ certbot_home }}/work"
+certbot_logs_dir: /var/log/certbot
+# The webroot every webroot-lineage renewal conf and every vhost's
+# /.well-known/acme-challenge/ location uses. Its top stays root/RPM-owned;
+# only the challenge directory inside it is handed to certbot.
+certbot_webroot: /var/lib/letsencrypt
+
+# The deploy hook touches this file; a ROOT .path unit watches it and
+# reloads nginx. certbot never gets a way to run anything as root.
+certbot_reload_dir: "{{ certbot_home }}/reload"
+certbot_reload_stamp: "{{ certbot_reload_dir }}/nginx.stamp"
+
+certbot_timer_oncalendar: "*-*-* 00,12:00:00"
+certbot_timer_randomized_delay: 6h
+
+# Route53 credentials for the DNS-01 lineages (flasheic-onprem, mcp): IAM user
+# flasheic-certbot, scoped to the _acme-challenge TXT records of those names.
+certbot_aws_access_key_id: "{{ vault_certbot_aws_access_key_id | default('') }}"
+certbot_aws_secret_access_key: "{{ vault_certbot_aws_secret_access_key | default('') }}"
+certbot_aws_region: us-west-2

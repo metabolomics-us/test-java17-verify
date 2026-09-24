@@ -21,6 +21,10 @@
     # Before the services behind it, so a vhost never points at a directory
     # that does not exist yet.
     - { role: nginx, tags: [nginx, web] }
+    # Renews the certificates those vhosts serve: certbot in Apptainer as the
+    # unprivileged certbot user, never root. After nginx because its reload
+    # unit reloads nginx; it issues nothing new, so no vhost waits on it.
+    - { role: certbot, tags: [certbot, web] }
     # The oauth2-proxy BINARY, before the two roles that ship a proxy
     # service and assert it exists. Nothing installed it until now: it was
     # placed by hand in 2024 and a rebuild could not reproduce it.

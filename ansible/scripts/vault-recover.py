@@ -2,8 +2,8 @@
 """Rebuild group_vars/all/vault.yml by reading the secrets back off a live host.
 
     # on the head (needs root to read the files the secrets live in).
-    # The subshell umask matters: without it the file holding all 17
-    # secrets is created world-readable and only chmod-ed afterwards.
+    # The subshell umask matters: without it the file holding every
+    # secret is created world-readable and only chmod-ed afterwards.
     (umask 077; sudo python3 vault-recover.py > /tmp/vault-plain.yml)
 
     # then, on the control host:
@@ -126,6 +126,11 @@ SOURCES = [
     # caller's copy, verified identical on 2026-09-23); ov.conf is read here
     # because it is the definition rather than a copy of it.
     ("vault_viking_upstream_root_api_key", "/etc/viking-upstream/ov.conf",   _json_path("server", "root_api_key")),
+    # Added 2026-09-24 with the certbot role: the Route53 key the unprivileged
+    # certbot container uses for the dns-route53 lineages. An AWS INI file,
+    # so `key = value` lines, same as the env files above.
+    ("vault_certbot_aws_access_key_id",     "/var/lib/certbot/.aws/credentials", _line("aws_access_key_id")),
+    ("vault_certbot_aws_secret_access_key", "/var/lib/certbot/.aws/credentials", _line("aws_secret_access_key")),
 ]
 
 

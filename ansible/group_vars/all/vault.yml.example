@@ -34,6 +34,8 @@ vault_cluster_ssh_private_key_b64: "CHANGE-ME"     # base64 of the head->node SS
                                                    #   ssh-keygen -t ed25519 -C "cluster" -f /tmp/cluster -N ""
                                                    #   base64 -w0 /tmp/cluster && echo
                                                    # Required by the head play and bootstrap-head.yml.
+vault_certbot_aws_access_key_id: "CHANGE-ME"       # IAM user flasheic-certbot (Route53 _acme-challenge TXT only);
+vault_certbot_aws_secret_access_key: "CHANGE-ME"   # rendered to /var/lib/certbot/.aws/credentials (roles/certbot)
 
 # The Woodpecker CI secrets live in the same vault but are NOT vault_-prefixed:
 # the role reads these names directly (defaults are "" and every one of them is

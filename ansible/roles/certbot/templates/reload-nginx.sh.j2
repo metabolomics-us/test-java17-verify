@@ -1,0 +1,8 @@
+#!/bin/sh
+# {{ ansible_managed }} (certbot role)
+#
+# Runs INSIDE the certbot container, as the certbot user, after a certificate
+# is actually renewed. It cannot reload nginx itself (no root, no systemctl in
+# the image); touching the stamp wakes certbot-nginx-reload.path, a root unit
+# that runs `nginx -t` and then `systemctl reload nginx`.
+touch {{ certbot_reload_stamp }}

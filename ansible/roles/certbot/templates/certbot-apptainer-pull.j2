@@ -1,0 +1,39 @@
+#!/bin/bash
+# {{ ansible_managed }} (certbot role)
+#
+# Pull the pinned certbot image into a SIF, as the certbot user (never root),
+# and only publish it at "$1" once certbot actually runs from it -- the role
+# gates on that file existing, so a half-built or broken SIF must never land
+# there.
+#
+# Retries because apptainer's bundled mksquashfs (4.7.5) segfaults
+# intermittently on this 24-core head (exit 139, seen 2026-09-24, one of two
+# identical pulls).
+set -euo pipefail
+
+dest=$1
+ref="docker://{{ certbot_image }}@{{ certbot_image_digest }}"
+
+if [ "$(id -u)" -eq 0 ]; then
+  echo "refusing to pull as root" >&2
+  exit 64
+fi
+export HOME={{ certbot_home }}
+cd /
+
+tmp=$(mktemp -d "{{ certbot_image_dir }}/.pull.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+export APPTAINER_TMPDIR="$tmp/tmp" APPTAINER_CACHEDIR="$tmp/cache"
+mkdir -p "$APPTAINER_TMPDIR" "$APPTAINER_CACHEDIR"
+
+for attempt in 1 2 3 4 5; do
+  rm -f "$tmp/new.sif"
+  if /usr/bin/apptainer --silent pull --disable-cache "$tmp/new.sif" "$ref" \
+     && /usr/bin/apptainer --silent exec --containall --no-home --pwd / "$tmp/new.sif" certbot --version; then
+    chmod 0644 "$tmp/new.sif"
+    mv -f "$tmp/new.sif" "$dest"
+    exit 0
+  fi
+  echo "pull attempt $attempt failed" >&2
+done
+exit 1

@@ -31,8 +31,8 @@ or accept that it must be regenerated and re-applied by hand.
 
    ```bash
    scp ansible/scripts/vault-recover.py whiteale.fiehnlab.ucdavis.edu:/tmp/vr.py
-   # umask in a subshell, because the redirect CREATES the file holding all
-   # 17 secrets -- a later chmod leaves it world-readable in between.
+   # umask in a subshell, because the redirect CREATES the file holding every
+   # secret -- a later chmod leaves it world-readable in between.
    # `exit $rc` because otherwise ssh returns rm's status and the script's
    # "something was not recovered" exit code is thrown away.
    (umask 077; ssh whiteale.fiehnlab.ucdavis.edu \

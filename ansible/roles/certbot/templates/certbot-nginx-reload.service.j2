@@ -1,0 +1,9 @@
+# {{ ansible_managed }} (certbot role)
+[Unit]
+Description=Validate and reload nginx after a certificate renewal
+After=nginx.service
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/sbin/nginx -t -q
+ExecStart=/usr/bin/systemctl reload nginx.service

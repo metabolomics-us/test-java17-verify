@@ -1,0 +1,11 @@
+# {{ ansible_managed }} (certbot role)
+# certbot's own rotation is off (--max-log-backups 0); logrotate does it.
+# `su` because the directory belongs to certbot, not root.
+{{ certbot_logs_dir }}/*.log {
+    su {{ certbot_user }} {{ certbot_group }}
+    rotate 12
+    weekly
+    compress
+    missingok
+    notifempty
+}

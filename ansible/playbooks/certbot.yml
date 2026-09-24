@@ -1,0 +1,13 @@
+---
+# Apply ONLY the certbot role to the head:
+#
+#   cd ansible && ansible-playbook playbooks/certbot.yml --check --diff
+#   cd ansible && ansible-playbook playbooks/certbot.yml
+#
+# site.yml runs the same role in the head play (tag `certbot`); this exists so
+# a certbot change can be converged without everything else the head play
+# carries.
+- name: Certbot in Apptainer (unprivileged)
+  hosts: head
+  roles:
+    - { role: certbot, tags: [certbot] }

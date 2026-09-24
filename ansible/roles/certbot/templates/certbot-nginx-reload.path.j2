@@ -1,0 +1,14 @@
+# {{ ansible_managed }} (certbot role)
+# certbot's deploy hook touches the stamp after a real renewal; this root
+# unit notices and reloads nginx. Nothing is read from the file -- its
+# modification is the whole message -- so certbot gains no say in what root
+# runs.
+[Unit]
+Description=Reload nginx when certbot deploys a renewed certificate
+
+[Path]
+PathModified={{ certbot_reload_stamp }}
+Unit=certbot-nginx-reload.service
+
+[Install]
+WantedBy=paths.target

@@ -1,0 +1,38 @@
+#!/bin/bash
+# {{ ansible_managed }} (certbot role)
+#
+# certbot, from the pinned Apptainer image, as the unprivileged certbot user.
+# Every argument is passed to certbot; the paths are fixed here so every
+# caller (the renew unit, the dry-run unit, an operator) sees the same state.
+#
+#   systemctl start certbot-apptainer-dryrun.service      # the usual way
+#   sudo -u {{ certbot_user }} {{ '/usr/local/sbin/certbot-apptainer' }} certificates
+#
+# No secret is ever on this command line: the Route53 credentials are a file,
+# bound read-only, and named by path.
+set -euo pipefail
+
+if [ "$(id -u)" -eq 0 ]; then
+  echo "certbot-apptainer: refusing to run as root; use the certbot-apptainer units or sudo -u {{ certbot_user }}" >&2
+  exit 64
+fi
+
+export HOME={{ certbot_home }}
+cd /
+
+exec /usr/bin/apptainer --silent exec --containall --no-home --pwd / \
+  --bind {{ certbot_config_dir }} \
+  --bind {{ certbot_webroot }} \
+  --bind {{ certbot_work_dir }} \
+  --bind {{ certbot_logs_dir }} \
+  --bind {{ certbot_reload_dir }} \
+  --bind {{ certbot_home }}/.aws:/run/certbot-aws:ro \
+  --env AWS_SHARED_CREDENTIALS_FILE=/run/certbot-aws/credentials \
+  --env AWS_CONFIG_FILE=/run/certbot-aws/config \
+  {{ certbot_sif }} \
+  certbot \
+  --config-dir {{ certbot_config_dir }} \
+  --work-dir {{ certbot_work_dir }} \
+  --logs-dir {{ certbot_logs_dir }} \
+  --max-log-backups 0 \
+  "$@"
