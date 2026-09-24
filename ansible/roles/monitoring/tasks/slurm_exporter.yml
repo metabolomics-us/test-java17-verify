@@ -34,6 +34,20 @@
     GOCACHE: /root/.cache/go-build
     GOFLAGS: -mod=mod
 
+# Runs as its own unprivileged user. Everything it needs is a Slurm client
+# command (sinfo/squeue/sshare/sdiag) authenticated through munge, and munge
+# authenticates any uid; slurm.conf has no PrivateData, so a non-root user sees
+# every job and node. Checked on whiteale under exactly this sandbox before the
+# switch. sshare shows one row fewer than as root (root's own user row), which
+# the exporter's per-account fairshare metric does not use.
+- name: Slurm-exporter user
+  ansible.builtin.user:
+    name: slurm-exporter
+    system: true
+    shell: /sbin/nologin
+    home: /nonexistent
+    create_home: false
+
 - name: Slurm-exporter systemd unit
   ansible.builtin.copy:
     dest: /etc/systemd/system/prometheus-slurm-exporter.service
@@ -46,6 +60,16 @@
       [Service]
       ExecStart=/usr/local/bin/prometheus-slurm-exporter -listen-address=:{{ slurm_exporter_port }}
       Restart=on-failure
+      User=slurm-exporter
+      Group=slurm-exporter
+      NoNewPrivileges=yes
+      CapabilityBoundingSet=
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      PrivateDevices=yes
+      # AF_UNIX for the munge socket, AF_INET* for slurmctld and the listener.
+      RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
       [Install]
       WantedBy=multi-user.target
   notify: Restart slurm_exporter

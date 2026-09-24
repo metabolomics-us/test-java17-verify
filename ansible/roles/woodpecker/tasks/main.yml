@@ -94,6 +94,7 @@
       empty would rewrite the live env file with blanks and lock everyone
       out of the CI UI.
   when: woodpecker_oauth2_proxy
+  tags: [oauth2_proxy_ci]
 
 - name: oauth2-proxy config directory
   ansible.builtin.file:
@@ -101,15 +102,22 @@
     state: directory
     mode: "0755"
   when: woodpecker_oauth2_proxy
+  tags: [oauth2_proxy_ci]
 
 - name: oauth2-proxy environment
   ansible.builtin.template:
     src: oauth2-proxy-ci.env.j2
     dest: /etc/oauth2-proxy/ci.env
-    # Carries the Cognito client secret and the cookie key.
+    owner: root
+    group: root
+    # Carries the Cognito client secret and the cookie key. Read by systemd
+    # (EnvironmentFile=) as root; the proxy itself runs as a DynamicUser.
     mode: "0600"
+  # Otherwise --diff prints both secrets whenever the file would change.
+  no_log: true
   notify: restart oauth2-proxy-ci
   when: woodpecker_oauth2_proxy
+  tags: [oauth2_proxy_ci]
 
 - name: oauth2-proxy unit
   ansible.builtin.template:
@@ -118,6 +126,7 @@
     mode: "0644"
   notify: restart oauth2-proxy-ci
   when: woodpecker_oauth2_proxy
+  tags: [oauth2_proxy_ci]
 
 - name: Enable and start oauth2-proxy
   ansible.builtin.systemd:
@@ -126,6 +135,7 @@
     state: started
     daemon_reload: true
   when: woodpecker_oauth2_proxy
+  tags: [oauth2_proxy_ci]
 
 - name: The Slurm dispatcher and everything the nodes need
   ansible.builtin.include_tasks: dispatcher.yml

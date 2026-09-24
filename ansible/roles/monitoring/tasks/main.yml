@@ -5,8 +5,10 @@
   ansible.builtin.import_tasks: prometheus.yml
 - name: Slurm_exporter
   ansible.builtin.import_tasks: slurm_exporter.yml
+  tags: [slurm_exporter]
 - name: Beegfs_textfile
   ansible.builtin.import_tasks: beegfs_textfile.yml
+  tags: [beegfs_textfile]
 - name: Postgres_storage_exporter
   ansible.builtin.import_tasks: postgres_storage_exporter.yml
 - name: Grafana
@@ -18,3 +20,4 @@
   tags: [grafana_auth]
 - name: Mikrotik_inventory
   ansible.builtin.import_tasks: mikrotik_inventory.yml
+  tags: [mikrotik_inventory]

@@ -73,6 +73,11 @@ beegfs_target_offline_timeout_secs: 200
 # ---- Monitoring (Prometheus + Grafana; see specs/2026-06-22-cluster-monitoring-design.md) ----
 node_exporter_port: 9100
 node_exporter_textfile_dir: /var/lib/node_exporter/textfile_collector
+# Group allowed to write *.prom files into the textfile dir. The unprivileged
+# writers (beegfs-metrics, mikrotik-inventory) are members; node_exporter itself
+# only reads. The dir is setgid + sticky, so one writer cannot replace another's
+# file.
+node_exporter_textfile_group: node_exporter_textfile
 node_exporter_version: "1.8.2"   # upstream static binary (no rpm in repos)
 prometheus_port: 9090
 prometheus_retention: "30d"

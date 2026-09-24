@@ -23,6 +23,8 @@
 - name: MikroTik collector credentials (read-only 'monitor' user)
   ansible.builtin.copy:
     dest: /etc/mikrotik-inventory.env
+    owner: root
+    group: root
     mode: "0600"
     content: |
       ROUTER_HOST=192.168.5.1
@@ -31,6 +33,47 @@
       SAC_HOST=10.10.22.2
       # fry-router is collected on fry (fry-ansible), not here (isolated admin net)
   no_log: true
+
+# Created by roles/common with the textfile dir; repeated here (idempotent) so
+# this file does not depend on common having run first.
+- name: Group for the textfile-collector writers
+  ansible.builtin.group:
+    name: "{{ node_exporter_textfile_group }}"
+    system: true
+
+# Runs as its own user. The credentials stay in a root:root 0600 file read by
+# systemd itself (EnvironmentFile= is read before privileges are dropped), so
+# the service user can use them but cannot read or rewrite the file.
+- name: MikroTik inventory user
+  ansible.builtin.user:
+    name: mikrotik-inventory
+    system: true
+    shell: /sbin/nologin
+    home: /nonexistent
+    create_home: false
+    groups: ["{{ node_exporter_textfile_group }}"]
+    append: true
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# Sticky textfile dir (roles/common): the writer must own the file it replaces.
+- name: Look for an existing mikrotik_inventory.prom
+  ansible.builtin.stat:
+    path: "{{ node_exporter_textfile_dir }}/mikrotik_inventory.prom"
+  register: mikrotik_prom_stat
+
+- name: Hand mikrotik_inventory.prom to its writer
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}/mikrotik_inventory.prom"
+    owner: mikrotik-inventory
+    group: "{{ node_exporter_textfile_group }}"
+    mode: "0644"
+  when: mikrotik_prom_stat.stat.exists
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Drop a stale root-owned temp file the new user could not replace
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}/mikrotik_inventory.prom.tmp"
+    state: absent
 
 - name: MikroTik inventory oneshot service
   ansible.builtin.copy:
@@ -44,6 +87,18 @@
       Type=oneshot
       EnvironmentFile=/etc/mikrotik-inventory.env
       ExecStart=/usr/bin/python3 /usr/local/bin/mikrotik-inventory.py --prom {{ node_exporter_textfile_dir }}/mikrotik_inventory.prom
+      User=mikrotik-inventory
+      Group=mikrotik-inventory
+      SupplementaryGroups={{ node_exporter_textfile_group }}
+      UMask=0022
+      NoNewPrivileges=yes
+      CapabilityBoundingSet=
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      PrivateDevices=yes
+      RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+      ReadWritePaths={{ node_exporter_textfile_dir }}
   notify: Reload systemd daemon
 
 - name: MikroTik inventory timer (every 5 min)

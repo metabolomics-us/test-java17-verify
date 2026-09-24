@@ -5,6 +5,54 @@
     dest: /usr/local/bin/beegfs-metrics.sh
     mode: "0755"
 
+# Created by roles/common with the textfile dir; repeated here (idempotent) so
+# this file does not depend on common having run first.
+- name: Group for the textfile-collector writers
+  ansible.builtin.group:
+    name: "{{ node_exporter_textfile_group }}"
+    system: true
+
+# Runs as its own user, not root. beegfs-ctl is installed setuid root by the
+# beegfs-utils package (it has to read the root-only connAuthFile), so the
+# script itself needs no privilege: only the beegfs-ctl child runs as euid 0,
+# and with an empty capability bounding set.
+#
+# Deliberately NO NoNewPrivileges, and none of the sandbox settings that imply
+# it for a non-root User= (PrivateDevices, RestrictAddressFamilies,
+# SystemCallFilter, ProtectKernel*, RestrictSUIDSGID, LockPersonality,
+# DynamicUser, ...). With NNP the setuid bit is ignored, beegfs-ctl cannot
+# read the auth file, and because the script tolerates a failing beegfs-ctl the
+# run still "succeeds" and writes a beegfs.prom with no targets in it: every
+# target would silently vanish from the dashboards. Tested both ways on
+# whiteale.
+- name: BeeGFS metrics user
+  ansible.builtin.user:
+    name: beegfs-metrics
+    system: true
+    shell: /sbin/nologin
+    home: /nonexistent
+    create_home: false
+    groups: ["{{ node_exporter_textfile_group }}"]
+    append: true
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# The textfile dir is sticky (roles/common), so the new user can only rename
+# over a beegfs.prom it owns. Hand the existing root-owned file over BEFORE the
+# unit changes: the timer fires every 60s.
+- name: Look for an existing beegfs.prom
+  ansible.builtin.stat:
+    path: "{{ node_exporter_textfile_dir }}/beegfs.prom"
+  register: beegfs_prom_stat
+
+- name: Hand beegfs.prom to its writer
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}/beegfs.prom"
+    owner: beegfs-metrics
+    group: "{{ node_exporter_textfile_group }}"
+    mode: "0644"
+  when: beegfs_prom_stat.stat.exists
+  ignore_errors: "{{ ansible_check_mode }}"
+
 - name: BeeGFS metrics oneshot service
   ansible.builtin.copy:
     dest: /etc/systemd/system/beegfs-metrics.service
@@ -15,6 +63,15 @@
       [Service]
       Type=oneshot
       ExecStart=/usr/local/bin/beegfs-metrics.sh
+      User=beegfs-metrics
+      Group=beegfs-metrics
+      SupplementaryGroups={{ node_exporter_textfile_group }}
+      UMask=0022
+      CapabilityBoundingSet=
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      ReadWritePaths={{ node_exporter_textfile_dir }}
 
 - name: BeeGFS metrics timer (every 60s)
   ansible.builtin.copy:

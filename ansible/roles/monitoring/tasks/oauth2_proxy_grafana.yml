@@ -12,10 +12,10 @@
 # terminate different hostnames with different Cognito clients and different
 # allowed groups; oauth2-proxy serves a single upstream per process.
 #
-# ADOPTED, not redesigned. The env file and the unit reproduce what is deployed
-# byte for byte and carry no `{{ ansible_managed }}` header, so converging a
-# running head does not rewrite the unit and restart the proxy. That header is a
-# follow-up for a window where dropping every Grafana session is acceptable.
+# ADOPTED, then hardened. The env file reproduces what is deployed; the unit
+# was adopted verbatim and has since been changed to run as a DynamicUser with
+# a sandbox (the only change to it). Sessions live in encrypted cookies, so the
+# restart that change caused did not log anyone out.
 
 - name: Refuse to converge the Grafana proxy without its secrets
   ansible.builtin.assert:
@@ -78,9 +78,8 @@
   notify: Restart oauth2-proxy-grafana
   when: grafana_oauth2_proxy
 
-# A verbatim copy rather than a template: it carries no variables, and matching
-# the deployed bytes is what keeps a converge from restarting the proxy. The
-# equivalent CI unit is a template only because it was written new.
+# A plain copy rather than a template: it carries no variables. The equivalent
+# CI unit is a template only because it was written new.
 - name: oauth2-proxy unit for Grafana
   ansible.builtin.copy:
     src: oauth2-proxy-grafana.service

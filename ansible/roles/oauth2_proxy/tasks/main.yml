@@ -38,7 +38,7 @@
     url: >-
       https://github.com/oauth2-proxy/oauth2-proxy/releases/download/v{{ oauth2_proxy_version }}/oauth2-proxy-v{{ oauth2_proxy_version }}.linux-amd64.tar.gz
     dest: /tmp/oauth2-proxy-v{{ oauth2_proxy_version }}.linux-amd64.tar.gz
-    # Verified BEFORE unpacking. This is the binary two root services exec, so
+    # Verified BEFORE unpacking. This is the binary both auth proxies exec, so
     # an unverified download here would be the whole ballgame.
     checksum: "sha256:{{ oauth2_proxy_sha256 }}"
     mode: "0644"
@@ -76,9 +76,10 @@
 # because the problem being fixed here is not a stale binary.
 #
 # It was owned wohlgemuth:127 (a GID with no group behind it any more) at
-# mode 0755, while BOTH services run as root: neither unit sets User=. So any
-# process running as wohlgemuth could replace the binary that root then
-# executes, on the host where CI also runs as wohlgemuth. That is a local
+# mode 0755, while BOTH services ran as root (neither unit set User=; both
+# now run as a DynamicUser). So any process running as wohlgemuth could
+# replace the binary that root then executes, on the host where CI also
+# runs as wohlgemuth. That is a local
 # privilege escalation, and it is the one thing in this role that changes the
 # running system rather than merely describing it.
 - name: Own the binary as root

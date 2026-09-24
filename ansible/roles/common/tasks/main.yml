@@ -101,6 +101,12 @@
   notify: Reload sshd
 
 # ---- node_exporter (Prometheus node metrics) — upstream static binary (no rpm in repos) ----
+# Runs as its own unprivileged user. Tagged so it can be converged on its own
+# (`--tags node_exporter`) without the rest of common (sshd, /etc/hosts, ...).
+#
+# Measured on whiteale before the switch: the only series lost by not being
+# root are node_rapl_*_joules_total (the powercap energy counters are root-only
+# since CVE-2020-8694); no dashboard uses them.
 - name: Download node_exporter static binary
   ansible.builtin.get_url:
     url: "https://github.com/prometheus/node_exporter/releases/download/\
@@ -111,6 +117,7 @@
   until: node_exporter_dl is succeeded
   retries: 3
   delay: 5
+  tags: [node_exporter]
 
 - name: Install node_exporter binary to /usr/local/bin
   ansible.builtin.unarchive:
@@ -119,12 +126,39 @@
     remote_src: true
     extra_opts: ["--strip-components=1", "--wildcards", "*/node_exporter"]
     creates: /usr/local/bin/node_exporter
+  tags: [node_exporter]
 
+- name: Node_exporter user
+  ansible.builtin.user:
+    name: node_exporter
+    system: true
+    shell: /sbin/nologin
+    home: /nonexistent
+    create_home: false
+  tags: [node_exporter]
+
+- name: Group for the textfile-collector writers
+  ansible.builtin.group:
+    name: "{{ node_exporter_textfile_group }}"
+    system: true
+  tags: [node_exporter]
+
+# root-owned, group-writable for the writer group, setgid (new files land in
+# that group) and sticky (a writer can only replace files it owns, so the BeeGFS
+# writer cannot overwrite the MikroTik one or vice versa). node_exporter only
+# reads, through the other bits. Root writers (disk-health on the storage nodes)
+# are unaffected.
 - name: Node_exporter textfile collector dir
   ansible.builtin.file:
     path: "{{ node_exporter_textfile_dir }}"
     state: directory
-    mode: "0755"
+    owner: root
+    group: "{{ node_exporter_textfile_group }}"
+    mode: "03775"
+  # In --check the group above is only reported, not created, so the lookup
+  # here would fail on a first run. A real run creates it first.
+  ignore_errors: "{{ ansible_check_mode }}"
+  tags: [node_exporter]
 
 - name: Node_exporter systemd unit
   ansible.builtin.copy:
@@ -138,10 +172,22 @@
       [Service]
       ExecStart=/usr/local/bin/node_exporter --collector.textfile.directory={{ node_exporter_textfile_dir }}
       Restart=on-failure
-      User=root
+      User=node_exporter
+      Group=node_exporter
+      NoNewPrivileges=yes
+      CapabilityBoundingSet=
+      ProtectSystem=strict
+      # read-only, not yes: the filesystem collector statfs()es /home (BeeGFS),
+      # and an emptied /home would report the wrong filesystem.
+      ProtectHome=read-only
+      PrivateTmp=yes
+      PrivateDevices=yes
+      # AF_NETLINK: the netdev collector reads interface stats over rtnetlink.
+      RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
       [Install]
       WantedBy=multi-user.target
   notify: Restart node_exporter
+  tags: [node_exporter]
 
 - name: Node_exporter running
   ansible.builtin.systemd:
@@ -149,3 +195,4 @@
     daemon_reload: true
     enabled: true
     state: started
+  tags: [node_exporter]
