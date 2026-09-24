@@ -1,0 +1,100 @@
+---
+# Installs the oauth2-proxy binary. The two proxy SERVICES stay where they
+# belong: oauth2-proxy-ci with the woodpecker role, oauth2-proxy-grafana with
+# monitoring, each next to the thing it authenticates. Only the shared binary
+# lives here, because two roles needing it is exactly why neither owned it.
+#
+# Ordered before both of them in site.yml, so a rebuild installs the binary
+# before anything asserts it exists.
+
+- name: Look for an existing oauth2-proxy
+  ansible.builtin.stat:
+    path: "{{ oauth2_proxy_bin }}"
+  register: oauth2_proxy_stat
+
+# Asking the binary its version, rather than trusting the file to be what a
+# previous run left. This is what makes the download conditional, which in
+# turn is what lets `--check` say something useful: a download-then-unpack
+# pair cannot be dry-run, because in check mode the download does not happen
+# and the unpack then fails on a file that was never fetched.
+- name: Ask the installed binary its version
+  ansible.builtin.command: "{{ oauth2_proxy_bin }} --version"
+  register: oauth2_proxy_current
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: oauth2_proxy_stat.stat.exists
+
+- name: Decide whether the pinned version is already in place
+  ansible.builtin.set_fact:
+    oauth2_proxy_present: >-
+      {{ oauth2_proxy_stat.stat.exists
+         and oauth2_proxy_current.rc | default(1) == 0
+         and oauth2_proxy_version in (oauth2_proxy_current.stdout | default(''))
+                                     + (oauth2_proxy_current.stderr | default('')) }}
+
+- name: Download the pinned oauth2-proxy release
+  ansible.builtin.get_url:
+    url: >-
+      https://github.com/oauth2-proxy/oauth2-proxy/releases/download/v{{ oauth2_proxy_version }}/oauth2-proxy-v{{ oauth2_proxy_version }}.linux-amd64.tar.gz
+    dest: /tmp/oauth2-proxy-v{{ oauth2_proxy_version }}.linux-amd64.tar.gz
+    # Verified BEFORE unpacking. This is the binary two root services exec, so
+    # an unverified download here would be the whole ballgame.
+    checksum: "sha256:{{ oauth2_proxy_sha256 }}"
+    mode: "0644"
+  when: not oauth2_proxy_present
+
+- name: Unpack the binary
+  ansible.builtin.unarchive:
+    src: /tmp/oauth2-proxy-v{{ oauth2_proxy_version }}.linux-amd64.tar.gz
+    dest: /usr/local/bin
+    remote_src: true
+    # The tarball holds oauth2-proxy-v<ver>.linux-amd64/oauth2-proxy; take the
+    # binary alone and drop the directory.
+    extra_opts:
+      - --strip-components=1
+      - oauth2-proxy-v{{ oauth2_proxy_version }}.linux-amd64/oauth2-proxy
+    owner: root
+    group: root
+    mode: "0755"
+  when: not oauth2_proxy_present
+  # Deliberately notifies NOTHING.
+  #
+  # Two reasons, and the second is the one that matters. A restart of either
+  # proxy logs every current user out of Grafana or the CI server, so it is
+  # not something a converge should do as a side effect of an unrelated run.
+  # And the handler names are not both available: `restart oauth2-proxy-ci`
+  # is defined by the woodpecker role, while the grafana one arrives with the
+  # monitoring role's adoption, so notifying both would fail the play
+  # depending on which change landed first.
+  #
+  # A version bump therefore needs an explicit restart. That is the honest
+  # trade: an unpinned automatic restart of the only thing authenticating
+  # these two services is worse than a deliberate one.
+
+# Ownership is enforced SEPARATELY from the unpack, and unconditionally,
+# because the problem being fixed here is not a stale binary.
+#
+# It was owned wohlgemuth:127 (a GID with no group behind it any more) at
+# mode 0755, while BOTH services run as root: neither unit sets User=. So any
+# process running as wohlgemuth could replace the binary that root then
+# executes, on the host where CI also runs as wohlgemuth. That is a local
+# privilege escalation, and it is the one thing in this role that changes the
+# running system rather than merely describing it.
+- name: Own the binary as root
+  ansible.builtin.file:
+    path: "{{ oauth2_proxy_bin }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Confirm the pinned version is what ends up installed
+  ansible.builtin.command: "{{ oauth2_proxy_bin }} --version"
+  register: oauth2_proxy_final
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode or oauth2_proxy_stat.stat.exists
+  failed_when:
+    - oauth2_proxy_final.rc | default(0) != 0
+      or oauth2_proxy_version not in (oauth2_proxy_final.stdout | default(''))
+        + (oauth2_proxy_final.stderr | default(''))

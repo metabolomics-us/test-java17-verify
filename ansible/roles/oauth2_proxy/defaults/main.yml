@@ -1,0 +1,24 @@
+---
+# The oauth2-proxy binary that BOTH proxies on this host execute:
+# oauth2-proxy-ci (woodpecker role) and oauth2-proxy-grafana (monitoring
+# role). Neither installed it. It arrived by hand in February 2024 and
+# nothing has been able to reproduce it since.
+#
+# Pinned, not "latest". An auth proxy is the only thing standing in front of
+# Grafana and the CI server, so which build is running is not a detail to
+# discover after a rebuild.
+oauth2_proxy_version: "7.6.0"
+
+# sha256 of the upstream release TARBALL, checked by get_url before anything
+# is unpacked. Taken by downloading
+# oauth2-proxy-v7.6.0.linux-amd64.tar.gz from the project's GitHub release
+# and hashing it, then confirming the binary inside hashes to
+# 8131cf205fde942c3f34f4958b68b2b00df35f56f2cd5cb353c25134a28ccd19, which is
+# byte for byte what was already running on whiteale. So this pin reproduces
+# the binary in place today rather than substituting a different one.
+#
+# Upstream publishes a combined checksums file rather than a per-asset
+# .sha256sum, which is why this is recorded here instead of fetched.
+oauth2_proxy_sha256: "5e2f84ded61074b5f33eeef2c9f6d2d94294bcc9f9802e78921f02189ece0988"
+
+oauth2_proxy_bin: /usr/local/bin/oauth2-proxy
