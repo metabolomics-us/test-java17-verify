@@ -65,13 +65,20 @@ export WORKER_COUNT="${WORKER_COUNT:-{{ llm_review_workers }}}"
 bash /srv/scripts/run-workers.sh --supervise "$WORKER_COUNT" >>/tmp/llm-workers.log 2>&1 &
 log "worker supervisor started (pid $!, N=$WORKER_COUNT)"
 
+# Stop in dependency order and exit 0, once. With KillMode=mixed (see the
+# unit) this shell is the only process systemd signals: it takes the API, the
+# workers and postgres down itself, while the SIF mount is still there.
 stop_all() {
-  log "SIGTERM: stopping postgres + workers"
-  "$PGBIN/pg_ctl" -D "$PGDATA" stop -m fast 2>/dev/null
-  pkill -f "worker/worker.py" 2>/dev/null
+  trap - TERM INT
+  log "stopping: api, workers, postgres"
+  [ -n "${UV_PID:-}" ] && kill -TERM "$UV_PID" 2>/dev/null
   pkill -f "run-workers.sh" 2>/dev/null
+  pkill -f "worker/worker.py" 2>/dev/null
+  "$PGBIN/pg_ctl" -D "$PGDATA" stop -m fast -w -t 60
+  [ -n "${UV_PID:-}" ] && wait "$UV_PID" 2>/dev/null
+  log "stopped"
 }
-trap stop_all TERM INT
+trap 'stop_all; exit 0' TERM INT
 
 log "starting api on ${API_HOST}:${API_PORT}"
 cd /srv
@@ -79,4 +86,7 @@ export PYTHONPATH=/srv/backend
 uvicorn app.main:app --host "$API_HOST" --port "$API_PORT" &
 UV_PID=$!
 wait "$UV_PID"
+rc=$?
+log "api exited ($rc)"
 stop_all
+exit "$rc"

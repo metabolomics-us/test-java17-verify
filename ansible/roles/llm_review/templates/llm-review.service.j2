@@ -24,6 +24,13 @@ ExecStart=/usr/bin/apptainer exec --home {{ llm_review_home }} \
     {{ llm_review_sif }} /bin/bash {{ llm_review_conf_dir }}/entrypoint.sh
 Restart=on-failure
 RestartSec=5
+# SIGTERM to the main process only (the apptainer starter, which forwards it
+# to the entrypoint); everything left over gets SIGKILL after it exits.
+# Unprivileged apptainer mounts the SIF through a squashfuse_ll process in
+# THIS cgroup: under the default control-group mode it was TERMed together
+# with everything else, the image vanished under the entrypoint's trap
+# (pg_ctl -> exit 127) and postgres was left to crash recovery.
+KillMode=mixed
 # The entrypoint's TERM trap stops postgres with -m fast; give it the time.
 TimeoutStopSec=90
 
