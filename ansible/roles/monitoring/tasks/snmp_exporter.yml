@@ -1,0 +1,64 @@
+---
+# prometheus snmp_exporter: scrapes the MikroTik routers over SNMP so Prometheus
+# can pull interface throughput / status from them. Upstream ships a static
+# binary (no rpm in the repos), same approach as node_exporter.
+- name: snmp_exporter user
+  ansible.builtin.user:
+    name: snmp_exporter
+    system: true
+    shell: /sbin/nologin
+    create_home: false
+
+- name: snmp_exporter install dir
+  ansible.builtin.file:
+    path: /opt/snmp_exporter
+    state: directory
+    mode: "0755"
+
+- name: Fetch + unpack snmp_exporter static binary (idempotent via creates)
+  ansible.builtin.unarchive:
+    src: "https://github.com/prometheus/snmp_exporter/releases/download/v{{ snmp_exporter_version }}/snmp_exporter-{{ snmp_exporter_version }}.linux-amd64.tar.gz"
+    dest: /opt/snmp_exporter
+    remote_src: true
+    extra_opts: [--strip-components=1]
+    creates: "/opt/snmp_exporter/snmp_exporter"
+
+- name: snmp_exporter binary on PATH
+  ansible.builtin.file:
+    src: /opt/snmp_exporter/snmp_exporter
+    dest: /usr/local/bin/snmp_exporter
+    state: link
+
+- name: Set the read-only community in the bundled snmp.yml
+  # The release ships a generator-produced snmp.yml (full if_mib etc.); we only swap the
+  # default 'public' community for ours (auth name stays public_v2).
+  ansible.builtin.replace:
+    path: /opt/snmp_exporter/snmp.yml
+    regexp: 'community: public$'
+    replace: 'community: {{ vault_snmp_community }}'
+  no_log: true
+  notify: Restart snmp_exporter
+
+- name: snmp_exporter systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/snmp_exporter.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Prometheus SNMP exporter
+      After=network-online.target
+      Wants=network-online.target
+      [Service]
+      User=snmp_exporter
+      ExecStart=/usr/local/bin/snmp_exporter --config.file=/opt/snmp_exporter/snmp.yml --web.listen-address=127.0.0.1:{{ snmp_exporter_port }}
+      Restart=on-failure
+      [Install]
+      WantedBy=multi-user.target
+  notify: Restart snmp_exporter
+
+- name: snmp_exporter running
+  ansible.builtin.systemd:
+    name: snmp_exporter
+    daemon_reload: true
+    enabled: true
+    state: started

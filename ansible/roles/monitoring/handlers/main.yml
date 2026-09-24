@@ -19,3 +19,9 @@
     name: oauth2-proxy-grafana
     state: restarted
     daemon_reload: true
+
+- name: Restart snmp_exporter
+  ansible.builtin.systemd:
+    name: snmp_exporter
+    state: restarted
+    daemon_reload: true

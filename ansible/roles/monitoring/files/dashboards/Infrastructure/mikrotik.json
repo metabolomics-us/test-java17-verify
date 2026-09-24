@@ -1,0 +1,82 @@
+{
+  "uid": "mikrotik-snmp",
+  "title": "MikroTik Routers (SNMP)",
+  "tags": ["mikrotik", "network", "snmp"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {"from": "now-6h", "to": "now"},
+  "templating": {
+    "list": [
+      {
+        "name": "device",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "query": {"query": "label_values(up{job=\"mikrotik\"}, device)", "refId": "A"},
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true,
+        "current": {"text": "All", "value": "$__all"}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Reachable (SNMP up)",
+      "gridPos": {"h": 4, "w": 8, "x": 0, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"mappings": [{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}], "color": {"mode": "thresholds"}, "thresholds": {"steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}}},
+      "targets": [{"refId": "A", "expr": "up{job=\"mikrotik\", device=~\"$device\"}", "legendFormat": "{{device}}", "datasource": {"type": "prometheus", "uid": "prometheus"}}]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Uptime",
+      "gridPos": {"h": 4, "w": 8, "x": 8, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s"}},
+      "targets": [{"refId": "A", "expr": "sysUpTime{job=\"mikrotik\", device=~\"$device\"} / 100", "legendFormat": "{{device}}", "datasource": {"type": "prometheus", "uid": "prometheus"}}]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Interface throughput — inbound (bits/s)",
+      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "bps", "custom": {"drawStyle": "line", "fillOpacity": 10}}},
+      "targets": [{"refId": "A", "expr": "rate(ifHCInOctets{job=\"mikrotik\", device=~\"$device\"}[5m]) * 8", "legendFormat": "{{device}} {{ifName}}", "datasource": {"type": "prometheus", "uid": "prometheus"}}]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Interface throughput — outbound (bits/s)",
+      "gridPos": {"h": 9, "w": 12, "x": 12, "y": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "bps", "custom": {"drawStyle": "line", "fillOpacity": 10}}},
+      "targets": [{"refId": "A", "expr": "rate(ifHCOutOctets{job=\"mikrotik\", device=~\"$device\"}[5m]) * 8", "legendFormat": "{{device}} {{ifName}}", "datasource": {"type": "prometheus", "uid": "prometheus"}}]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Interface errors/discards (per s)",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 13},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "pps", "custom": {"drawStyle": "line", "fillOpacity": 5}}},
+      "targets": [
+        {"refId": "A", "expr": "rate(ifInErrors{job=\"mikrotik\", device=~\"$device\"}[5m])", "legendFormat": "{{device}} {{ifName}} in-err", "datasource": {"type": "prometheus", "uid": "prometheus"}},
+        {"refId": "B", "expr": "rate(ifOutErrors{job=\"mikrotik\", device=~\"$device\"}[5m])", "legendFormat": "{{device}} {{ifName}} out-err", "datasource": {"type": "prometheus", "uid": "prometheus"}}
+      ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Interface operational status",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 13},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "ifOperStatus{job=\"mikrotik\", device=~\"$device\"}", "format": "table", "instant": true, "datasource": {"type": "prometheus", "uid": "prometheus"}}]
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+---
+# MikroTik inventory collector: logs into the routers as the read-only 'monitor'
+# user, pulls DHCP leases / ARP / neighbors, and writes node_exporter textfile
+# metrics (mikrotik_dhcp_lease, mikrotik_neighbor, ...). A timer refreshes it, so
+# the device registry / topology is live in Grafana. Read-only on the devices.
+- name: python3-paramiko for the collector
+  ansible.builtin.command: rpm -q python3-paramiko  # noqa: command-instead-of-module
+  register: paramiko_present
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install python3-paramiko
+  ansible.builtin.dnf: {name: python3-paramiko, state: present}
+  when: paramiko_present.rc != 0
+
+- name: MikroTik inventory collector script
+  ansible.builtin.copy:
+    src: mikrotik-inventory.py
+    dest: /usr/local/bin/mikrotik-inventory.py
+    mode: "0755"
+
+- name: MikroTik collector credentials (read-only 'monitor' user)
+  ansible.builtin.copy:
+    dest: /etc/mikrotik-inventory.env
+    mode: "0600"
+    content: |
+      ROUTER_HOST=192.168.5.1
+      ROUTER_USER=monitor
+      ROUTER_PASS={{ vault_mikrotik_monitor_password }}
+      SAC_HOST=10.10.22.2
+      # fry-router is collected on fry (fry-ansible), not here (isolated admin net)
+  no_log: true
+
+- name: MikroTik inventory oneshot service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/mikrotik-inventory.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Collect MikroTik DHCP/ARP/neighbor inventory to node_exporter textfile
+      After=network-online.target
+      [Service]
+      Type=oneshot
+      EnvironmentFile=/etc/mikrotik-inventory.env
+      ExecStart=/usr/bin/python3 /usr/local/bin/mikrotik-inventory.py --prom {{ node_exporter_textfile_dir }}/mikrotik_inventory.prom
+  notify: Reload systemd daemon
+
+- name: MikroTik inventory timer (every 5 min)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/mikrotik-inventory.timer
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Refresh MikroTik inventory metrics
+      [Timer]
+      OnBootSec=2min
+      OnUnitActiveSec=5min
+      [Install]
+      WantedBy=timers.target
+  notify: Reload systemd daemon
+
+- name: Enable MikroTik inventory timer
+  ansible.builtin.systemd:
+    name: mikrotik-inventory.timer
+    enabled: true
+    state: started
+    daemon_reload: true

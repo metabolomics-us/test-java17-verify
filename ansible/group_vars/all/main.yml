@@ -158,3 +158,14 @@ slurm_spack_version: "26-05-1-1"
 # is exactly Westmere-class hardware in real feature terms (Westmere, a 2010
 # Nehalem-derived chip, supports SSE4.2) -- Sandy Bridge trivially satisfies it too.
 slurm_spack_compute_target: "x86_64_v2"
+
+# ---- MikroTik SNMP monitoring (see roles/monitoring/tasks/snmp_exporter.yml) ----
+snmp_exporter_port: 9116
+snmp_exporter_version: "0.26.0"   # upstream static binary (no rpm in repos)
+# Devices reachable from the monitoring host over SNMP (community in vault as
+# vault_snmp_community). MAIN_ROUTER is reached on its server-VLAN IP (192.168.5.1).
+# fry-router (192.168.137.1) is intentionally omitted: isolated admin net, not
+# reachable from here. SwOS switches: pending credential recovery.
+mikrotik_snmp_targets:
+  - {name: MAIN_ROUTER, address: 192.168.5.1}
+  - {name: SAC-1308,    address: 10.10.22.2}

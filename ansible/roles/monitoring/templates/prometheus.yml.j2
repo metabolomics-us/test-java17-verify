@@ -96,5 +96,46 @@ scrape_configs:
   # to /hive-remote-write (see roles/monitoring/files/hive/remote_write.yml).
 
 # InferWeave GPU history recording rules; source: gateway deploy/grafana
+  # MikroTik routers via snmp_exporter (IF-MIB). SNMP is read-only on each device
+  # (community 'fiehnmon', source-restricted). fry-router (fiehnlab-gw, 192.168.137.1) is
+  # on an isolated admin net and NOT reachable from here -- scrape it from fry if needed.
+  # SwOS switches are excluded until their lost admin password is recovered (SNMP can't be
+  # enabled on them yet); add them to mikrotik_snmp_targets once that's done.
+  - job_name: mikrotik
+    metrics_path: /snmp
+    params:
+      auth: [public_v2]
+      module: [if_mib]
+    static_configs:
+{% for tgt in mikrotik_snmp_targets %}
+      - targets: ['{{ tgt.address }}']
+        labels: {device: '{{ tgt.name }}'}
+{% endfor %}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:{{ snmp_exporter_port }}
+
+  # fry-front router (fiehnlab-gw, 192.168.137.1) via snmp_exporter running ON fry
+  # (isolated admin net; reached through fry's exposed exporter, like the node/gpu jobs).
+  - job_name: mikrotik-fry
+    scheme: https
+    tls_config: {insecure_skip_verify: true}
+    basic_auth: {username: prometheus, password: '{{ vault_prometheus_scrape_password }}'}
+    metrics_path: /snmp
+    params:
+      auth: [public_v2]
+      module: [if_mib]
+      target: ['192.168.137.1']
+    static_configs:
+      - targets: ['fry.fiehnlab.ucdavis.edu:9116']
+        labels: {device: 'fiehnlab-gw'}
+    relabel_configs:
+      - target_label: instance
+        replacement: fiehnlab-gw
+
 rule_files:
   - /etc/prometheus/iw-gpu-recording-rules.yml

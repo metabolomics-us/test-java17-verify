@@ -1,4 +1,6 @@
 ---
+- name: Snmp_exporter
+  ansible.builtin.import_tasks: snmp_exporter.yml
 - name: Prometheus
   ansible.builtin.import_tasks: prometheus.yml
 - name: Slurm_exporter
@@ -14,3 +16,5 @@
 - name: Oauth2_proxy_grafana
   ansible.builtin.import_tasks: oauth2_proxy_grafana.yml
   tags: [grafana_auth]
+- name: Mikrotik_inventory
+  ansible.builtin.import_tasks: mikrotik_inventory.yml
