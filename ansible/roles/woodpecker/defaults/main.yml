@@ -29,6 +29,22 @@ woodpecker_repo_owners:
   - berlinguyinca
 woodpecker_data_dir: /var/lib/woodpecker
 
+# Where step logs are kept: "file" or "database".
+#
+# "file" because logs are not metadata and should not share a lock with it.
+# On this installation log_entries reached 4,847,344 rows against 4,207
+# steps, roughly 99.9% of a 4.1 GB SQLite file, with one single step
+# accounting for 181,817 rows. Every one of those writes contended with the
+# pipeline state the server needs to record, and the server said so:
+# "could not write log entries" and "database is locked".
+#
+# NOTE: the server serves logs from the configured store ONLY. Switching
+# this does not migrate what is already in the database, so historical logs
+# stop being readable in the UI at the moment it changes. That is a
+# deliberate trade here, taken together with pruning the old rows.
+woodpecker_log_store: file
+woodpecker_log_store_path: "{{ woodpecker_data_dir }}/logs"
+
 # Secrets: supply from vault or an environment override; never commit them.
 #   woodpecker_github_client, woodpecker_github_secret,
 #   woodpecker_agent_secret, woodpecker_grpc_secret

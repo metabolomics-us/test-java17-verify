@@ -44,6 +44,18 @@
     state: directory
     mode: "0755"
 
+# Logs live here rather than in the SQLite file. See server.env.j2 for why.
+# Owned by the service account because the server writes it directly, and
+# 0750 because a step's log can contain anything the step printed.
+- name: Log store directory
+  ansible.builtin.file:
+    path: "{{ woodpecker_log_store_path }}"
+    state: directory
+    owner: woodpecker
+    group: woodpecker
+    mode: "0750"
+  when: woodpecker_log_store == "file"
+
 - name: Server environment
   ansible.builtin.template:
     src: server.env.j2
