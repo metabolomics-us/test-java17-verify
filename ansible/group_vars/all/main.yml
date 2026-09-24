@@ -38,6 +38,43 @@ head_public_gateway: "128.120.143.1"
 head_public_dns: ["128.120.136.129", "128.120.136.133", "128.120.136.134"]  # UC Davis campus
 head_public_search: server.fiehnlab.ucdavis.edu
 
+# ---- Head cluster-fabric firewall (roles/head/templates/firewalld-cluster.xml.j2) ----
+# head_cluster_nic sits in the firewalld zone below, NOT 'trusted'. The compute nodes run
+# Woodpecker jobs, i.e. code from pull requests, so everything the head listens on is
+# reachable from a PR unless it is refused here. The zone's target is 'default': anything
+# not listed is rejected (ICMP still answered). Traffic from the nodes to the head's PUBLIC
+# name (ci.metabolomics.us, whiteale...) is NATed by the 192.168.5.1 router and arrives on
+# head_campus_nic, i.e. the 'public' zone, so it is not governed by this list.
+#
+# Each entry was observed from the fabric (conntrack, 2026-09-24) or is needed only at
+# (re)install time; `why` says which. Deliberately ABSENT: 9100 node_exporter and 9341 slurm
+# exporter (Prometheus scrapes them over loopback), 8006 beegfs-helperd (the head's own
+# client only), 3306 MariaDB (slurmdbd is local), 111/rpc.statd (the head exports no NFS),
+# 80/443 (reached via the public name), and the app ports 8080/8081/8090/8100.
+head_cluster_zone: cluster
+head_cluster_zone_services:
+  - { name: ssh, why: "CI deploy steps (flasheic/masswiki forced-command keys, from= the fabric)" }
+  - { name: ntp, why: "chrony server for every node (observed)" }
+  - { name: dhcp, why: "dnsmasq proxyDHCP/PXE (install/boot only)" }
+  - { name: proxy-dhcp, why: "dnsmasq PXE boot server 4011/udp (install/boot only)" }
+  - { name: tftp, why: "dnsmasq TFTP: iPXE binaries (install/boot only)" }
+head_cluster_zone_ports:
+  - { port: "6817", proto: tcp, why: "slurmctld (observed)" }
+  - { port: "6819", proto: tcp, why: "slurmdbd: sacct/sreport from nodes" }
+  - { port: "{{ slurm_srun_port_range }}", proto: tcp, why: "slurmstepd -> srun/salloc on the head (SrunPortRange)" }
+  - { port: "8008", proto: tcp, why: "beegfs-mgmtd (observed)" }
+  - { port: "8008", proto: udp, why: "beegfs-mgmtd (observed)" }
+  - { port: "8004", proto: tcp, why: "beegfs client on the head (/home etc.): servers message it" }
+  - { port: "8004", proto: udp, why: "beegfs client on the head (/home etc.): servers message it" }
+  - { port: "9873", proto: tcp, why: "warewulfd: iPXE, image, overlays; wwclient every 60s (observed)" }
+  - { port: "8000", proto: tcp, why: "install-assets-http: kickstarts + Rocky installer (install only)" }
+  - { port: "5432", proto: tcp, why: "PostgreSQL on head_ip; pg_hba admits the fabric (consumer not observed)" }
+
+# srun on the head (the login node) listens for slurmstepd to call back. Without a range
+# it picks any ephemeral port, which a default-deny zone would reject. Kept ABOVE
+# net.ipv4.ip_local_port_range (32768-60999) so it never collides with outbound sockets.
+slurm_srun_port_range: "61000-63000"
+
 # Full node->IP map (spec §5.2: node-N -> 192.168.5.(19+N)); drives /etc/hosts
 cluster_nodes:
   - { name: kvm-node-1, ip: 192.168.5.20 }

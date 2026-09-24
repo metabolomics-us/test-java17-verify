@@ -1,0 +1,67 @@
+---
+# The cluster NIC is in a default-deny zone of its own, NOT 'trusted': the compute nodes run
+# Woodpecker jobs (code from pull requests), and 'trusted' handed every one of them every
+# port on the head -- warewulfd, beegfs-helperd, MariaDB, the exporters, the app servers.
+# The allowlist, with the reason for each entry, is head_cluster_zone_services/_ports in
+# group_vars/all/main.yml. Order matters: take the NIC out of trusted.xml and write the new
+# zone file (both permanent only), pin NetworkManager, THEN reload once. An interface named
+# in two zone files makes firewalld reject the reload.
+- name: Cluster NIC no longer in the trusted zone (permanent; the reload below moves it)
+  ansible.posix.firewalld:
+    zone: trusted
+    interface: "{{ head_cluster_nic }}"
+    permanent: true
+    immediate: false
+    state: disabled
+  register: cluster_zone_untrusted
+
+- name: Cluster-fabric firewalld zone (default-deny allowlist, binds the cluster NIC)
+  ansible.builtin.template:
+    src: firewalld-cluster.xml.j2
+    dest: "/etc/firewalld/zones/{{ head_cluster_zone }}.xml"
+    owner: root
+    group: root
+    mode: "0644"
+  register: cluster_zone_file
+
+# NetworkManager re-binds each device to its connection.zone after every firewalld reload
+# and on every reconnect, so this pin decides the zone as much as the XML does. When
+# nmstate recreates the connection (e.g. the static->DHCP flip) the new profile has no
+# connection.zone and the NIC silently lands in 'public', which drops proxyDHCP/TFTP and
+# breaks PXE for new nodes. Pinning keeps it in the cluster zone across reconnects.
+- name: Read the cluster NIC's NetworkManager zone
+  ansible.builtin.command: nmcli -g connection.zone connection show {{ head_cluster_nic }}
+  register: cluster_nic_nm_zone
+  changed_when: false
+  check_mode: false
+
+- name: Pin the cluster NIC's NetworkManager connection to the cluster zone
+  ansible.builtin.command: nmcli connection modify {{ head_cluster_nic }} connection.zone {{ head_cluster_zone }}
+  when: cluster_nic_nm_zone.stdout | trim != head_cluster_zone
+  changed_when: true
+
+# A reload drops runtime-only state, including fail2ban's bans (banaction
+# firewallcmd-rich-rules); restarting fail2ban re-applies the ones still current.
+- name: Reload firewalld onto the cluster zone
+  ansible.builtin.command: firewall-cmd --reload
+  when: cluster_zone_untrusted is changed or cluster_zone_file is changed
+  changed_when: true
+
+# On a from-scratch head fail2ban is not installed yet (fail2ban.yml runs later): nothing
+# to re-apply then, so a missing unit is not a failure.
+- name: Re-apply fail2ban bans after the reload
+  ansible.builtin.systemd:
+    name: fail2ban
+    state: restarted
+  register: fail2ban_restart
+  when: cluster_zone_untrusted is changed or cluster_zone_file is changed
+  failed_when:
+    - fail2ban_restart is failed
+    - "'Could not find the requested service' not in (fail2ban_restart.msg | default(''))"
+
+- name: Cluster NIC is in the cluster zone at runtime
+  ansible.builtin.command: firewall-cmd --get-zone-of-interface={{ head_cluster_nic }}
+  register: cluster_nic_zone
+  changed_when: false
+  when: not ansible_check_mode
+  failed_when: cluster_nic_zone.stdout | trim != head_cluster_zone

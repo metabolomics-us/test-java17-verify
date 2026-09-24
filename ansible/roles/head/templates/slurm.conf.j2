@@ -2,6 +2,9 @@
 ClusterName={{ cluster_name }}
 SlurmctldHost=kvm-node-12({{ head_ip }})
 SlurmctldParameters=enable_configless
+# srun/salloc on the head listen here for slurmstepd; the head's cluster firewall zone
+# allows exactly this range from the fabric (group_vars: slurm_srun_port_range).
+SrunPortRange={{ slurm_srun_port_range }}
 AuthType=auth/munge
 # Explicit socket path: the Spack-built slurmctld/slurmd/slurmdbd (Slurm
 # 26-05-1-1, see docs/superpowers/specs/2026-08-19-slurm-spack-version-parity-design.md)

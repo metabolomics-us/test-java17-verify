@@ -66,12 +66,7 @@
   loop: [/var/spool/slurmctld, /var/log/slurm]
 
 - name: Slurm.conf / cgroup.conf / job_container.conf
-  ansible.builtin.template:
-    src: "{{ item }}.j2"
-    dest: "/etc/slurm/{{ item }}"
-    mode: "0644"
-  loop: [slurm.conf, cgroup.conf, job_container.conf]
-  notify: Restart slurmctld
+  ansible.builtin.import_tasks: slurm-conf.yml
 
 - name: Slurmdbd.conf (0600, owner slurm — slurmdbd refuses otherwise)
   ansible.builtin.template:

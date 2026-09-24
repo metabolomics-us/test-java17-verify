@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- {{ ansible_managed }}
+     The head's cluster-fabric zone. Default-deny: target "default" rejects anything
+     not listed below (ICMP is still answered). The allowlist and the reason for every
+     entry live in group_vars/all/main.yml (head_cluster_zone_services/_ports).
+     NetworkManager's connection.zone for the NIC must name this zone too (network.yml
+     pins it): NM re-binds its devices after every firewalld reload. -->
+<zone target="default">
+  <short>Cluster</short>
+  <description>Cluster fabric ({{ cluster_subnet }}) on the head: only what nodes need.</description>
+  <interface name="{{ head_cluster_nic }}"/>
+{% for s in head_cluster_zone_services %}
+  <!-- {{ s.why }} -->
+  <service name="{{ s.name }}"/>
+{% endfor %}
+{% for p in head_cluster_zone_ports %}
+  <!-- {{ p.why }} -->
+  <port port="{{ p.port }}" protocol="{{ p.proto }}"/>
+{% endfor %}
+</zone>

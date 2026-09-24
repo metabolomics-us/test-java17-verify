@@ -1,0 +1,10 @@
+---
+# Its own file so playbooks/head-firewall.yml can converge slurm.conf (SrunPortRange, which
+# the cluster firewall zone depends on) without the rest of the head role.
+- name: Slurm.conf / cgroup.conf / job_container.conf
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/slurm/{{ item }}"
+    mode: "0644"
+  loop: [slurm.conf, cgroup.conf, job_container.conf]
+  notify: Restart slurmctld

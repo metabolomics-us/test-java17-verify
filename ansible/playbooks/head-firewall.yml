@@ -1,0 +1,26 @@
+---
+# Apply ONLY the head's cluster-fabric firewall zone, and the slurm.conf it depends on:
+#
+#   cd ansible && ansible-playbook playbooks/head-firewall.yml --check --diff
+#   cd ansible && ansible-playbook playbooks/head-firewall.yml
+#
+# site.yml runs the same tasks inside the head role (tag `firewall`, and slurm.conf in
+# slurm.yml); this exists so the zone can be converged without everything else the head
+# play carries. slurm.conf goes first: the zone allows srun callbacks only on
+# SrunPortRange, so that range has to be live before the NIC leaves 'trusted'. The public
+# zone (head_campus_nic) is not touched here.
+- name: Head cluster-fabric firewall zone
+  hosts: head
+  tasks:
+    - name: Slurm.conf (SrunPortRange)
+      ansible.builtin.include_role:
+        name: head
+        tasks_from: slurm-conf.yml
+
+    - name: Restart slurmctld now if slurm.conf changed, before the zone moves
+      ansible.builtin.meta: flush_handlers
+
+    - name: Cluster-fabric zone
+      ansible.builtin.include_role:
+        name: head
+        tasks_from: firewall.yml

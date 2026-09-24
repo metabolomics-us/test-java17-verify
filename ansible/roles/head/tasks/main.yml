@@ -1,6 +1,9 @@
 ---
 - name: Network
   ansible.builtin.import_tasks: network.yml
+- name: Firewall (cluster-fabric zone)
+  ansible.builtin.import_tasks: firewall.yml
+  tags: [firewall]
 - name: Chrony
   ansible.builtin.import_tasks: chrony.yml
 - name: Mariadb

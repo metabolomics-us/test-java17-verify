@@ -57,22 +57,7 @@
   # no-op when state already matches. Report not-changed to keep --check runs honest.
   changed_when: false
 
-- name: Cluster NIC in trusted firewalld zone (PXE/proxyDHCP/TFTP/slurm/beegfs)
-  ansible.posix.firewalld:
-    zone: trusted
-    interface: "{{ head_cluster_nic }}"
-    permanent: true
-    immediate: true
-    state: enabled
-
-# The firewalld binding above is runtime+permanent, but when nmstate recreates the
-# cluster NIC connection (e.g. the static->DHCP flip) the new NM profile has no
-# connection.zone, so the NIC silently falls back to 'public' on the next reconnect/
-# reboot — which DROPS proxyDHCP/TFTP and breaks PXE for new nodes (packets reach the
-# NIC but never dnsmasq). Pinning connection.zone makes 'trusted' stick across reconnects.
-- name: Pin cluster NIC's NetworkManager connection to the trusted zone (survives nmstate reconnect)
-  ansible.builtin.command: nmcli connection modify {{ head_cluster_nic }} connection.zone trusted
-  changed_when: false
+# The cluster NIC's firewalld zone is firewall.yml (tag `firewall`).
 
 - name: Campus NIC in public firewalld zone (ssh in only)
   ansible.posix.firewalld:
