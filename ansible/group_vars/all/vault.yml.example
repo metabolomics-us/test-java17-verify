@@ -54,3 +54,6 @@ woodpecker_oidc_client_secret: "CHANGE-ME"
 woodpecker_oauth2_cookie_secret: "CHANGE-ME"     # 32 hex chars; must decode to 16/24/32 BYTES
 # Only when woodpecker_forward_auth is true (it is false here):
 # woodpecker_forward_auth_forge_token: "CHANGE-ME"
+
+# masswiki-mcp read-only DB user (roles/masswiki_deploy)
+vault_masswiki_db_password: CHANGE_ME

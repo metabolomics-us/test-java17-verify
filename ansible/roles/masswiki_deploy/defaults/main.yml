@@ -1,0 +1,33 @@
+---
+# masswiki.mcp.metabolomics.us: the read-only MassWiki MCP server on the head.
+# Code reaches it from metabolomics-us/masswiki-mcp by the flasheic pattern:
+# a push to main runs a Woodpecker step that asks, over a forced-command key,
+# for "deploy <sha>"; the head re-checks the SHA against GitHub and runs the
+# repo's deploy/whiteale/deploy.sh. nginx's vhost is in roles/nginx.
+masswiki_deploy_user: masswiki-deploy
+masswiki_deploy_repo: git@github.com:metabolomics-us/masswiki-mcp.git
+masswiki_deploy_dir: /var/lib/masswiki-deploy
+masswiki_deploy_log_dir: /var/log/masswiki-deploy
+masswiki_deploy_from: "192.168.5.0/24"
+masswiki_deploy_ci_pubkey: >-
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA2doqUt+2L8y8uFQpTBiLZFYfJqaZv4qRLusLoSRdHE
+  woodpecker masswiki-mcp deploy (push to main only)
+
+# Runtime configuration (/etc/masswiki-mcp/env). The DB password is vaulted.
+masswiki_mcp_env:
+  MASSWIKI_DB_HOST: masswiki.czbqhgrlaqbf.us-west-2.rds.amazonaws.com
+  MASSWIKI_DB_PORT: "5432"
+  MASSWIKI_DB_NAME: MassWiki
+  MASSWIKI_DB_USER: wcmc_readonly
+  MASSWIKI_DB_SSLMODE: require
+  MASSWIKI_DB_PASSWORD: "{{ vault_masswiki_db_password }}"
+  MASSWIKI_MCP_PORT: "8081"
+  MASSWIKI_MCP_PATH: /mcp
+  MASSWIKI_MCP_ALLOWED_HOSTS: masswiki.mcp.metabolomics.us,localhost,127.0.0.1
+  MASSWIKI_MCP_ALLOWED_GROUPS: ""
+  PORT: "8081"
+  MASSWIKI_MCP_OIDC_ISSUER: https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0PCp
+  # The lc-binbase-scheduler client and LibreChat's login client. Access tokens
+  # are matched on client_id (they carry no aud); see masswiki-mcp #1.
+  MASSWIKI_MCP_OIDC_AUDIENCE: 6mcn0idau4b5uhtkd1b2g6c9qg,78h87juh9ojn3j79rnlm77aphs
+  MASSWIKI_MCP_OIDC_JWKS_URI: https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0PCp/.well-known/jwks.json
