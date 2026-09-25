@@ -1,0 +1,68 @@
+---
+# Keep Docker's address allocation off the cluster's own subnets.
+#
+# See defaults/main.yml for why. In short: Docker falls back to 192.168.0.0/16,
+# the cluster lives there, and the result is a host that cannot reach the
+# machines it manages while looking for all the world like a network fault.
+
+- name: Check whether Docker is installed
+  ansible.builtin.stat:
+    path: /usr/bin/dockerd
+  register: docker_networks_dockerd
+
+- name: Configure Docker address pools
+  when: docker_networks_dockerd.stat.exists
+  block:
+    - name: Read the existing daemon.json
+      ansible.builtin.slurp:
+        src: /etc/docker/daemon.json
+      register: docker_networks_existing
+      # Absent on a fresh install; that is the empty-config case below, not a
+      # failure.
+      failed_when: false
+      changed_when: false
+
+    # MERGE, never overwrite. daemon.json on these hosts already carries
+    # settings this role knows nothing about -- an nvidia runtime entry, for
+    # one -- and replacing the file to add two keys would take a GPU host's
+    # container runtime out with it.
+    - name: Merge the address policy into the existing configuration
+      ansible.builtin.set_fact:
+        docker_networks_merged: >-
+          {{ (docker_networks_existing.content | default('e30=') | b64decode | from_json)
+             | combine({'bip': docker_networks_bip,
+                        'default-address-pools': [{'base': docker_networks_pool_base,
+                                                   'size': docker_networks_pool_size}]}) }}
+
+    - name: Write daemon.json
+      ansible.builtin.copy:
+        content: "{{ docker_networks_merged | to_nice_json }}\n"
+        dest: /etc/docker/daemon.json
+        owner: root
+        group: root
+        mode: "0644"
+        # A daemon.json the daemon cannot parse stops Docker from starting at
+        # all, so keep the previous file to restore by hand.
+        backup: true
+      register: docker_networks_written
+
+    # Deliberately NOT a handler that restarts Docker.
+    #
+    # Restarting dockerd stops every container on the host, and on these nodes
+    # that is a real outage rather than a blip. Worse, the pools only take
+    # effect for networks created AFTER the restart: an already-allocated
+    # bridge keeps its subnet, so a host that is currently broken by a
+    # 192.168/16 bridge is still broken until that network is recreated. An
+    # operator has to sequence that, so the run says what to do and stops.
+    - name: Report that the change needs a Docker restart to take effect
+      ansible.builtin.debug:
+        msg: >-
+          daemon.json updated on {{ inventory_hostname }} (backup:
+          {{ docker_networks_written.backup_file | default('none') }}).
+          Apply by hand, in this order, when the host can take a container
+          outage: `docker network ls` and remove or recreate any network
+          inside 192.168.0.0/16 (existing bridges keep their subnet across a
+          restart), then `systemctl restart docker`. Verify with
+          `ip route get 192.168.5.31`, which must leave via the real
+          interface and not a br-* bridge.
+      when: docker_networks_written.changed

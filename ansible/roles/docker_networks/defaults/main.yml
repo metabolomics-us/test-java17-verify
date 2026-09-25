@@ -1,0 +1,33 @@
+---
+# Where Docker may allocate the networks it creates for itself.
+#
+# Docker's built-in fallback, once 172.17-172.31 are used up, is
+# 192.168.0.0/16 -- and this cluster lives inside that range: the head and
+# storage nodes on 192.168.5.0/24, the compute nodes on 192.168.110.0/24. A
+# Compose project that grabs a /20 there takes the cluster's addresses with
+# it, and the host stops being able to reach the machines it is supposed to
+# manage.
+#
+# This is not hypothetical. On the admin workstation, a compose project
+# ("wcmc-wf_wcmc-test") held 192.168.0.0/20, which spans 192.168.0.0 through
+# 192.168.15.255 and therefore swallowed the whole 192.168.5.0/24 head range.
+# `ip route get 192.168.5.31` resolved to the docker bridge, so every ssh and
+# every ansible run to the head was handed to a local bridge and died there.
+# It reads exactly like a firewall or a down host, and it is neither.
+#
+# 172.24.0.0/13 covers 172.24.0.0-172.31.255.255: 2048 /24 networks, which is
+# far more than any host here will use, and it deliberately starts above
+# 172.17-172.23 so it cannot collide with docker0 or with bridges that
+# existing compose projects already hold.
+docker_networks_pool_base: "172.24.0.0/13"
+docker_networks_pool_size: 24
+
+# docker0 itself, pinned.
+#
+# Left alone, Docker may take docker0's subnet from the pool above, which
+# would move the bridge off 172.17.0.1 -- and that address is hard-coded in
+# things that are not managed from this repository (fry's LibreChat model
+# tooling defaults IW_BASE to http://172.17.0.1:8080/iw/v1, and an nginx
+# vhost there listens on 172.17.0.1:8082). Constraining the pool must not
+# silently move a bridge other people's configuration names by address.
+docker_networks_bip: "172.17.0.1/16"

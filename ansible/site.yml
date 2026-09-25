@@ -12,6 +12,12 @@
       tags: [always]
   roles:
     - { role: common, tags: [common] }
+    # Keep Docker's address pools off 192.168/16, which is where this
+    # cluster lives (head/storage 192.168.5.0/24, nodes
+    # 192.168.110.0/24). A compose project that takes a /20 there makes
+    # the host unable to reach the cluster, and it presents as a network
+    # fault rather than as a local misconfiguration.
+    - { role: docker_networks, tags: [docker_networks, docker] }
 
 - name: Head node (Warewulf, Slurm control plane, BeeGFS mgmtd)
   hosts: head
