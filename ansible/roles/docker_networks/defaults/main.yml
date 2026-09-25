@@ -15,11 +15,21 @@
 # every ansible run to the head was handed to a local bridge and died there.
 # It reads exactly like a firewall or a down host, and it is neither.
 #
-# 172.24.0.0/13 covers 172.24.0.0-172.31.255.255: 2048 /24 networks, which is
-# far more than any host here will use, and it deliberately starts above
-# 172.17-172.23 so it cannot collide with docker0 or with bridges that
-# existing compose projects already hold.
-docker_networks_pool_base: "172.24.0.0/13"
+# The mechanism is EXHAUSTION, and the size matters as much as the base.
+#
+# Docker's default pool hands every network a /16, and 172.16.0.0/12 holds
+# only sixteen of those. On the workstation where this was found, one compose
+# file launched under seven different project names had taken 172.18, 172.21,
+# 172.22, 172.23, 172.26 and 172.31 -- a /16 each for a pair of containers --
+# and the next project had nowhere left in 172.16/12 to go. That is when
+# Docker reached for 192.168.0.0/16 and took the cluster with it. Moving the
+# base without shrinking the size only postpones the same failure.
+#
+# So: the whole of 172.16.0.0/12, carved into /24s. 4096 networks instead of
+# 16, which no host here will exhaust. Docker skips ranges already routed, so
+# this coexists with bridges that existing projects hold and with docker0
+# below.
+docker_networks_pool_base: "172.16.0.0/12"
 docker_networks_pool_size: 24
 
 # docker0 itself, pinned.
