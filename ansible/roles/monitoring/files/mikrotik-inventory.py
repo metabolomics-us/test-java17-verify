@@ -55,13 +55,27 @@ def terse(t, cmd):
     return rows
 
 
+def ifaces(t):
+    # clean per-interface counters for RUNNING interfaces: name|rx|tx (works on all routers)
+    script = (':foreach i in=[/interface find where running=yes] do={'
+              ':put ([/interface get $i name]."|".[/interface get $i "rx-byte"]'
+              '."|".[/interface get $i "tx-byte"])}')
+    rows = []
+    for line in ex(t, script).splitlines():
+        p = line.strip().split("|")
+        if len(p) == 3 and p[1].isdigit() and p[2].isdigit():
+            rows.append({"name": p[0], "rx": p[1], "tx": p[2]})
+    return rows
+
+
 def collect(t, name):
     return {"identity": name, "resource": ex(t, "/system resource print").strip(),
             "addresses": terse(t, "/ip address print"),
             "dhcp_leases": terse(t, "/ip dhcp-server lease print"),
             "arp": terse(t, "/ip arp print"),
             "neighbors": terse(t, "/ip neighbor print"),
-            "routes": terse(t, "/ip route print")}
+            "routes": terse(t, "/ip route print"),
+            "ifaces": ifaces(t)}
 
 
 def connect(host, user, pw):
@@ -97,8 +111,15 @@ def to_prom(inv):
            "# TYPE mikrotik_dhcp_lease gauge",
            "# HELP mikrotik_neighbor A MikroTik/LLDP neighbor. value=1",
            "# TYPE mikrotik_neighbor gauge",
-           "# HELP mikrotik_dhcp_leases_total leases per server", "# TYPE mikrotik_dhcp_leases_total gauge"]
+           "# HELP mikrotik_dhcp_leases_total leases per server", "# TYPE mikrotik_dhcp_leases_total gauge",
+           "# HELP mikrotik_up 1 if the collector reached this device", "# TYPE mikrotik_up gauge",
+           "# HELP mikrotik_iface_rx_bytes_total interface RX bytes", "# TYPE mikrotik_iface_rx_bytes_total counter",
+           "# HELP mikrotik_iface_tx_bytes_total interface TX bytes", "# TYPE mikrotik_iface_tx_bytes_total counter"]
     for r, d in inv.items():
+        out.append('mikrotik_up{router="%s"} 1' % esc(r))
+        for i in d.get("ifaces", []):
+            out.append('mikrotik_iface_rx_bytes_total{router="%s",iface="%s"} %s' % (esc(r), esc(i["name"]), i["rx"]))
+            out.append('mikrotik_iface_tx_bytes_total{router="%s",iface="%s"} %s' % (esc(r), esc(i["name"]), i["tx"]))
         per = {}
         for l in d["dhcp_leases"]:
             per[l.get("server", "?")] = per.get(l.get("server", "?"), 0) + 1
