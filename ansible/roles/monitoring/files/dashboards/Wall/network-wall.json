@@ -1,0 +1,102 @@
+{
+  "uid": "network-wall",
+  "title": "Network Wall — routers & switches",
+  "tags": ["mikrotik", "network", "wall", "noc"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {"from": "now-3h", "to": "now"},
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Devices alive",
+      "gridPos": {"h": 6, "w": 10, "x": 0, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "graphMode": "none", "textMode": "value_and_name"},
+      "fieldConfig": {"defaults": {
+        "mappings": [{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}],
+        "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}}},
+      "targets": [
+        {"refId": "A", "expr": "up{job=~\"mikrotik.*\"}", "legendFormat": "{{device}}", "instant": true, "datasource": {"type": "prometheus", "uid": "prometheus"}},
+        {"refId": "B", "expr": "mikrotik_up{router=\"SAC-1308\"}", "legendFormat": "SAC-1308", "instant": true, "datasource": {"type": "prometheus", "uid": "prometheus"}}
+      ]
+    },
+    {
+      "id": 2, "type": "stat", "title": "Down devices",
+      "gridPos": {"h": 3, "w": 5, "x": 10, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "graphMode": "none"},
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}}},
+      "targets": [{"refId": "A", "expr": "count(up{job=~\"mikrotik.*\"} == 0) OR on() vector(0)", "instant": true, "datasource": {"type": "prometheus", "uid": "prometheus"}}]
+    },
+    {
+      "id": 3, "type": "stat", "title": "Interface errors /s (5m)",
+      "gridPos": {"h": 3, "w": 5, "x": 15, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "graphMode": "area"},
+      "fieldConfig": {"defaults": {"decimals": 2, "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 0.01}, {"color": "red", "value": 1}]}}},
+      "targets": [{"refId": "A", "expr": "sum(rate(ifInErrors[5m])) + sum(rate(ifOutErrors[5m])) OR on() vector(0)", "instant": true, "datasource": {"type": "prometheus", "uid": "prometheus"}}]
+    },
+    {
+      "id": 4, "type": "stat", "title": "Down interfaces",
+      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "graphMode": "none"},
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}}},
+      "targets": [{"refId": "A", "expr": "count(ifOperStatus{ifOperStatus=\"down\"} == 1 and ifAdminStatus{ifAdminStatus=\"up\"} == 1) OR on() vector(0)", "instant": true, "datasource": {"type": "prometheus", "uid": "prometheus"}}]
+    },
+    {
+      "id": 5, "type": "stat", "title": "Registered devices",
+      "gridPos": {"h": 3, "w": 5, "x": 10, "y": 3},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "value", "graphMode": "area"},
+      "fieldConfig": {"defaults": {"color": {"mode": "fixed", "fixedColor": "text"}}},
+      "targets": [{"refId": "A", "expr": "count(mikrotik_dhcp_lease)", "instant": true, "datasource": {"type": "prometheus", "uid": "prometheus"}}]
+    },
+    {
+      "id": 6, "type": "stat", "title": "MikroTik neighbors",
+      "gridPos": {"h": 3, "w": 9, "x": 15, "y": 3},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "value", "graphMode": "none"},
+      "fieldConfig": {"defaults": {"color": {"mode": "fixed", "fixedColor": "text"}}},
+      "targets": [{"refId": "A", "expr": "count(mikrotik_neighbor)", "instant": true, "datasource": {"type": "prometheus", "uid": "prometheus"}}]
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "WAN / internet throughput (bits/s) — MAIN uplink",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 6},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "bps", "custom": {"drawStyle": "line", "fillOpacity": 15}}},
+      "targets": [
+        {"refId": "A", "expr": "rate(mikrotik_iface_rx_bytes_total{router=\"MAIN_ROUTER\",iface=\"uplink\"}[5m]) * 8", "legendFormat": "download", "datasource": {"type": "prometheus", "uid": "prometheus"}},
+        {"refId": "B", "expr": "rate(mikrotik_iface_tx_bytes_total{router=\"MAIN_ROUTER\",iface=\"uplink\"}[5m]) * 8", "legendFormat": "upload", "datasource": {"type": "prometheus", "uid": "prometheus"}}
+      ]
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "Total throughput per router (bits/s)",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 6},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "bps", "custom": {"drawStyle": "line", "fillOpacity": 10}}},
+      "targets": [
+        {"refId": "A", "expr": "sum by (router) ((rate(mikrotik_iface_rx_bytes_total{iface!~\"vlan.*|bridge.*\"}[5m]) + rate(mikrotik_iface_tx_bytes_total{iface!~\"vlan.*|bridge.*\"}[5m])) * 8)", "legendFormat": "{{router}}", "datasource": {"type": "prometheus", "uid": "prometheus"}},
+        {"refId": "B", "expr": "sum by (device) ((rate(ifHCInOctets{device=\"fiehnlab-gw\"}[5m]) + rate(ifHCOutOctets{device=\"fiehnlab-gw\"}[5m])) * 8)", "legendFormat": "{{device}}", "datasource": {"type": "prometheus", "uid": "prometheus"}}
+      ]
+    },
+    {
+      "id": 9, "type": "timeseries", "title": "Interface errors/discards per second (spikes = trouble)",
+      "gridPos": {"h": 7, "w": 12, "x": 0, "y": 14},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "pps", "custom": {"drawStyle": "line", "fillOpacity": 5}}},
+      "targets": [
+        {"refId": "A", "expr": "rate(ifInErrors[5m]) > 0", "legendFormat": "{{device}} {{ifName}} in-err", "datasource": {"type": "prometheus", "uid": "prometheus"}},
+        {"refId": "B", "expr": "rate(ifOutErrors[5m]) > 0", "legendFormat": "{{device}} {{ifName}} out-err", "datasource": {"type": "prometheus", "uid": "prometheus"}}
+      ]
+    },
+    {
+      "id": 10, "type": "timeseries", "title": "Registered devices over time (sudden jump = unusual)",
+      "gridPos": {"h": 7, "w": 12, "x": 12, "y": 14},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"custom": {"drawStyle": "line", "fillOpacity": 10}}},
+      "targets": [{"refId": "A", "expr": "count by (router) (mikrotik_dhcp_lease)", "legendFormat": "{{router}}", "datasource": {"type": "prometheus", "uid": "prometheus"}}]
+    }
+  ]
+}
