@@ -28,12 +28,18 @@
 # would silently concretize (and rebuild, multi-hour, from scratch) against the bare
 # system gcc@11.5.0 instead of recognizing the already-built gcc@13.2.0 install.
 
-- name: Prerequisite OS packages for the Spack/Slurm build (all three were completely absent)
+- name: Prerequisite OS packages for the Spack/Slurm build (all were absent on the minimal head)
   ansible.builtin.dnf:
     name:
       - patch                      # Spack's autotools patch() phase needs it (build notes §4)
       - bzip2                      # needed to extract .tar.bz2 sources during the build
       - mariadb-connector-c-devel  # only the runtime .so.3 was present; Slurm's mysql plugins need mysql.h + headers
+      - cmake                      # pinned as a Spack external below (see the cmake block in packages.yaml);
+                                   # without a system cmake the concretizer builds cmake@3.30.5 +qtgui FROM SOURCE,
+                                   # which drags in the whole Qt5/X11/Wayland/graphviz chain (libx11 et al.) and
+                                   # was the real cause of the multi-hour "incidental Qt5 chain" / `cpp: not found`
+                                   # build failures on the rebuilt head (2026-10-06). EL9 cmake (3.31.8) is new
+                                   # enough for json-c/hdf5's cmake build_system.
     state: present
 
 # dbus-libs (system dbus-1.12.20, already active on every node) is present but dbus-devel
@@ -128,6 +134,21 @@
   ansible.builtin.copy:
     content: |
       packages:
+        # cmake MUST be a buildable:false external. json-c and hdf5 (both transitive Slurm
+        # deps with build_system=cmake) otherwise make the concretizer build cmake FROM
+        # SOURCE, and Spack 0.23's from-source cmake concretizes with +qtgui -> qt@5.15 +gui
+        # -> libx11/libxext/libxkbcommon/wayland/graphviz/libgd/... a ~13-package Qt5/X11
+        # chain. That chain is slow and fragile (it needs a full C/C++ toolchain to compile
+        # libx11; on the freshly-reinstalled minimal head it died with `cpp: not found`).
+        # Pinning the EL9 system cmake (3.31.8, installed by the dnf prereq task above) as
+        # an external with buildable:false forces json-c/hdf5 to use it and collapses the
+        # Slurm build DAG from ~15 packages to 3 (slurm + hdf5 + json-c). Verified live on
+        # kvm-node-12 2026-10-06: `spack spec` to-build count 15 -> 3, qt/libx11/wayland = 0.
+        cmake:
+          buildable: false
+          externals:
+            - spec: cmake@3.31.8
+              prefix: /usr
         pmix:
           buildable: false
           externals:
@@ -194,12 +215,19 @@
 # install cache means a re-run is cheap once a version is already built, but a build that
 # is interrupted partway through is not resumed automatically). See task-3-report.md for
 # the async/poll trade-off this was weighed against.
-- name: "Build Slurm via Spack (external pmix/hwloc/ucx/mariadb; own munge): {{ slurm_spack_version }}"
+# ^hdf5+hl is REQUIRED (added 2026-10-06): pinning the cmake external above flips Slurm's
+# hdf5 variant default to +hdf5, whose acct_gather_profile/hdf5 plugin #includes <hdf5_hl.h>.
+# Spack's hdf5 otherwise concretizes ~hl (no high-level lib) and the plugin fails to compile
+# ("hdf5_hl.h: No such file or directory"), taking the whole build down. Forcing hdf5+hl
+# makes the header exist. (Tried ~hdf5 instead to drop the plugin, but that destabilized the
+# concretizer into a large perl-LWP + xrandr/libx11 chain -- reuse is fragile in Spack 0.23;
+# +hl is the minimal perturbation and keeps the DAG at just slurm + hdf5 from source.)
+- name: "Build Slurm via Spack (external pmix/hwloc/ucx/mariadb; own munge; hdf5+hl): {{ slurm_spack_version }}"
   ansible.builtin.shell: |
     set -e
     source /opt/spack/share/spack/setup-env.sh
     spack install -y slurm@{{ slurm_spack_version }}%gcc@13.2.0 +hwloc+pmix+mariadb \
-      ^pmix@4.2.9 ^hwloc@2.13.0 ^ucx@1.20.1 ^mariadb@10.5.29
+      ^pmix@4.2.9 ^hwloc@2.13.0 ^ucx@1.20.1 ^mariadb@10.5.29 ^hdf5+hl
   args:
     executable: /bin/bash
     creates: "/opt/spack/.slurm-{{ slurm_spack_version }}-installed"
@@ -264,7 +292,7 @@
     set -e
     source /opt/spack/share/spack/setup-env.sh
     spack install -y slurm@{{ slurm_spack_version }}%gcc@13.2.0 target={{ slurm_spack_compute_target }} \
-      +hwloc+pmix+mariadb+cgroup ^pmix@4.2.9 ^hwloc@2.13.0 ^ucx@1.20.1 ^mariadb@10.5.29 ^dbus@1.12.8
+      +hwloc+pmix+mariadb+cgroup ^pmix@4.2.9 ^hwloc@2.13.0 ^ucx@1.20.1 ^mariadb@10.5.29 ^hdf5+hl ^dbus@1.12.8
   args:
     executable: /bin/bash
     creates: "/opt/spack/.slurm-{{ slurm_spack_version }}-{{ slurm_spack_compute_target }}-cgroup-installed"
