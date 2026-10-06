@@ -1,120 +1,124 @@
-# GPU-node unattended Ubuntu Server install
+# Fiehnlab unattended Ubuntu autoinstall images
 
-An autonomous ("touch nothing") Ubuntu Server install for a fresh **gpu-node**, built to
-live on the one-stick Ventoy multiboot drive alongside the Rocky node ISOs. Produces a
-box that is: minimal Ubuntu Server on the whole internal disk (NVMe/SSD preferred, **never**
-the USB stick), DHCP networking, GPU driver by vendor (NVIDIA or AMD/ROCm), Docker +
-nvidia-container-toolkit, Apptainer, and an admin user `wohlgemuth` (bender SSH key + sudo).
+Autonomous ("touch nothing") Ubuntu installs that ride on the one-stick Ventoy multiboot
+drive alongside the Rocky node ISOs. Two images today, same backbone (USB-safe whole-disk
+install, DHCP, dynamic hostname, admin `wohlgemuth` with the bender key):
+
+| Image | Role label | What it is |
+|-------|-----------|------------|
+| `gpu-node.user-data.tmpl` | `gpu-node` | Minimal **Ubuntu Server** for a headless GPU/compute box. |
+| `desktop.user-data.tmpl`  | `desktop`  | Full **GNOME desktop** daily driver (server ISO + `ubuntu-desktop`) with the full dev toolset + coding agents. |
 
 ## Files
 
 | File | What it is |
 |------|------------|
-| `gpu-node.user-data.tmpl` | The autoinstall config **template** (committed). Contains the placeholder `@@WOHLGEMUTH_PW_HASH@@` — **no real secret is in git** (per the "no passwords in GitHub" rule). |
-| `meta-data` | NoCloud meta-data (`instance-id: gpu-node-leela`). |
-| `gpu-node.user-data` | The **deployable** config with the real password hash substituted in. **Never commit this.** Produce it at build time (below) into the scratchpad. |
+| `gpu-node.user-data.tmpl`, `desktop.user-data.tmpl` | The autoinstall config **templates** (committed). Each has the placeholder `@@WOHLGEMUTH_PW_HASH@@` — **no real secret is in git** (per the "no passwords in GitHub" rule). |
+| `meta-data` | NoCloud meta-data. The ISO build writes `/server/meta-data` with a per-image `instance-id` (e.g. `gpu-node` / `desktop`). |
+| `*.user-data` (no `.tmpl`) | The **deployable** config with the real password hash substituted in. **Never commit these.** Produce them at build time (below) into the scratchpad. |
 
-## Identity & label (read before building a second node)
+## Common backbone (both images)
 
-- **Hostname:** `leela`. A random unused Futurama character — `zoidberg` was already taken
-  (`128.120.143.117`), the lab also uses `bender` and `fry`. **The hostname is hard-coded,
-  so one built stick installs exactly one box named `leela`.** To build another GPU node,
-  change `identity.hostname` to another free name and **DNS-check it first**:
-  `getent hosts <name>.fiehnlab.ucdavis.edu` → must return nothing. Verified-free candidates
-  as of 2026-10-06: `nibbler, hermes, farnsworth, calculon, zapp, kif, amy, scruffy, morbo,
-  flexo, roberto, mom, nixon, cubert, lrrr`.
-- **Role label:** the install writes `gpu-node` to `/etc/fiehnlab/role` (and the detected GPU
-  to `/etc/fiehnlab/gpu`). That's the "label gpu-node" the node identifies itself by.
+- **Dynamic hostname** — `early-commands` picks a random Futurama character that does **not**
+  already resolve in DNS (`getent hosts <name>.fiehnlab.ucdavis.edu`), and writes it into
+  `/autoinstall.yaml` (subiquity re-reads the file after early-commands). `fry`/`bender`/
+  `zoidberg` are excluded as taken. Nothing is hard-coded — build one stick, install many
+  boxes, each self-names. (The static `identity.hostname` is only a fallback.) The name is
+  set locally; adding a DNS A record / DHCP reservation is a separate manual step.
+- **Disk safety** — the same selector lists fixed disks, **excludes USB/removable**, prefers
+  NVMe → other SSD → largest, writes the chosen `/dev/…` into `/autoinstall.yaml`, and
+  **aborts** if no eligible fixed disk exists. The in-file `storage.match: {ssd: true}` is a
+  second layer (subiquity's `ssd`/`size` selectors never return the install-media disk). It
+  cannot wipe the Ventoy stick.
+- **Admin user** — `wohlgemuth`, in `sudo` (full sudo, **password-gated**, not NOPASSWD) and
+  `docker`; key-only SSH with the bender key; account password (injected at build) for
+  console/sudo only. Role written to `/etc/fiehnlab/role`, detected GPU to `/etc/fiehnlab/gpu`.
+- **GPU** — driver by vendor (NVIDIA via `drivers.install`; AMD via `amdgpu-install` ROCm +
+  `render,video` groups). Container GPU access: Docker gets `nvidia-container-toolkit` +
+  runtime; a **first-boot oneshot** (`fiehnlab-gpu-container.service`) finalizes NVIDIA CDI
+  and the docker runtime on real hardware (can't run in the GPU-less installer). Apptainer
+  uses `--nv` / `--rocm`. AMD docker: `--device=/dev/kfd --device=/dev/dri --group-add video,render`.
+- **Monitoring** — `prometheus-node-exporter` (:9100) + `nvidia_gpu_exporter` (:9835, installed
+  by the first-boot oneshot) for the lab Prometheus/Grafana. No fail2ban on these nodes.
 
-## Admin user & access
+## gpu-node specifics
+Minimal server; Docker + compose, Apptainer. That's it — it's a headless compute box.
 
-- `wohlgemuth`, member of `sudo` (full sudo) and `docker`.
-- SSH is **key-only** (password SSH left off); the account password (the established
-  wohlgemuth password, injected at build time — see below) is for the local console / sudo only.
-- Authorized key: `ssh-ed25519 …wohlgemuth@bender` (the post-incident bender key).
+## desktop specifics
+Full GNOME (GDM login, no auto-login). Toolset replicated from bender:
 
-## Disk safety
-
-`early-commands` runs a Python selector that lists fixed disks, **excludes anything on the
-USB transport or flagged removable**, prefers NVMe → other SSD → largest, and writes the
-chosen `/dev/…` into `/autoinstall.yaml` (subiquity re-reads it after early-commands). It
-**aborts the install** if no eligible fixed disk exists rather than falling through. The
-in-file default `storage.match: {ssd: true}` is a second layer — subiquity's `ssd`/`size`
-selectors never return the install-media disk. Net: it cannot wipe the Ventoy stick.
+- apt/system: `vim btop tmux git build-essential nodejs npm docker.io docker-compose-v2
+  python3-venv python3-pip unzip`, Apptainer (PPA), Tailscale (official script), Google
+  Chrome (Google repo), Firefox (via ubuntu-desktop), **Go** (official tarball → `/usr/local/go`),
+  **AWS CLI v2** (official installer → `/usr/local/bin/aws`).
+- **per-user, installed on first boot as `wohlgemuth`** (`fiehnlab-desktop-user-setup.service`,
+  since these live under `~` and the service runs as the user): **rustup**, **sdkman**, **uv**,
+  npm globals **pi** (`@earendil-works/pi-coding-agent`) + **codex** (`@openai/codex`),
+  **claude** (native installer), **herdr** (`herdr.dev/install.sh`).
+- **pi wiring**: `~/.pi/agent/settings.json` sets `defaultModel: metabolomics/…` and the
+  `pi-engineering-runtime` package; `~/.pi/agent/models.json` points provider `metabolomics`
+  at `https://llm.metabolomics.us/v1`. **Two manual bits (by design, they're secrets/private):**
+  1. set the real `apiKey` in `~/.pi/agent/models.json` (placeholder `REPLACE_WITH_YOUR_KEY`);
+  2. the `berlinguyinca/pi-engineering` clone is best-effort — if it's private, clone it with
+     your git auth once Tailscale is up. Both are logged as NOTE in `/var/log/fiehnlab-provision.log`.
+- After install: `tailscale up` to join the tailnet; the desktop joins the GPU cluster only
+  if it has the hardware (drivers are present either way). Not a Slurm node.
 
 ## Build the deployable user-data (inject the password hash)
 
 ```bash
-# Generate the sha512crypt hash from the wohlgemuth password WITHOUT storing either the
-# password or the hash in git. Type the password at the prompt (it is not echoed):
+# Generate the sha512crypt hash from the wohlgemuth password WITHOUT storing the password
+# or hash in git. Type the password at the prompt (not echoed):
 read -rs PW
 HASH=$(python3 -c "import crypt,sys; print(crypt.crypt(sys.argv[1], crypt.mksalt(crypt.METHOD_SHA512)))" "$PW"); unset PW
-# Substitute into a build copy that lives OUTSIDE the repo (e.g. your scratch dir):
-sed "s#@@WOHLGEMUTH_PW_HASH@@#${HASH}#" gpu-node.user-data.tmpl > /path/to/scratch/gpu-node.user-data
+# One per image, into a build copy OUTSIDE the repo (e.g. your scratch dir):
+for img in gpu-node desktop; do
+  sed "s#@@WOHLGEMUTH_PW_HASH@@#${HASH}#" "$img.user-data.tmpl" > "/path/to/scratch/$img.user-data"
+done
 ```
 
-Validate before building the ISO (requires the subiquity repo):
+Validate before building the ISO (subiquity repo provides the schema validator):
 
 ```bash
-# syntax + schema
 python3 -c "import yaml; yaml.safe_load(open('gpu-node.user-data'))"
-python3 subiquity/scripts/validate-autoinstall-user-data.py < gpu-node.user-data
+python3 subiquity/scripts/validate-autoinstall-user-data.py < gpu-node.user-data   # and desktop.user-data
 ```
 
-## Put it on the stick — two delivery paths
+## Put an image on the stick — baked autoinstall ISO (recommended, deterministic under Ventoy)
 
-### A. Baked autoinstall ISO (recommended — deterministic under Ventoy)
-
-Mirrors how the Rocky recovery ISO is self-contained: embed the seed in a remastered
-Ubuntu live-server ISO and drop that ISO on Ventoy as an ordinary file (no Ventoy plugin,
-no injection guesswork).
+One remastered ISO per image; drop each on Ventoy as an ordinary file.
 
 ```bash
 sudo apt-get install -y xorriso
 mkdir -p ext && sudo xorriso -osirrox on -indev ubuntu-24.04-live-server-amd64.iso -extract / ext
 sudo mkdir -p ext/server
-sudo cp gpu-node.user-data ext/server/user-data
-sudo cp meta-data          ext/server/meta-data
-# Add the autoinstall seed to EVERY boot entry (semicolon quoted/escaped for grub):
+sudo cp /path/to/scratch/gpu-node.user-data ext/server/user-data          # or desktop.user-data
+printf 'instance-id: gpu-node\n' | sudo tee ext/server/meta-data >/dev/null   # or 'desktop'
+# Seed every boot entry (semicolon escaped for grub):
 sudo sed -i 's#---#autoinstall ds=nocloud\\;s=/cdrom/server/ ---#' ext/boot/grub/grub.cfg
-# Rebuild a hybrid BIOS+UEFI ISO (reuse the source ISO's boot image layout);
-# easiest reliable tool is Canonical's `livefs-editor`, or re-run xorriso with the
-# original ISO's -boot options captured via `xorriso -indev <iso> -report_el_torito as_mkisofs`.
+# Rebuild a hybrid BIOS+UEFI ISO: easiest is Canonical's `livefs-editor`, or re-run xorriso
+# with the source ISO's -boot options (xorriso -indev <iso> -report_el_torito as_mkisofs).
 ```
-Then `cp ubuntu-24.04-gpu-node-autoinstall.iso /mnt/ventoy/`.
+Then `cp ubuntu-24.04-<image>-autoinstall.iso /mnt/ventoy/`. (Fallback: Ventoy `auto_install`
+plugin with `template` pointing at the `.user-data` — less deterministic for Ubuntu autoinstall.)
 
-### B. Ventoy auto_install plugin (fallback)
+## MUST verify in QEMU on bender before real hardware
 
-`ventoy/ventoy.json` on the Ventoy data partition:
-
-```json
-{ "auto_install": [
-    { "image": "/ubuntu-24.04-live-server-amd64.iso",
-      "template": "/ventoy/gpu-node.user-data" } ] }
-```
-Copy `gpu-node.user-data` to `/ventoy/` on the stick. Ventoy injects `autoinstall ds=nocloud`.
-Less deterministic than A for Ubuntu autoinstall; keep as backup.
-
-## MUST verify in QEMU on bender before any real hardware
-
-The disk selector and the grub seed are the risky parts — prove them first (OVMF is
-installed on bender):
+The disk selector + grub seed are the risky parts (OVMF is installed on bender):
 
 ```bash
-# NVMe + a USB-storage stand-in for the Ventoy stick: confirm the install lands on the
-# NVMe and the USB device is untouched.
+# NVMe + USB-storage stand-in: install must land on the NVMe, USB untouched.
 sudo qemu-system-x86_64 -enable-kvm -m 4096 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=/tmp/vars.fd \
   -device nvme,drive=d0,serial=nvme0 -drive if=none,id=d0,file=nvme.img,format=raw \
   -drive file=/dev/sdX,format=raw,if=none,id=stick -device usb-storage,drive=stick -usb
-# Second run: a single rotational virtio disk only -> confirm the HDD fallback works.
-# Third (negative) run: USB stand-in only, no fixed disk -> confirm it ABORTS, never wipes USB.
+# Run 2: one rotational virtio disk only -> HDD fallback works.
+# Run 3 (negative): USB stand-in only, no fixed disk -> must ABORT, never wipe USB.
 ```
 
 ## Secure Boot
 
-Same story as the stick: the NVIDIA DKMS module won't load under Secure Boot in a generic
-environment. For the install itself, disable Secure Boot in the BMC/firmware, install, then
-re-enable if desired (the NVIDIA driver path may need SB off or a signed/MOK-enrolled module
-on the running node — decide per box).
+The NVIDIA DKMS module won't load under Secure Boot in a generic environment. For the install,
+disable Secure Boot in firmware/BMC, install, then re-enable if desired (the NVIDIA path may
+need SB off or a signed/MOK-enrolled module — decide per box).
