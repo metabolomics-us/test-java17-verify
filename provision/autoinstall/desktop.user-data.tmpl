@@ -5,12 +5,16 @@
 # TEMPLATE. Build step substitutes @@WOHLGEMUTH_PW_HASH@@ with the real
 # sha512crypt hash (kept OUT of git). See provision/autoinstall/README.md.
 #
-# A full GNOME desktop you log into and use. Built from the Ubuntu *Server*
-# autoinstall ISO + the `ubuntu-desktop` meta-package (the server installer has
-# the mature autoinstall path; the desktop meta pulls GNOME/GDM). Same admin
-# user / bender key / dynamic Futurama hostname / USB-safe whole-disk install as
-# the gpu-node image. NVIDIA/AMD drivers + container-GPU are included so this box
-# can also join the GPU cluster if it has the hardware.
+# A full GNOME desktop you log into and use. Built from the Ubuntu *Desktop*
+# ISO (24.04.5 live-desktop, subiquity-backed) via `source.id: ubuntu-desktop`
+# — the full-desktop source layer, NOT the server base + a meta-package. Same
+# admin user / bender key / dynamic Futurama hostname / USB-safe whole-disk
+# install as the gpu-node image. NVIDIA/AMD drivers + container-GPU are included
+# so this box can also join the GPU cluster if it has the hardware.
+#
+# ISO NOTE: boot this seed from the ubuntu-*-desktop ISO, not the server ISO —
+# `ubuntu-desktop` is not a valid source id on the server installer. The Ventoy
+# auto_install entry for this template must point at the Desktop ISO.
 #
 # Toolset (replicated from bender): vim, btop, tmux, docker + compose, apptainer,
 # rust (rustup), go (snap), sdkman, node/npm, tailscale, chrome, firefox, and the
@@ -26,8 +30,11 @@ autoinstall:
   refresh-installer:
     update: false
 
+  # Full GNOME desktop source layer (Desktop ISO only). The other valid id here
+  # is `ubuntu-desktop-minimal` (the ISO default); `ubuntu-desktop` = full daily
+  # driver. search_drivers keeps the installer's proprietary-driver probe on.
   source:
-    id: ubuntu-server-minimal
+    id: ubuntu-desktop
     search_drivers: true
 
   locale: en_US.UTF-8
@@ -131,8 +138,8 @@ autoinstall:
     username: wohlgemuth
     password: "@@WOHLGEMUTH_PW_HASH@@"
 
+  # GNOME/GDM come from source.id: ubuntu-desktop (above), not a package here.
   packages:
-    - ubuntu-desktop            # GNOME + GDM (full desktop)
     - vim
     - btop
     - tmux
@@ -154,6 +161,38 @@ autoinstall:
     - prometheus-node-exporter  # host metrics :9100 for the lab Prometheus/Grafana
 
   updates: security
+
+  # ---- On-failure visibility (same as gpu-node): dump the real error to tty1 and
+  # save full installer logs onto the Ventoy stick (label "Ventoy") for later. ----
+  error-commands:
+    - |
+      set +e
+      LOG=/var/log/installer
+      OUT=/run/fiehnlab-install-fail
+      mkdir -p "$OUT"
+      cp -a "$LOG" "$OUT/installer-logs" 2>/dev/null
+      journalctl -b --no-pager > "$OUT/journal.txt" 2>/dev/null
+      lsblk -J -o NAME,PATH,SIZE,TYPE,TRAN,ROTA,RM,FSTYPE,MOUNTPOINT > "$OUT/lsblk.json" 2>/dev/null
+      cp /autoinstall.yaml "$OUT/autoinstall.yaml" 2>/dev/null
+      ip -o addr > "$OUT/ipaddr.txt" 2>/dev/null
+      for p in $(blkid -o device 2>/dev/null); do
+        if [ "$(blkid -s LABEL -o value "$p" 2>/dev/null)" = "Ventoy" ]; then
+          mkdir -p /run/vtoy && mount "$p" /run/vtoy 2>/dev/null \
+            && rm -rf /run/vtoy/FIEHNLAB-INSTALL-FAIL \
+            && cp -a "$OUT" /run/vtoy/FIEHNLAB-INSTALL-FAIL 2>/dev/null \
+            && sync && umount /run/vtoy 2>/dev/null && break
+        fi
+      done
+      {
+        echo "===================================================="
+        echo " FIEHNLAB INSTALL FAILED - real error below"
+        echo " Full logs saved to the Ventoy stick: FIEHNLAB-INSTALL-FAIL/"
+        echo "===================================================="
+        grep -iE 'error|fail|traceback|exception|cannot|no space|not found|timed out|no route|temporary failure' -A1 "$LOG"/*.log 2>/dev/null | tail -n 45
+        echo "---- network ----"; ip -o -4 addr show scope global 2>/dev/null || echo "(no global IPv4 - DHCP/network may have failed)"
+        echo "---- disks ----"; lsblk -o NAME,SIZE,TYPE,TRAN,FSTYPE 2>/dev/null
+        echo "===================================================="
+      } > /dev/tty1 2>&1
 
   # root-context post-install (in /target). Logs OK/FAILED to the provision log.
   late-commands:

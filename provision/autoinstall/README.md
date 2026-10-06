@@ -6,8 +6,8 @@ install, DHCP, dynamic hostname, admin `wohlgemuth` with the bender key):
 
 | Image | Role label | What it is |
 |-------|-----------|------------|
-| `gpu-node.user-data.tmpl` | `gpu-node` | Minimal **Ubuntu Server** for a headless GPU/compute box. |
-| `desktop.user-data.tmpl`  | `desktop`  | Full **GNOME desktop** daily driver (server ISO + `ubuntu-desktop`) with the full dev toolset + coding agents. |
+| `gpu-node.user-data.tmpl` | `gpu-node` | Minimal **Ubuntu Server** for a headless GPU/compute box. Build from the **live-server** ISO. |
+| `desktop.user-data.tmpl`  | `desktop`  | Full **GNOME desktop** daily driver (`source.id: ubuntu-desktop`) with the full dev toolset + coding agents. Build from the **live-desktop** ISO — `ubuntu-desktop` is not a valid source id on the server ISO. |
 
 ## Files
 
@@ -71,9 +71,11 @@ Full GNOME (GDM login, no auto-login). Toolset replicated from bender:
 # or hash in git. Type the password at the prompt (not echoed):
 read -rs PW
 HASH=$(python3 -c "import crypt,sys; print(crypt.crypt(sys.argv[1], crypt.mksalt(crypt.METHOD_SHA512)))" "$PW"); unset PW
-# One per image, into a build copy OUTSIDE the repo (e.g. your scratch dir):
+# One per image, into a build copy OUTSIDE the repo (e.g. your scratch dir).
+# Anchor the sed to the `password:` line ONLY — a global replace also rewrites the
+# @@...@@ token in the line-5 header comment, leaking the hash into a second place.
 for img in gpu-node desktop; do
-  sed "s#@@WOHLGEMUTH_PW_HASH@@#${HASH}#" "$img.user-data.tmpl" > "/path/to/scratch/$img.user-data"
+  sed "/^ *password:/ s#@@WOHLGEMUTH_PW_HASH@@#${HASH}#" "$img.user-data.tmpl" > "/path/to/scratch/$img.user-data"
 done
 ```
 
@@ -86,11 +88,16 @@ python3 subiquity/scripts/validate-autoinstall-user-data.py < gpu-node.user-data
 
 ## Put an image on the stick — baked autoinstall ISO (recommended, deterministic under Ventoy)
 
-One remastered ISO per image; drop each on Ventoy as an ordinary file.
+One remastered ISO per image; drop each on Ventoy as an ordinary file. **Use the
+matching source ISO:** gpu-node ← `ubuntu-*-live-server-amd64.iso`, desktop ←
+`ubuntu-*-desktop-amd64.iso` (the desktop seed's `source.id: ubuntu-desktop` only
+exists on the Desktop ISO). The `/cdrom/server/` seed path below is just the
+directory name on the remastered ISO; it is the same for both images.
 
 ```bash
 sudo apt-get install -y xorriso
-mkdir -p ext && sudo xorriso -osirrox on -indev ubuntu-24.04-live-server-amd64.iso -extract / ext
+SRC=ubuntu-24.04.5-live-server-amd64.iso     # gpu-node;  desktop: ubuntu-24.04.5.1-desktop-amd64.iso
+mkdir -p ext && sudo xorriso -osirrox on -indev "$SRC" -extract / ext
 sudo mkdir -p ext/server
 sudo cp /path/to/scratch/gpu-node.user-data ext/server/user-data          # or desktop.user-data
 printf 'instance-id: gpu-node\n' | sudo tee ext/server/meta-data >/dev/null   # or 'desktop'
