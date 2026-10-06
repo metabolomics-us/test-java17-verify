@@ -88,25 +88,29 @@ autoinstall:
       if hostname is None:   # pool exhausted or no DNS: random name + 2-hex suffix
           hostname = random.choice(POOL) + '-' + ''.join(random.choice('0123456789abcdef') for _ in range(2))
 
-      # --- choose the install disk: non-USB, non-removable; NVMe > SSD > HDD --
-      rows = subprocess.check_output(['lsblk','-dnpo','NAME,TYPE,TRAN,ROTA,RM']).decode().splitlines()
+      # --- choose the install disk: hardware-blind. Parse lsblk JSON (blank fields
+      # never collapse, unlike positional output -> RAID/odd-controller disks that
+      # report an empty TRAN are NOT wrongly skipped). Exclude only USB/removable
+      # boot media; rank the remaining INTERNAL disks NVMe > SSD > HDD, largest first.
+      import json
+      def truthy(v): return str(v).strip().lower() in ('1', 'true', 'yes')
+      bd = json.loads(subprocess.check_output(
+          ['lsblk', '-J', '-b', '-o', 'NAME,PATH,TYPE,TRAN,ROTA,RM,SIZE']).decode())
       cands = []
-      for r in rows:
-          f = r.split()
-          if len(f) < 5:
+      for d in bd.get('blockdevices', []):
+          if d.get('type') != 'disk':
               continue
-          name, typ, tran, rota, rm = f[0], f[1], f[2], f[3], f[4]
-          if typ != 'disk' or tran == 'usb' or rm == '1':
-              continue
-          try:
-              size = int(subprocess.check_output(['blockdev','--getsize64',name]).decode())
-          except Exception:
-              size = 0
-          is_nvme = 'nvme' in name
-          is_ssd = (rota == '0')
-          cands.append(((0 if is_nvme else 1 if is_ssd else 2), -size, name))
+          tran = (d.get('tran') or '').lower()
+          if tran == 'usb' or truthy(d.get('rm')):
+              continue   # the Ventoy stick / any removable media
+          name = d.get('name', ''); path = d.get('path') or ('/dev/' + name)
+          size = int(d.get('size') or 0)
+          is_nvme = (tran == 'nvme') or name.startswith('nvme')
+          is_ssd  = not truthy(d.get('rota'))              # rota true == rotational == HDD
+          tier = 0 if is_nvme else (1 if is_ssd else 2)    # NVMe > SSD > HDD
+          cands.append((tier, -size, path))
       if not cands:
-          sys.stderr.write('autoinstall: no eligible non-USB fixed disk found; aborting\n')
+          sys.stderr.write('autoinstall: no eligible internal disk (all USB/removable); aborting\n')
           sys.exit(1)
       cands.sort()
       target = cands[0][2]
