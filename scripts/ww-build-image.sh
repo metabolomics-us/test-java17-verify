@@ -93,6 +93,20 @@ inchroot "chown munge:munge /etc/munge/munge.key && chmod 0400 /etc/munge/munge.
 run cp /etc/beegfs/connauthfile "${CHROOT}/etc/beegfs/connauthfile"
 inchroot "chmod 0400 /etc/beegfs/connauthfile"
 
+# 3a. SlurmUser identity. slurm.conf sets SlurmUser=slurm; slurmd refuses to start
+# ("Invalid user for SlurmUser slurm, ignored" -> "fatal: Unable to process configuration
+# file") if that account is absent. The OpenHPC ohpc-slurm-slurmd-ohpc RPM used to create
+# it, but 3b bakes in the Spack slurmd binary instead (no RPM post-install useradd), so the
+# user was never created in the image — a freshly reimaged node-3 hit exactly this on the
+# 2026-10-06 rebuild. Create a system slurm group+user with the SAME uid/gid as the head
+# (read live from the head this script runs on, so controller and nodes always agree).
+SLURM_UID="$(getent passwd slurm | cut -d: -f3)"; SLURM_GID="$(getent group slurm | cut -d: -f3)"
+: "${SLURM_UID:?slurm user must exist on the head before building the image (run the head role first)}"
+inchroot "getent group slurm  >/dev/null || groupadd -r -g ${SLURM_GID} slurm; \
+          getent passwd slurm >/dev/null || useradd -r -u ${SLURM_UID} -g ${SLURM_GID} \
+            -d /var/lib/slurm -s /sbin/nologin -c 'Slurm workload manager' slurm; \
+          install -d -o slurm -g slurm -m 0755 /var/lib/slurm /var/spool/slurmd"
+
 # 3b. Spack-built slurmd (26-05-1-1, matches hive -- see docs/superpowers/sdd/
 #     2026-08-19-slurm-spack-version-parity/ and docs/runbooks/
 #     slurm-spack-build-notes.md). Baked directly into the image, same as
