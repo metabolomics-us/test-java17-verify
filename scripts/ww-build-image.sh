@@ -84,7 +84,14 @@ mount_chroot
 run dnf --installroot="$CHROOT" --setopt=reposdir=/etc/yum.repos.d --releasever=9 -y install \
   kernel ohpc-base-compute hwloc-libs munge lmod-ohpc chrony \
   apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make ignition \
-  vim-enhanced cvmfs git
+  vim-enhanced cvmfs git dbus-libs
+# dbus-libs provides libdbus-1.so.3, which the Spack slurmd's cgroup/v2 plugin
+# (cgroup_v2.so) dlopens at startup — slurm.conf uses cgroup, so this plugin ALWAYS
+# loads, and without the lib slurmd dies ("cannot create cgroup context for cgroup/v2" ->
+# "slurmd initialization failed"). The OpenHPC slurmd RPM would have pulled dbus in; the
+# baked Spack binary (3b) does not, so it must be installed explicitly. (The hdf5/mariadb
+# libs the other Spack plugins reference are NOT needed: slurm.conf sets no hdf5 profile
+# and the mysql accounting plugins run only on the head, so slurmd never dlopens them.)
 
 # 3. Cluster auth + identity
 run mkdir -p "${CHROOT}/etc/munge" "${CHROOT}/etc/beegfs"
