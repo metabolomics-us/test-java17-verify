@@ -93,6 +93,17 @@ autoinstall:
       if not cands:
           sys.stderr.write('autoinstall: no eligible non-USB fixed disk found; aborting\n'); sys.exit(1)
       cands.sort(); target = cands[0][2]
+      # Clear stale holders/signatures so 'direct' can repartition an old OS/array disk
+      # (reinstall = target is meant to be wiped); else curtin crashes on a busy disk.
+      for c in (['swapoff', '-a'],
+                ['bash', '-c', 'vgchange -an || true'],
+                ['bash', '-c', 'mdadm --stop --scan || true'],
+                ['wipefs', '-a', target],
+                ['bash', '-c', 'sgdisk --zap-all ' + target + ' || true']):
+          try:
+              subprocess.run(c, capture_output=True, timeout=60)
+          except Exception:
+              pass
       p = '/autoinstall.yaml'; doc = yaml.safe_load(open(p))
       root = doc['autoinstall'] if isinstance(doc, dict) and 'autoinstall' in doc else doc
       root['storage'] = {'layout': {'name': 'direct', 'match': {'path': target}}}

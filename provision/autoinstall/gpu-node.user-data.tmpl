@@ -111,6 +111,20 @@ autoinstall:
       cands.sort()
       target = cands[0][2]
 
+      # Clear stale holders/signatures so subiquity's 'direct' layout can repartition a
+      # disk that still carries an old OS/array/LVM (the box is being reinstalled, so the
+      # target is meant to be wiped). Without this, curtin crashes on a busy/signed disk
+      # ("an error occurred, press enter to start a shell"). All best-effort.
+      for c in (['swapoff', '-a'],
+                ['bash', '-c', 'vgchange -an || true'],
+                ['bash', '-c', 'mdadm --stop --scan || true'],
+                ['wipefs', '-a', target],
+                ['bash', '-c', 'sgdisk --zap-all ' + target + ' || true']):
+          try:
+              subprocess.run(c, capture_output=True, timeout=60)
+          except Exception:
+              pass
+
       # --- write both back into the autoinstall config -----------------------
       p = '/autoinstall.yaml'
       doc = yaml.safe_load(open(p))
