@@ -84,7 +84,16 @@ mount_chroot
 run dnf --installroot="$CHROOT" --setopt=reposdir=/etc/yum.repos.d --releasever=9 -y install \
   kernel ohpc-base-compute hwloc-libs munge lmod-ohpc chrony \
   apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make ignition \
-  vim-enhanced cvmfs git dbus-libs
+  vim-enhanced cvmfs git dbus-libs pmix-ohpc
+# pmix-ohpc provides /opt/ohpc/admin/pmix/lib/libpmix.so.2, which the Spack slurmd's
+# mpi/pmix plugin dlopens. slurm.conf sets MpiDefault=pmix, so this plugin loads for
+# EVERY step (even a plain `srun hostname`); without libpmix, slurmstepd init fails
+# ("can not load PMIx library" -> "mpi_conf_send_stepd ... plugin_id=106 ... not compiled
+# into slurmd") and the step launch times out on the srun side. The Spack build used pmix
+# as a buildable:false external at that exact OpenHPC prefix, so the runtime lib must be
+# present there too (confirmed on kvm-node-3, 2026-10-06). libpmix itself only needs hwloc
+# (hwloc-libs, already installed).
+#
 # dbus-libs provides libdbus-1.so.3, which the Spack slurmd's cgroup/v2 plugin
 # (cgroup_v2.so) dlopens at startup — slurm.conf uses cgroup, so this plugin ALWAYS
 # loads, and without the lib slurmd dies ("cannot create cgroup context for cgroup/v2" ->
