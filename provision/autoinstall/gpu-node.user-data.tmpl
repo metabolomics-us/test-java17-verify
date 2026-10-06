@@ -152,6 +152,7 @@ autoinstall:
     - pciutils
     - htop
     - vim
+    - prometheus-node-exporter   # host metrics on :9100 for the lab Prometheus/Grafana
 
   updates: security
 
@@ -205,6 +206,12 @@ autoinstall:
             if command -v nvidia-ctk >/dev/null && nvidia-smi >/dev/null 2>&1; then
               nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml >>"$L" 2>&1 && echo "OK: nvidia CDI generated" >>"$L"
               nvidia-ctk runtime configure --runtime=docker >>"$L" 2>&1 && systemctl restart docker >>"$L" 2>&1 && echo "OK: docker nvidia runtime (docker --gpus all ready)" >>"$L"
+              # nvidia_gpu_exporter (utkuozdemir) for the lab's nvidia-gpu Grafana dashboards, :9835
+              if [ ! -x /usr/local/bin/nvidia_gpu_exporter ]; then
+                U=$(curl -fsSL https://api.github.com/repos/utkuozdemir/nvidia_gpu_exporter/releases/latest | grep -oE "https://[^\" ]+_linux_x86_64\.tar\.gz" | head -1)
+                curl -fsSL "$U" | tar -xz -C /usr/local/bin nvidia_gpu_exporter >>"$L" 2>&1 && chmod 0755 /usr/local/bin/nvidia_gpu_exporter
+              fi
+              systemctl daemon-reload; systemctl enable --now nvidia_gpu_exporter.service >>"$L" 2>&1 && echo "OK: nvidia_gpu_exporter :9835" >>"$L" || echo "FAILED: nvidia_gpu_exporter" >>"$L"
               touch "$M"
             else
               echo "WAIT: nvidia driver not ready; retry next boot" >>"$L"; exit 0
@@ -229,6 +236,17 @@ autoinstall:
           Type=oneshot
           RemainAfterExit=yes
           ExecStart=/usr/local/sbin/fiehnlab-gpu-container-setup.sh
+          [Install]
+          WantedBy=multi-user.target
+      - path: /etc/systemd/system/nvidia_gpu_exporter.service
+        content: |
+          [Unit]
+          Description=NVIDIA GPU Prometheus exporter (utkuozdemir)
+          After=network-online.target
+          [Service]
+          ExecStart=/usr/local/bin/nvidia_gpu_exporter
+          Restart=on-failure
+          RestartSec=5
           [Install]
           WantedBy=multi-user.target
     runcmd:
