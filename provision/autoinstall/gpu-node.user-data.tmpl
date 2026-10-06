@@ -1,0 +1,238 @@
+#cloud-config
+# =============================================================================
+# Fiehnlab GPU-node unattended Ubuntu Server install   (role label: gpu-node)
+# -----------------------------------------------------------------------------
+# TEMPLATE. Build step must substitute @@WOHLGEMUTH_PW_HASH@@ with the real
+# sha512crypt hash (kept OUT of git per the "no passwords in GitHub" rule) to
+# produce the deployable user-data. See provision/autoinstall/README.md.
+#
+# Subiquity / cloud-init autoinstall, schema version 1. Target: Ubuntu Server
+# 24.04 LTS (noble) live-server (also valid on 26.04 LTS).
+#
+# WHOLE-DISK WIPE: this erases the selected internal disk with no confirmation.
+# Disk selection (early-commands + match) deliberately EXCLUDES USB/removable
+# media so it can never wipe the Ventoy boot stick. There is no MAC guard (this
+# image is meant for a fresh/blank GPU box, not a specific node) — only boot
+# this menu entry on a machine whose internal disk you intend to erase.
+# =============================================================================
+autoinstall:
+  version: 1
+
+  # Do not let the installer self-update mid-run (avoids a network-dependent hang)
+  refresh-installer:
+    update: false
+
+  # Minimal server footprint; let the installer search for NVIDIA drivers
+  source:
+    id: ubuntu-server-minimal
+    search_drivers: true
+
+  locale: en_US.UTF-8
+  keyboard:
+    layout: us
+
+  # ---- Network: DHCP on any wired interface -------------------------------
+  network:
+    version: 2
+    ethernets:
+      all-en:
+        match: {name: "en*"}
+        dhcp4: true
+        dhcp6: false
+        optional: true
+      all-eth:
+        match: {name: "eth*"}
+        dhcp4: true
+        dhcp6: false
+        optional: true
+
+  # ---- Disk selection ------------------------------------------------------
+  # In-file default: largest SSD/NVMe. Per subiquity docs the `ssd` and `size`
+  # selectors NEVER return the install-media disk, so the Ventoy stick is
+  # already excluded. early-commands below then OVERRIDES this with an explicit
+  # non-USB, non-removable target (NVMe preferred) and aborts if none exists —
+  # defense-in-depth against a USB stick that reports as non-rotational.
+  storage:
+    layout:
+      name: direct
+      match:
+        ssd: true
+
+  # ---- Pick the install disk AND a random unused Futurama hostname --------
+  # Runs in the live installer (python3 + python3-yaml present). DHCP is already
+  # up here, so DNS lookups work. Writes both the chosen /dev/path (storage) and
+  # a hostname that does NOT already resolve into /autoinstall.yaml; subiquity
+  # re-reads the file after early-commands. Aborts (non-zero) if no eligible
+  # non-USB fixed disk exists, rather than silently falling through.
+  early-commands:
+    - |
+      python3 - <<'PY'
+      import subprocess, sys, yaml, random
+
+      # --- choose a random Futurama character not already in DNS -------------
+      # fry / bender / zoidberg are already taken, so they're excluded from the pool.
+      POOL = ['leela','farnsworth','amy','hermes','zapp','kif','nibbler','scruffy',
+              'calculon','morbo','flexo','roberto','clamps','mom','nixon','cubert',
+              'lrrr','hypnotoad','donbot','wernstrom','hedonismbot']
+      def taken(name):
+          for host in (name + '.fiehnlab.ucdavis.edu', name):
+              try:
+                  r = subprocess.run(['getent','hosts',host], capture_output=True, timeout=5)
+                  if r.returncode == 0 and r.stdout.strip():
+                      return True
+              except Exception:
+                  pass   # resolver error/timeout -> treat as "unknown", keep trying others
+          return False
+      pool = POOL[:]; random.shuffle(pool)
+      hostname = next((n for n in pool if not taken(n)), None)
+      if hostname is None:   # pool exhausted or no DNS: random name + 2-hex suffix
+          hostname = random.choice(POOL) + '-' + ''.join(random.choice('0123456789abcdef') for _ in range(2))
+
+      # --- choose the install disk: non-USB, non-removable; NVMe > SSD > HDD --
+      rows = subprocess.check_output(['lsblk','-dnpo','NAME,TYPE,TRAN,ROTA,RM']).decode().splitlines()
+      cands = []
+      for r in rows:
+          f = r.split()
+          if len(f) < 5:
+              continue
+          name, typ, tran, rota, rm = f[0], f[1], f[2], f[3], f[4]
+          if typ != 'disk' or tran == 'usb' or rm == '1':
+              continue
+          try:
+              size = int(subprocess.check_output(['blockdev','--getsize64',name]).decode())
+          except Exception:
+              size = 0
+          is_nvme = 'nvme' in name
+          is_ssd = (rota == '0')
+          cands.append(((0 if is_nvme else 1 if is_ssd else 2), -size, name))
+      if not cands:
+          sys.stderr.write('autoinstall: no eligible non-USB fixed disk found; aborting\n')
+          sys.exit(1)
+      cands.sort()
+      target = cands[0][2]
+
+      # --- write both back into the autoinstall config -----------------------
+      p = '/autoinstall.yaml'
+      doc = yaml.safe_load(open(p))
+      root = doc['autoinstall'] if isinstance(doc, dict) and 'autoinstall' in doc else doc
+      root['storage'] = {'layout': {'name': 'direct', 'match': {'path': target}}}
+      root.setdefault('identity', {})['hostname'] = hostname
+      yaml.safe_dump(doc, open(p, 'w'), default_flow_style=False)
+      sys.stderr.write('autoinstall: hostname = %s ; install target = %s\n' % (hostname, target))
+      PY
+
+  # ---- Proprietary GPU drivers (NVIDIA handled here automatically) --------
+  drivers:
+    install: true
+
+  # ---- SSH: key-only (password SSH stays off — the account password is for
+  #      console/sudo only). Established bender admin key. --------------------
+  ssh:
+    install-server: true
+    authorized-keys:
+      - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKID8795AIxQCyL4P1ETuwjvrUvBeqOHDqWBpvO30lR1 wohlgemuth@bender"
+
+  # ---- Admin user (auto-added to the sudo group => full sudo) --------------
+  # hostname here is only a FALLBACK — early-commands above overwrites it with a
+  # random Futurama name that doesn't already resolve in DNS. (If early-commands
+  # somehow didn't run, this static value is what you'd get.)
+  identity:
+    hostname: gpunode
+    username: wohlgemuth
+    password: "@@WOHLGEMUTH_PW_HASH@@"
+
+  # ---- Packages from the archive ------------------------------------------
+  packages:
+    - docker.io
+    - docker-compose-v2
+    - software-properties-common
+    - ca-certificates
+    - curl
+    - gnupg
+    - pciutils
+    - htop
+    - vim
+
+  updates: security
+
+  # ---- Post-install, in the installed system (/target). Each step logs
+  #      success/FAILED to /var/log/fiehnlab-provision.log (no silent `|| true`).
+  # Each command is a YAML literal block scalar (- |-) so shell colons/quotes are
+  # taken literally. Each logs OK/FAILED to /var/log/fiehnlab-provision.log in the
+  # installed system (no silent `|| true`).
+  late-commands:
+    # Role label
+    - |-
+      curtin in-target --target=/target -- bash -c 'mkdir -p /etc/fiehnlab && echo gpu-node > /etc/fiehnlab/role'
+    # Admin group memberships (docker.io creates the docker group)
+    - |-
+      curtin in-target --target=/target -- bash -c 'L=/var/log/fiehnlab-provision.log; { getent group docker >/dev/null || groupadd docker; usermod -aG docker wohlgemuth; echo "OK: docker group"; } >>$L 2>&1 || echo "FAILED: docker group" >>$L'
+    # Docker on at boot
+    - |-
+      curtin in-target --target=/target -- bash -c 'L=/var/log/fiehnlab-provision.log; systemctl enable docker.service containerd.service >>$L 2>&1 && echo "OK: docker enabled" >>$L || echo "FAILED: docker enable" >>$L'
+    # Apptainer: official PPA, fallback to latest GitHub .deb (asset is apptainer_<ver>_amd64.deb, skip -suid)
+    - |-
+      curtin in-target --target=/target -- bash -c 'L=/var/log/fiehnlab-provision.log; { add-apt-repository -y ppa:apptainer/ppa && apt-get update && apt-get install -y apptainer; } >>$L 2>&1 || { U=$(curl -fsSL https://api.github.com/repos/apptainer/apptainer/releases/latest | grep -oE "https://[^\" ]+_amd64\.deb" | grep -v suid | head -1); curl -fsSL -o /tmp/apptainer.deb "$U" && apt-get install -y /tmp/apptainer.deb; } >>$L 2>&1; command -v apptainer >>$L 2>&1 && echo "OK: apptainer $(apptainer --version 2>/dev/null)" >>$L || echo "FAILED: apptainer" >>$L'
+    # GPU stack by vendor. NVIDIA: base driver from drivers.install; add nvidia-container-toolkit
+    # for `docker --gpus` and wire it into docker. AMD: ROCm via amdgpu-install (the real compute driver).
+    - |-
+      curtin in-target --target=/target -- bash -c 'L=/var/log/fiehnlab-provision.log; V=$(lspci -nn | grep -iE "VGA|3D|Display"); echo "$V" > /etc/fiehnlab/gpu; if echo "$V" | grep -qi nvidia; then { install -d -m0755 /usr/share/keyrings; curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg && curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | sed "s#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g" > /etc/apt/sources.list.d/nvidia-container-toolkit.list && apt-get update && apt-get install -y nvidia-container-toolkit && nvidia-ctk runtime configure --runtime=docker; echo "OK: nvidia-container-toolkit"; } >>$L 2>&1 || echo "FAILED: nvidia-container-toolkit" >>$L; elif echo "$V" | grep -qiE "AMD|ATI"; then { REL=$(. /etc/os-release; echo $VERSION_CODENAME); AI=$(curl -fsSL "https://repo.radeon.com/amdgpu-install/latest/ubuntu/$REL/" | grep -oE "amdgpu-install_[^\" ]+_all\.deb" | head -1); curl -fsSL -o /tmp/amdgpu-install.deb "https://repo.radeon.com/amdgpu-install/latest/ubuntu/$REL/$AI" && apt-get install -y /tmp/amdgpu-install.deb && amdgpu-install -y --usecase=rocm --no-dkms; getent group render >/dev/null || groupadd render; getent group video >/dev/null || groupadd video; usermod -aG render,video wohlgemuth; echo "OK: rocm + render,video"; } >>$L 2>&1 || echo "FAILED: rocm (install ROCm manually)" >>$L; else echo "NOTE: no discrete GPU detected" >>$L; fi'
+
+  # ---- First-boot GPU-in-containers finalizer -----------------------------
+  # Container GPU access that needs the LIVE GPU (NVIDIA CDI generation, docker
+  # runtime wiring verified against a real device) can't happen during the
+  # install (no GPU in the installer; it's a chroot). cloud-init writes a oneshot
+  # that runs on the real hardware on first boot(s): it waits for the driver, then
+  #   NVIDIA -> `nvidia-ctk cdi generate` (+/etc/cdi/nvidia.yaml) and ensures the
+  #             docker nvidia runtime  => `docker run --gpus all` and CDI both work;
+  #             Apptainer uses `--nv` with the host driver (no extra setup).
+  #   AMD    -> generate AMD CDI if amd-ctk is present; otherwise log the device
+  #             passthrough recipe. `apptainer run --rocm` uses the host ROCm.
+  # Re-runs each boot until it succeeds (marker: /etc/fiehnlab/.gpu-container-done).
+  user-data:
+    write_files:
+      - path: /usr/local/sbin/fiehnlab-gpu-container-setup.sh
+        permissions: "0755"
+        content: |
+          #!/usr/bin/env bash
+          L=/var/log/fiehnlab-provision.log
+          M=/etc/fiehnlab/.gpu-container-done
+          [ -f "$M" ] && exit 0
+          mkdir -p /etc/fiehnlab /etc/cdi
+          V=$(cat /etc/fiehnlab/gpu 2>/dev/null)
+          if echo "$V" | grep -qi nvidia; then
+            for i in $(seq 1 36); do nvidia-smi >/dev/null 2>&1 && break; sleep 5; done
+            if command -v nvidia-ctk >/dev/null && nvidia-smi >/dev/null 2>&1; then
+              nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml >>"$L" 2>&1 && echo "OK: nvidia CDI generated" >>"$L"
+              nvidia-ctk runtime configure --runtime=docker >>"$L" 2>&1 && systemctl restart docker >>"$L" 2>&1 && echo "OK: docker nvidia runtime (docker --gpus all ready)" >>"$L"
+              touch "$M"
+            else
+              echo "WAIT: nvidia driver not ready; retry next boot" >>"$L"; exit 0
+            fi
+          elif echo "$V" | grep -qiE "AMD|ATI"; then
+            if command -v amd-ctk >/dev/null 2>&1; then
+              amd-ctk cdi generate --output=/etc/cdi/amd.yaml >>"$L" 2>&1 && echo "OK: amd CDI generated" >>"$L"
+            else
+              echo "NOTE: AMD containers -> docker run --device=/dev/kfd --device=/dev/dri --group-add video,render ; apptainer run --rocm" >>"$L"
+            fi
+            touch "$M"
+          else
+            echo "NOTE: no discrete GPU; skipping container-GPU setup" >>"$L"; touch "$M"
+          fi
+      - path: /etc/systemd/system/fiehnlab-gpu-container.service
+        content: |
+          [Unit]
+          Description=Fiehnlab GPU container enablement (CDI + docker runtime)
+          After=multi-user.target docker.service
+          Wants=docker.service
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/local/sbin/fiehnlab-gpu-container-setup.sh
+          [Install]
+          WantedBy=multi-user.target
+    runcmd:
+      - [ systemctl, enable, fiehnlab-gpu-container.service ]
+
+  # Reboot into the installed system when done
+  shutdown: reboot
