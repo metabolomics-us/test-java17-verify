@@ -140,8 +140,13 @@ autoinstall:
       PY
 
   # ---- Proprietary GPU drivers (NVIDIA handled here automatically) --------
+  # NVIDIA driver is installed FIRST BOOT from the NVIDIA CUDA repo (latest
+  # cuda-drivers, incl. open modules for recent GPUs) against the running kernel,
+  # NOT subiquity's recommended driver — avoids a dual-source conflict and
+  # guarantees "latest". AMD: latest ROCm via amdgpu-install. See the GPU
+  # late-command (adds the repo) + the first-boot GPU setup script (installs it).
   drivers:
-    install: true
+    install: false
 
   # ---- SSH: key-only (password SSH stays off — the account password is for
   #      console/sudo only). Established bender admin key. --------------------
@@ -239,7 +244,7 @@ autoinstall:
     # GPU stack by vendor. NVIDIA: base driver from drivers.install; add nvidia-container-toolkit
     # for `docker --gpus` and wire it into docker. AMD: ROCm via amdgpu-install (the real compute driver).
     - |-
-      curtin in-target --target=/target -- bash -c 'L=/var/log/fiehnlab-provision.log; V=$(lspci -nn | grep -iE "VGA|3D|Display"); echo "$V" > /etc/fiehnlab/gpu; if echo "$V" | grep -qi nvidia; then { install -d -m0755 /usr/share/keyrings; curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg && curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | sed "s#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g" > /etc/apt/sources.list.d/nvidia-container-toolkit.list && apt-get update && apt-get install -y nvidia-container-toolkit && nvidia-ctk runtime configure --runtime=docker; echo "OK: nvidia-container-toolkit"; } >>$L 2>&1 || echo "FAILED: nvidia-container-toolkit" >>$L; elif echo "$V" | grep -qiE "\[1002:"; then { REL=$(. /etc/os-release; echo $VERSION_CODENAME); AI=$(curl -fsSL "https://repo.radeon.com/amdgpu-install/latest/ubuntu/$REL/" | grep -oE "amdgpu-install_[^\" ]+_all\.deb" | head -1); curl -fsSL -o /tmp/amdgpu-install.deb "https://repo.radeon.com/amdgpu-install/latest/ubuntu/$REL/$AI" && apt-get install -y /tmp/amdgpu-install.deb && amdgpu-install -y --usecase=rocm --no-dkms; getent group render >/dev/null || groupadd render; getent group video >/dev/null || groupadd video; usermod -aG render,video wohlgemuth; echo "OK: rocm + render,video"; } >>$L 2>&1 || echo "FAILED: rocm (install ROCm manually)" >>$L; else echo "NOTE: no discrete GPU detected" >>$L; fi'
+      curtin in-target --target=/target -- bash -c 'L=/var/log/fiehnlab-provision.log; V=$(lspci -nn | grep -iE "VGA|3D|Display"); echo "$V" > /etc/fiehnlab/gpu; if echo "$V" | grep -qi nvidia; then { install -d -m0755 /usr/share/keyrings; D=$(. /etc/os-release; echo ${VERSION_ID//./}); curl -fsSL https://developer.download.nvidia.com/compute/cuda/repos/ubuntu${D}/x86_64/cuda-keyring_1.1-1_all.deb -o /tmp/cuda-keyring.deb && dpkg -i /tmp/cuda-keyring.deb; curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg && curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | sed "s#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g" > /etc/apt/sources.list.d/nvidia-container-toolkit.list && apt-get update && apt-get install -y nvidia-container-toolkit && nvidia-ctk runtime configure --runtime=docker; echo "OK: nvidia-container-toolkit"; } >>$L 2>&1 || echo "FAILED: nvidia-container-toolkit" >>$L; elif echo "$V" | grep -qiE "\[1002:"; then { REL=$(. /etc/os-release; echo $VERSION_CODENAME); AI=$(curl -fsSL "https://repo.radeon.com/amdgpu-install/latest/ubuntu/$REL/" | grep -oE "amdgpu-install_[^\" ]+_all\.deb" | head -1); curl -fsSL -o /tmp/amdgpu-install.deb "https://repo.radeon.com/amdgpu-install/latest/ubuntu/$REL/$AI" && apt-get install -y /tmp/amdgpu-install.deb && amdgpu-install -y --usecase=rocm --no-dkms; getent group render >/dev/null || groupadd render; getent group video >/dev/null || groupadd video; usermod -aG render,video wohlgemuth; echo "OK: rocm + render,video"; } >>$L 2>&1 || echo "FAILED: rocm (install ROCm manually)" >>$L; else echo "NOTE: no discrete GPU detected" >>$L; fi'
 
   # ---- First-boot GPU-in-containers finalizer -----------------------------
   # Container GPU access that needs the LIVE GPU (NVIDIA CDI generation, docker
@@ -432,6 +437,17 @@ autoinstall:
           mkdir -p /etc/fiehnlab /etc/cdi
           V=$(cat /etc/fiehnlab/gpu 2>/dev/null)
           if echo "$V" | grep -qi nvidia; then
+            # Install the LATEST NVIDIA driver (CUDA repo) against the RUNNING kernel —
+            # DKMS builds correctly here, not in the install chroot. Single source for
+            # the driver; retries next boot on failure.
+            if ! nvidia-smi >/dev/null 2>&1; then
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update >>"$L" 2>&1
+              apt-get install -y "linux-headers-$(uname -r)" cuda-drivers >>"$L" 2>&1 \
+                && echo "OK: cuda-drivers (latest NVIDIA) installed" >>"$L" \
+                || echo "FAILED: cuda-drivers install (will retry next boot)" >>"$L"
+              modprobe nvidia >>"$L" 2>&1 || true
+            fi
             for i in $(seq 1 36); do nvidia-smi >/dev/null 2>&1 && break; sleep 5; done
             if command -v nvidia-ctk >/dev/null && nvidia-smi >/dev/null 2>&1; then
               nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml >>"$L" 2>&1 && echo "OK: nvidia CDI generated" >>"$L"
