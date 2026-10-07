@@ -64,6 +64,36 @@ Full GNOME (GDM login, no auto-login). Toolset replicated from bender:
 - After install: `tailscale up` to join the tailnet; the desktop joins the GPU cluster only
   if it has the hardware (drivers are present either way). Not a Slurm node.
 
+## Security hardening (both images)
+
+Pragmatic, docker/GPU-safe hardening, applied on **first boot** by a role-aware
+`/usr/local/sbin/fiehnlab-harden.sh` (cloud-init `runcmd`) using config dropped via
+`write_files`. It never runs `ufw` in the installer chroot (that would program the
+installer's own netfilter) — everything that needs the real kernel runs at first boot.
+
+- **SSH**: key-only. `ssh.allow-pw:false` at install + `sshd_config.d/10-fiehnlab-hardening.conf`
+  (`PasswordAuthentication no`, `PermitRootLogin no`, `AllowUsers wohlgemuth`, `X11Forwarding no`,
+  idle timeout). `MaxAuthTries` left at the default 6 (a lower value locks out an agent that
+  offers several keys first).
+- **Host firewall (ufw)**: default-deny inbound. SSH (22) from anywhere (key-only); metrics
+  `9100`/`9835` only from private + Tailscale ranges (`10/8`,`172.16/12`,`192.168/16`,`100.64/10`).
+  The **docker-bypasses-ufw** hole is closed with the ufw-docker `DOCKER-USER` block appended to
+  `after.rules` (published container ports reachable only from private sources).
+- **Auto security updates, no auto-reboot**: `unattended-upgrades` (security origins). Blacklists
+  `nvidia-driver-*`,`libnvidia-*`,`nvidia-container*`,`docker.io`,`containerd` so an unattended
+  upgrade can't cause a driver/library mismatch or restart dockerd (killing jobs) on a box that
+  never auto-reboots.
+- **sysctl** (`99-fiehnlab-hardening.conf`): `rp_filter=2` (loose — strict breaks docker's many
+  ifaces), no redirects/source-routing, syncookies, `kptr_restrict`, `dmesg_restrict`,
+  `yama.ptrace_scope=1`, `fs.protected_*`, `suid_dumpable=0`. **Not touched** (docker/apptainer
+  need them): `ip_forward`, user-namespaces, bridge-nf.
+- **Also**: root account locked (`passwd -l root`); AppArmor enforced; lightweight **auditd**
+  (identity/sudo/sshd/privileged-exec watches); unused daemons disabled (gpu-node headless:
+  avahi/cups/bluetooth/ModemManager/whoopsie; desktop: whoopsie/apport only).
+- **Residual (accepted)**: Secure Boot stays **off** (NVIDIA DKMS). No fail2ban (key-only SSH
+  defeats brute force). Not doing CIS module-blacklist / mount-hardening / GRUB password (would
+  risk docker/apptainer/GPU or need per-box tuning).
+
 ## Build the deployable user-data (inject the password hash)
 
 ```bash

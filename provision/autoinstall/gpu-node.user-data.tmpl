@@ -147,6 +147,7 @@ autoinstall:
   #      console/sudo only). Established bender admin key. --------------------
   ssh:
     install-server: true
+    allow-pw: false          # password SSH off at install (drop-in below adds the rest)
     authorized-keys:
       - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKID8795AIxQCyL4P1ETuwjvrUvBeqOHDqWBpvO30lR1 wohlgemuth@bender"
 
@@ -161,6 +162,11 @@ autoinstall:
 
   # ---- Packages from the archive ------------------------------------------
   packages:
+    # security hardening (configured on first boot by fiehnlab-harden.sh)
+    - ufw
+    - unattended-upgrades
+    - auditd
+    - apparmor-utils
     - docker.io
     - docker-compose-v2
     - software-properties-common
@@ -248,6 +254,174 @@ autoinstall:
   # Re-runs each boot until it succeeds (marker: /etc/fiehnlab/.gpu-container-done).
   user-data:
     write_files:
+      # ===== Security hardening (pragmatic). Config files written here; applied on
+      # first boot by fiehnlab-harden.sh (see runcmd). ufw runs on the real kernel. =====
+      - path: /etc/ssh/sshd_config.d/10-fiehnlab-hardening.conf
+        permissions: "0644"
+        content: |
+          # Key-only SSH. Named 10- so it is read before 50-cloud-init.conf (sshd
+          # takes the first value seen). Password auth is also disabled at install
+          # via autoinstall ssh.allow-pw:false. MaxAuthTries kept at the default 6
+          # so an agent offering several keys before the right one is not locked out.
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          ChallengeResponseAuthentication no
+          PubkeyAuthentication yes
+          PermitRootLogin no
+          PermitEmptyPasswords no
+          AllowUsers wohlgemuth
+          X11Forwarding no
+          ClientAliveInterval 300
+          ClientAliveCountMax 2
+          LoginGraceTime 30
+      - path: /etc/sysctl.d/99-fiehnlab-hardening.conf
+        permissions: "0644"
+        content: |
+          # Network + kernel hardening. rp_filter=2 (loose), NOT 1 (strict): strict
+          # breaks docker's many interfaces / multi-homed hosts. Deliberately NOT set
+          # (docker/apptainer need them): ip_forward, unprivileged_userns_clone,
+          # bridge-nf-*, unprivileged_bpf_disabled.
+          net.ipv4.conf.all.rp_filter = 2
+          net.ipv4.conf.default.rp_filter = 2
+          net.ipv4.conf.all.accept_redirects = 0
+          net.ipv4.conf.default.accept_redirects = 0
+          net.ipv4.conf.all.secure_redirects = 0
+          net.ipv4.conf.default.secure_redirects = 0
+          net.ipv4.conf.all.send_redirects = 0
+          net.ipv4.conf.default.send_redirects = 0
+          net.ipv4.conf.all.accept_source_route = 0
+          net.ipv4.conf.default.accept_source_route = 0
+          net.ipv6.conf.all.accept_redirects = 0
+          net.ipv6.conf.default.accept_redirects = 0
+          net.ipv6.conf.all.accept_source_route = 0
+          net.ipv6.conf.default.accept_source_route = 0
+          net.ipv4.tcp_syncookies = 1
+          net.ipv4.icmp_echo_ignore_broadcasts = 1
+          net.ipv4.icmp_ignore_bogus_error_responses = 1
+          net.ipv4.conf.all.log_martians = 1
+          net.ipv4.conf.default.log_martians = 1
+          kernel.kptr_restrict = 2
+          kernel.dmesg_restrict = 1
+          kernel.yama.ptrace_scope = 1
+          kernel.perf_event_paranoid = 3
+          net.core.bpf_jit_harden = 2
+          fs.protected_hardlinks = 1
+          fs.protected_symlinks = 1
+          fs.protected_fifos = 2
+          fs.protected_regular = 2
+          fs.suid_dumpable = 0
+      - path: /etc/apt/apt.conf.d/20auto-upgrades
+        permissions: "0644"
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Download-Upgradeable-Packages "1";
+          APT::Periodic::Unattended-Upgrade "1";
+          APT::Periodic::AutocleanInterval "7";
+      - path: /etc/apt/apt.conf.d/52fiehnlab-unattended
+        permissions: "0644"
+        content: |
+          // Security-only auto-updates, NO auto-reboot. GPU driver + container
+          // packages are blacklisted so an unattended upgrade cannot cause a
+          // driver/library version mismatch or restart dockerd (killing running
+          // jobs) on a box that never auto-reboots.
+          Unattended-Upgrade::Allowed-Origins {
+              "${distro_id}:${distro_codename}-security";
+              "${distro_id}ESMApps:${distro_codename}-apps-security";
+              "${distro_id}ESM:${distro_codename}-infra-security";
+          };
+          Unattended-Upgrade::Package-Blacklist {
+              "nvidia-driver-";
+              "nvidia-dkms-";
+              "nvidia-kernel-";
+              "libnvidia-";
+              "nvidia-container";
+              "docker.io";
+              "docker-ce";
+              "containerd";
+          };
+          Unattended-Upgrade::Automatic-Reboot "false";
+          Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+          Unattended-Upgrade::Remove-Unused-Dependencies "true";
+      - path: /etc/audit/rules.d/fiehnlab.rules
+        permissions: "0640"
+        content: |
+          # Lightweight forensic baseline: identity files, sudo scope, sshd config,
+          # and privileged (uid!=euid -> euid 0) execs.
+          -w /etc/passwd -p wa -k identity
+          -w /etc/shadow -p wa -k identity
+          -w /etc/group -p wa -k identity
+          -w /etc/gshadow -p wa -k identity
+          -w /etc/sudoers -p wa -k scope
+          -w /etc/sudoers.d/ -p wa -k scope
+          -w /etc/ssh/sshd_config -p wa -k sshd
+          -w /etc/ssh/sshd_config.d/ -p wa -k sshd
+          -a always,exit -F arch=b64 -S execve -C uid!=euid -F euid=0 -k privileged
+      - path: /etc/fiehnlab/ufw-docker-after.rules
+        permissions: "0644"
+        content: |
+          # BEGIN UFW AND DOCKER
+          *filter
+          :ufw-user-forward - [0:0]
+          :ufw-docker-logging-deny - [0:0]
+          :DOCKER-USER - [0:0]
+          -A DOCKER-USER -j ufw-user-forward
+          -A DOCKER-USER -j RETURN -s 10.0.0.0/8
+          -A DOCKER-USER -j RETURN -s 172.16.0.0/12
+          -A DOCKER-USER -j RETURN -s 192.168.0.0/16
+          -A DOCKER-USER -p udp -m udp --sport 53 --dport 1024:65535 -j RETURN
+          -A DOCKER-USER -j ufw-docker-logging-deny -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -d 192.168.0.0/16
+          -A DOCKER-USER -j ufw-docker-logging-deny -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -d 10.0.0.0/8
+          -A DOCKER-USER -j ufw-docker-logging-deny -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -d 172.16.0.0/12
+          -A DOCKER-USER -j ufw-docker-logging-deny -p udp -m udp --dport 0:32767 -d 192.168.0.0/16
+          -A DOCKER-USER -j ufw-docker-logging-deny -p udp -m udp --dport 0:32767 -d 10.0.0.0/8
+          -A DOCKER-USER -j ufw-docker-logging-deny -p udp -m udp --dport 0:32767 -d 172.16.0.0/12
+          -A DOCKER-USER -j RETURN
+          -A ufw-docker-logging-deny -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW DOCKER BLOCK] "
+          -A ufw-docker-logging-deny -j DROP
+          COMMIT
+          # END UFW AND DOCKER
+      - path: /usr/local/sbin/fiehnlab-harden.sh
+        permissions: "0755"
+        content: |
+          #!/usr/bin/env bash
+          # First-boot hardening finalizer (idempotent). Applies the config files
+          # written alongside it, plus the imperative bits that need the real kernel
+          # (ufw) or runtime state (root lock, service disables). role-aware via
+          # /etc/fiehnlab/role. Logs OK/FAILED to the provision log.
+          set +e
+          L=/var/log/fiehnlab-provision.log
+          ROLE=$(cat /etc/fiehnlab/role 2>/dev/null)
+          echo "=== fiehnlab-harden $(date -Is) role=$ROLE ===" >> "$L"
+          sysctl --system >>"$L" 2>&1 && echo "OK: sysctl" >>"$L" || echo "FAILED: sysctl" >>"$L"
+          systemctl reload ssh >>"$L" 2>&1 || systemctl reload sshd >>"$L" 2>&1; echo "OK: sshd reloaded" >>"$L"
+          passwd -l root >>"$L" 2>&1 && echo "OK: root locked" >>"$L" || echo "FAILED: root lock" >>"$L"
+          if command -v ufw >/dev/null; then
+            ufw --force reset >>"$L" 2>&1
+            ufw default deny incoming >>"$L" 2>&1
+            ufw default allow outgoing >>"$L" 2>&1
+            ufw allow 22/tcp >>"$L" 2>&1
+            for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10; do
+              ufw allow from "$net" to any port 9100 proto tcp >>"$L" 2>&1
+              ufw allow from "$net" to any port 9835 proto tcp >>"$L" 2>&1
+            done
+            if ! grep -q 'BEGIN UFW AND DOCKER' /etc/ufw/after.rules 2>/dev/null; then
+              printf '\n' >> /etc/ufw/after.rules
+              cat /etc/fiehnlab/ufw-docker-after.rules >> /etc/ufw/after.rules
+            fi
+            ufw --force enable >>"$L" 2>&1 && echo "OK: ufw enabled" >>"$L" || echo "FAILED: ufw" >>"$L"
+          fi
+          systemctl enable --now auditd >>"$L" 2>&1 && augenrules --load >>"$L" 2>&1 && echo "OK: auditd" >>"$L" || echo "WARN: auditd" >>"$L"
+          systemctl enable --now apparmor >>"$L" 2>&1 && echo "OK: apparmor" >>"$L" || echo "WARN: apparmor" >>"$L"
+          systemctl enable --now unattended-upgrades >>"$L" 2>&1
+          systemctl enable apt-daily.timer apt-daily-upgrade.timer >>"$L" 2>&1 && echo "OK: unattended-upgrades" >>"$L" || echo "WARN: uu-timers" >>"$L"
+          if [ "$ROLE" = "gpu-node" ]; then
+            SVCS="avahi-daemon cups cups-browsed bluetooth ModemManager whoopsie"
+          else
+            SVCS="whoopsie apport"
+          fi
+          for s in $SVCS; do systemctl disable --now "$s" >>"$L" 2>&1; done
+          apt-get -y purge whoopsie >>"$L" 2>&1
+          echo "OK: hardening complete (role=$ROLE)" >>"$L"
       - path: /usr/local/sbin/fiehnlab-gpu-container-setup.sh
         permissions: "0755"
         content: |
@@ -306,6 +480,7 @@ autoinstall:
           [Install]
           WantedBy=multi-user.target
     runcmd:
+      - [ bash, /usr/local/sbin/fiehnlab-harden.sh ]
       - [ systemctl, enable, fiehnlab-gpu-container.service ]
 
   # Reboot into the installed system when done
