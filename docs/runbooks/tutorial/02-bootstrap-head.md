@@ -202,4 +202,4 @@ checkout) — only `SRC_MODE=git` clones, and the head has no GitHub credentials
 **boots hardened** (the kickstart `%post` writes the SSH policy and installs fail2ban; the common +
 head roles keep them converged): key-only from outside, password allowed only for **non-root from
 the `.5` fabric**, **root key-only everywhere**, and **fail2ban** bans repeat offenders
-(`fail2ban-client status sshd`). Rotate the bootstrap `diego` password after first login.
+(`fail2ban-client status sshd`). Rotate the bootstrap `admin` password after first login.

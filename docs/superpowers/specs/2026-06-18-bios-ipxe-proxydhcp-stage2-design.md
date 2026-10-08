@@ -79,7 +79,7 @@ prebuilt ipxe.org binary).
 1. Deploy via the same targeted play used for PR #23 (head's `site.yml` aborts at the
    pre-existing BeeGFS-repo egress failure before the head play; deploy only the proxy/tftp
    tasks). `dnsmasq --test`; restart dnsmasq.
-2. Power-cycle node-8 from the workstation (`ipmitool -H 192.168.40.27 -U diego`, password
+2. Power-cycle node-8 from the workstation (`ipmitool -H 192.168.40.27 -U admin`, password
    supplied per-session, never stored), with SOL capturing.
 3. **Pass =** warewulfd logs node-8's MAC fetching `ipxe`/`kernel`/`image`, then node-8 reaches
    Slurm `State=IDLE` on the WW image: cluster-key SSH to `192.168.5.27` works, `slurmd active`,

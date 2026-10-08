@@ -21,7 +21,7 @@
 # "26.05.1" — build notes §2.
 #
 # Compiler note (found validating this playbook against the live head, not in the
-# findings file): Task 1 built interactively as `diego`, whose login shell auto-loads
+# findings file): Task 1 built interactively as `admin`, whose login shell auto-loads
 # OpenHPC's `gnu13` module, putting gcc@13.2.0 first on PATH before Spack ever registered
 # a compiler. Ansible's tasks run as root via become with no such auto-load and no
 # compilers.yaml of their own, so without the explicit registration below root's Spack
@@ -85,7 +85,7 @@
     insertafter: '^class Slurm'
 
 # Discovered while validating this playbook against the live head (not in Task 1's
-# findings file, since Task 1 built interactively as `diego`, whose login shell
+# findings file, since Task 1 built interactively as `admin`, whose login shell
 # auto-loads OpenHPC's `gnu13` module -- see roles/head/tasks/slurm.yml's
 # zzz-hpc-modules-autoload.sh -- putting gcc@13.2.0 first on PATH before Spack ever ran
 # `spack compiler find`). Ansible's tasks run as root via become, non-interactively, with

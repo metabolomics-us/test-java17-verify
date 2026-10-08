@@ -948,7 +948,7 @@ each GATE and confirm before continuing — several steps are destructive to `ec
 - [ ] **Step 1: Confirm `eclipse` is racked and cabled** (10G data NIC to the cluster fabric
       switch, IPMI to the management network) and that its BMC answers at the known address:
 ```bash
-🔑 CREDENTIAL — read -rsp 'eclipse IPMI password: ' IPMI_PASSWORD; export IPMI_PASSWORD IPMI_USER=diego
+🔑 CREDENTIAL — read -rsp 'eclipse IPMI password: ' IPMI_PASSWORD; export IPMI_PASSWORD IPMI_USER=admin
 ipmitool -I lanplus -H 192.168.40.234 -U "$IPMI_USER" -E chassis status | grep 'System Power'
 ```
 GATE: command succeeds (node is currently off, so `System Power : off` is expected here — the

@@ -259,8 +259,8 @@ git commit -m "feat(head): pxe-install tasks (HTTP svc, Rocky images, iPXE scrip
 
 ```bash
 git bundle create /tmp/pxe.bundle feat/beegfs-storage-tier
-scp -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no /tmp/pxe.bundle root@128.120.143.172:/root/cluster/
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 \
+scp -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no /tmp/pxe.bundle root@128.120.143.172:/root/cluster/
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 \
   'cd /root/cluster && git fetch /root/cluster/pxe.bundle feat/beegfs-storage-tier && git checkout -B feat/beegfs-storage-tier FETCH_HEAD && git log --oneline -1'
 ```
 
@@ -268,7 +268,7 @@ ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no roo
 
 The old transient `ks-http` (started ad-hoc earlier) binds the same `192.168.5.31:8000` as the new `install-assets-http` unit — stop it FIRST or the unit fails with "address in use". Egress is confirmed from the head, so the full head play runs (templates dnsmasq, runs `pxe-install.yml`, fires the dnsmasq + http handlers). Then render the MAC-named kickstarts:
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
   systemctl stop ks-http 2>/dev/null; systemctl reset-failed ks-http 2>/dev/null; true
   cd /root/cluster/ansible &&
   ansible-playbook site.yml --limit head 2>&1 | tail -20 &&
@@ -279,7 +279,7 @@ Expected: `install-assets-http` starts cleanly (port free); head play `failed=0`
 - [ ] **Step 3: Verify assets, dnsmasq, iPXE script**
 
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
   echo "=== http service ==="; systemctl is-active install-assets-http
   echo "=== assets present ==="; ls -l /srv/provision/rocky9/ /srv/provision/ks/
   echo "=== dnsmasq has ksinstall + installer pxe-service ==="; grep -nE "ksinstall" /etc/dnsmasq.d/warewulf-proxy.conf
@@ -297,7 +297,7 @@ If a targeted fallback play was created on the head, do not commit it (head-loca
 
 ## Task 5: Install node-10 / node-11 via one-time PXE (live, destructive)
 
-**Destructive:** wipes each node's `sda` (OS) — intended (they were never configured). `nvme0n1` untouched. BMCs `192.168.40.29/.30`, user `diego`, G7 password (ask operator; never store). Both nodes are legacy BIOS (confirmed).
+**Destructive:** wipes each node's `sda` (OS) — intended (they were never configured). `nvme0n1` untouched. BMCs `192.168.40.29/.30`, user `admin`, G7 password (ask operator; never store). Both nodes are legacy BIOS (confirmed).
 
 - [ ] **Step 1: Confirm BIOS boot order is disk-first (loop safety)**
 
@@ -309,8 +309,8 @@ From the workstation (operator supplies the iLO/BMC password):
 ```bash
 export IPMI_PASSWORD='<G7 BMC password>'
 for bmc in 192.168.40.29 192.168.40.30; do
-  ipmitool -I lanplus -H "$bmc" -U diego -E chassis bootdev pxe        # ONE-TIME (not persistent)
-  ipmitool -I lanplus -H "$bmc" -U diego -E chassis power reset
+  ipmitool -I lanplus -H "$bmc" -U admin -E chassis bootdev pxe        # ONE-TIME (not persistent)
+  ipmitool -I lanplus -H "$bmc" -U admin -E chassis power reset
   echo "PXE-install triggered: $bmc"
 done
 unset IPMI_PASSWORD
@@ -319,7 +319,7 @@ unset IPMI_PASSWORD
 - [ ] **Step 3: Watch the install on the head logs (proxyDHCP serves the installer)**
 
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
   for _ in $(seq 1 40); do journalctl -u dnsmasq --since "5 min ago" --no-pager | grep -qiE "rocky-install.ipxe|0c:c4:7a:78:a4:b7|0c:c4:7a:7c:35:5d" && break; sleep 6; done
   echo "=== installer fetched (expect rocky-install.ipxe + vmlinuz/initrd over tftp/http) ==="
   journalctl -u dnsmasq --since "8 min ago" --no-pager | grep -iE "0c:c4:7a:78:a4:b7|0c:c4:7a:7c:35:5d|rocky-install" | tail -20'
@@ -330,13 +330,13 @@ Expected: each storage MAC requests boot and is sent `undionly.kpxe` then `rocky
 
 Installs are unattended (~5–15 min incl. package pull). After each reboots, from the head:
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
   for ip in 192.168.5.29 192.168.5.30; do
     echo -n "$ip: "; ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 \
       root@$ip "hostname; cat /etc/rocky-release; lsblk -dno NAME,SIZE | tr \"\n\" \" \"; echo" 2>&1 | tr "\n" " "; echo
   done'
 ```
-Expected: each node returns its hostname, `Rocky Linux release 9.x`, and `sda` (OS) + `nvme0n1` (untouched) present. (If the head can't key-auth a fresh node, run the SSH from the workstation with `-i /home/diego/.ssh/fiehnlab_cluster_ed25519`.)
+Expected: each node returns its hostname, `Rocky Linux release 9.x`, and `sda` (OS) + `nvme0n1` (untouched) present. (If the head can't key-auth a fresh node, run the SSH from the workstation with `-i /home/admin/.ssh/fiehnlab_cluster_ed25519`.)
 
 - [ ] **Step 5: Record outcome + hand off to the storage-tier plan**
 

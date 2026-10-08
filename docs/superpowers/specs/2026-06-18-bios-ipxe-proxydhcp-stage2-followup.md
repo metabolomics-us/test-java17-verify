@@ -55,7 +55,7 @@ node-8 is the **first BIOS/gPXE node** to reach stage-2, exercising the `undionl
 
 ## Verification when fixed
 
-Re-cycle node-8 (operator-approved, iLO `192.168.40.27` user `diego`, `ipmitool` from the
+Re-cycle node-8 (operator-approved, iLO `192.168.40.27` user `admin`, `ipmitool` from the
 workstation). Expect warewulfd to log node-8 fetching the iPXE script + kernel + image, then
 node-8 reaches Slurm `State=IDLE` on the WW image (cluster-key SSH to 192.168.5.27 works,
 `slurmd active`, `/localscratch` ext4). **This wipes node-8's old OS — get per-node approval.**

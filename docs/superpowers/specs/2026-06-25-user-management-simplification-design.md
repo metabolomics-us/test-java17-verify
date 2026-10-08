@@ -104,7 +104,7 @@ operator: git commit group_vars                              [durable for rebuil
 1. Land the `users` role + overlay + scripts; remove `syncuser` from the image build.
 2. On the live cluster: run `--tags users` once to create the overlay + propagate current
    `cluster_users` (currently empty, so a no-op beyond establishing the overlay). Rebuild the image
-   once so it no longer carries syncuser'd users (the stale `diego` entry in the image goes away;
+   once so it no longer carries syncuser'd users (the stale per-user entry in the image goes away;
    the overlay is authoritative going forward).
 3. Document in `operations.md` / tutorial 07: "Add a user = `bin/add-user.sh …` + commit."
 

@@ -15,7 +15,7 @@ client, with zero unresolved symbols.
 ```bash
 sudo git clone -c feature.manyFiles=true --depth 1 -b releases/v0.23 \
   https://github.com/spack/spack.git /opt/spack
-sudo chown -R diego:diego /opt/spack   # sudo git clone leaves it root-owned;
+sudo chown -R admin:admin /opt/spack   # sudo git clone leaves it root-owned;
                                         # a non-root `spack install` needs to write here
 source /opt/spack/share/spack/setup-env.sh
 spack --version   # -> 0.23.1
@@ -178,7 +178,7 @@ sudo dnf install -y patch bzip2
 ```bash
 source /opt/spack/share/spack/setup-env.sh
 export PKG_CONFIG_PATH=/usr/lib64/pkgconfig:$PKG_CONFIG_PATH   # see §6
-sudo loginctl enable-linger diego                              # see §7, one-time
+sudo loginctl enable-linger admin                              # see §7, one-time
 setsid nohup spack install -y slurm@26-05-1-1 +hwloc+pmix+mariadb \
   ^pmix@4.2.9 ^hwloc@2.13.0 ^ucx@1.20.1 ^mariadb@10.5.29 \
   > /tmp/spack-slurm-build.log 2>&1 < /dev/null &
@@ -290,7 +290,7 @@ connection fully closes — `nohup`/`disown` only protect against `SIGHUP`,
 not a cgroup-level kill by `systemd-logind`. Fix, applied once:
 
 ```bash
-sudo loginctl enable-linger diego
+sudo loginctl enable-linger admin
 ```
 
 ...combined with `setsid` in front of the launch command for good measure.
@@ -546,10 +546,10 @@ blocker for this plan.
 
 ## Files changed on kvm-node-12 (all additive, all reversible)
 
-- `/opt/spack` — new Spack checkout (releases/v0.23), chowned to `diego`.
+- `/opt/spack` — new Spack checkout (releases/v0.23), chowned to `admin`.
 - `sudo dnf install -y patch bzip2 mariadb-connector-c-devel` — three small,
   standard RPM packages.
-- `sudo loginctl enable-linger diego` — one-time session setting.
+- `sudo loginctl enable-linger admin` — one-time session setting.
 - One line added to a **local, unpublished** copy of Spack's own
   `slurm/package.py` (the `version("26-05-1-1", ...)` line in §2) — this
   lives inside `/opt/spack`, not in this repo, and would need to be

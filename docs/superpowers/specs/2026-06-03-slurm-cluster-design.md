@@ -5,7 +5,7 @@ inventory; network/distro/identity decided — design complete;
 rev. 2026-06-09: head NIC layout corrected to 10G ens1f0/ens1f1 — inventory
 had missed the i40e add-in card, see §4 and §5.2 correction notes)
 **Status:** Approved design (pre-implementation)
-**Author:** Diego Pedrosa (dpedrosa@ucdavis.edu) with Claude
+**Author:** Cluster operator with Claude
 
 ## 1. Goal
 

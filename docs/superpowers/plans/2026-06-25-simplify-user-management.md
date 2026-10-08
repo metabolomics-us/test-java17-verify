@@ -229,8 +229,8 @@ Delete these lines (the `# ---- Filled in Task 19 ----` block):
 # ---- Filled in Task 19 ----
 cluster_users: []
 # cluster_users:
-#   - { name: dpedrosa, uid: 2001, comment: "Diego Pedrosa",
-#       pubkey: "ssh-ed25519 AAAA... dpedrosa@ucdavis.edu" }
+#   - { name: admin, uid: 2001, comment: "Cluster operator",
+#       pubkey: "ssh-ed25519 AAAA... admin@ucdavis.edu" }
 ```
 Leave the surrounding `ecr_account_id` / `beegfs_storage_ready` content intact.
 
@@ -632,7 +632,7 @@ Expected: `failed=0`; `wwctl profile list default --all | grep -i RuntimeOverlay
 ```bash
 ssh root@192.168.5.31 'cd /root/cluster/ansible && ansible-playbook site.yml --tags image'
 ```
-Expected: `failed=0`. (Image no longer bakes cluster users; the stale `diego` entry is gone.)
+Expected: `failed=0`. (Image no longer bakes cluster users; the stale per-user entry is gone.)
 
 - [ ] **Step 3: Live add — verify propagation without reboot**
 

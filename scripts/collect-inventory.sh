@@ -16,7 +16,7 @@
 #   ./scripts/collect-inventory.sh
 #
 # Override via env if needed:
-#   SSH_USER=diego  NODES_FILE=nodes.txt  OUTDIR=inventory \
+#   SSH_USER=admin  NODES_FILE=nodes.txt  OUTDIR=inventory \
 #   SSH_OPTS="-o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new -o BatchMode=yes" \
 #   ./scripts/collect-inventory.sh
 #

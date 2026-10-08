@@ -52,12 +52,12 @@ base + BeeGFS + OpenHPC repos. Until this passes, Stages 1–2 cannot complete.
 
 ### Stage 1 — Storage-node OS (kickstart)
 Convert `provision/kickstart/storage-node.ks` into a Jinja template `storage-node.ks.j2` rendered per node
-(values: 10G MAC + guard MAC, IP `.29`/`.30`, gateway/DNS from group_vars, hostname, Diego's root pubkey).
+(values: 10G MAC + guard MAC, IP `.29`/`.30`, gateway/DNS from group_vars, hostname, the operator's root pubkey).
 Keep the `%pre` MAC guard (refuse to wipe the wrong box). Disk: OS on `sda`, `nvme0n1` untouched.
 **Confirm BIOS vs UEFI** at preflight — template the boot partition accordingly (`biosboot` vs an `efi` part).
 Serve the rendered kickstarts over HTTP from the workstation; power on node-11; boot the Rocky 9 installer
 on each node via BMC virtual media (`inst.ks=http://<workstation>:8000/...`).
-**Exit criteria:** both nodes installed, reboot, and accept root SSH with Diego's key from the head.
+**Exit criteria:** both nodes installed, reboot, and accept root SSH with the operator's key from the head.
 
 ### Stage 2 — BeeGFS server tier (Ansible)
 `ansible-playbook site.yml --limit storage` runs `common` + `storage`: partitions `nvme0n1`

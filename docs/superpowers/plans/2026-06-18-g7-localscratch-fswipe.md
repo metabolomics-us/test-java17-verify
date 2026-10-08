@@ -6,7 +6,7 @@
 
 **Architecture:** One-line-per-filesystem change in `scripts/ww-register-nodes.sh` (G7 `else` branch only): add `--fswipe` to the swap and scratch filesystem definitions → Warewulf emits Ignition `WipeFilesystem: true`. Then apply the new disk config to the already-registered G7 nodes via `wwctl node set` (the whole script can't be re-run — `wwctl node add` errors on existing nodes), rebuild the overlay, and reboot nodes 1,3,4,5,6,8 to validate.
 
-**Tech Stack:** Warewulf 4.7 (`wwctl`), Ignition disk provisioning, dnsmasq proxyDHCP/PXE, Slurm, the cluster SSH key (head), workstation `ipmitool` (G7 BMCs on `192.168.40.x`, user `diego`).
+**Tech Stack:** Warewulf 4.7 (`wwctl`), Ignition disk provisioning, dnsmasq proxyDHCP/PXE, Slurm, the cluster SSH key (head), workstation `ipmitool` (G7 BMCs on `192.168.40.x`, user `admin`).
 
 **Spec:** `docs/superpowers/specs/2026-06-18-g7-localscratch-fswipe-design.md`
 
@@ -99,15 +99,15 @@ git commit -m "fix(ww): wipe G7 swap+scratch filesystems at boot (Ignition fswip
 
 ## Task 2: Apply the new disk config to live G7 nodes + rebuild overlay
 
-**Live (head).** Reached via the cluster key `/home/diego/.ssh/fiehnlab_cluster_ed25519` (root@`128.120.143.172`). The whole `ww-register-nodes.sh` cannot be re-run (its `wwctl node add` aborts on already-registered nodes), so apply the updated `wwctl node set` commands directly to the six G7 nodes. This changes only Warewulf config (no node reboot yet).
+**Live (head).** Reached via the cluster key `/home/admin/.ssh/fiehnlab_cluster_ed25519` (root@`128.120.143.172`). The whole `ww-register-nodes.sh` cannot be re-run (its `wwctl node add` aborts on already-registered nodes), so apply the updated `wwctl node set` commands directly to the six G7 nodes. This changes only Warewulf config (no node reboot yet).
 
 - [ ] **Step 1: Get the branch onto the head**
 
 From the workstation:
 ```bash
 git bundle create /tmp/fswipe.bundle fix/g7-localscratch-fswipe
-scp -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no /tmp/fswipe.bundle root@128.120.143.172:/root/cluster/
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 \
+scp -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no /tmp/fswipe.bundle root@128.120.143.172:/root/cluster/
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 \
   'cd /root/cluster && git fetch /root/cluster/fswipe.bundle fix/g7-localscratch-fswipe && git checkout -B fix/g7-localscratch-fswipe FETCH_HEAD && git log --oneline -1'
 ```
 Expected: branch tip is the Task 1 commit.
@@ -116,7 +116,7 @@ Expected: branch tip is the Task 1 commit.
 
 On the head, loop over the six G7 nodes (1,3,4,5,6,8) and re-issue the two `wwctl node set` commands (idempotent: `--partcreate` only creates if missing; this just adds `WipeFilesystem`):
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
   set -e
   for n in 1 3 4 5 6 8; do
     node="kvm-node-$n"
@@ -137,7 +137,7 @@ Expected: `set fswipe on kvm-node-1` … `kvm-node-8`; overlay build completes w
 - [ ] **Step 3: Verify `WipeFilesystem true` on G7 nodes and NOT on node-9**
 
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
   echo "=== G7 (expect WipeFilesystem true on swap AND scratch) ==="
   for n in 1 3 4 5 6 8; do
     echo "-- kvm-node-$n --"
@@ -152,7 +152,7 @@ Expected: each G7 node shows `FileSystems[…/swap].WipeFilesystem true` and `Fi
 
 ## Task 3: Reboot nodes 1,3,4,5,6,8 and validate `IDLE`
 
-**Live hardware.** G7 BMCs reachable only from the workstation (`VLAN 40`). iLO user `diego`; ask the operator for the password and pass it as `IPMI_PASSWORD` (never store it). BMC IP = cluster IP `192.168.5.(19+N)` → `192.168.40.(19+N)` (node-1→.40.20, node-3→.22, node-4→.23, node-5→.24, node-6→.25, node-8→.27). These nodes run the WW image from RAM and do no useful work; the old OS on `sda2` is untouched by a reboot.
+**Live hardware.** G7 BMCs reachable only from the workstation (`VLAN 40`). iLO user `admin`; ask the operator for the password and pass it as `IPMI_PASSWORD` (never store it). BMC IP = cluster IP `192.168.5.(19+N)` → `192.168.40.(19+N)` (node-1→.40.20, node-3→.22, node-4→.23, node-5→.24, node-6→.25, node-8→.27). These nodes run the WW image from RAM and do no useful work; the old OS on `sda2` is untouched by a reboot.
 
 - [ ] **Step 1: Power-cycle the six nodes from the workstation**
 
@@ -160,7 +160,7 @@ Operator supplies the iLO password. From the workstation:
 ```bash
 export IPMI_PASSWORD='<G7 iLO password>'
 for bmc in 20 22 23 24 25 27; do
-  ipmitool -I lanplus -H "192.168.40.$bmc" -U diego -E chassis power reset
+  ipmitool -I lanplus -H "192.168.40.$bmc" -U admin -E chassis power reset
   echo "reset 192.168.40.$bmc"
 done
 unset IPMI_PASSWORD
@@ -171,7 +171,7 @@ Expected: `Chassis Power Control: Reset` for each.
 
 G7 POST + provisioning takes a few minutes. On the head, wait for each node to mount `/localscratch` and for Slurm to clear `INVALID_REG`:
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
   for _ in $(seq 1 40); do
     bad=0
     for n in 1 3 4 5 6 8; do
@@ -187,7 +187,7 @@ ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no roo
 - [ ] **Step 3: Validate each node — `/localscratch` mounted + slurmd active + `IDLE`**
 
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
   for n in 1 3 4 5 6 8; do
     node="kvm-node-$n"; ip="192.168.5.$((19+n))"
     st=$(scontrol show node "$node" 2>/dev/null | tr " " "\n" | grep -E "^State=|^TmpDisk=" | tr "\n" " ")

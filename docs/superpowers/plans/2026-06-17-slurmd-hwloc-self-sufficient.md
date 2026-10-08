@@ -135,15 +135,15 @@ git commit -m "feat(scripts): gate reprovision-node.sh on slurmd being active"
 
 ## Task 3: Live acceptance on node-9 (slurmd starts with BeeGFS down)
 
-**Runs against live hardware** using `/home/diego/.ssh/fiehnlab_cluster_ed25519` (root on the head, `128.120.143.172`). Commands run on the head from `/root/cluster`. The BeeGFS storage tier is expected to be **down** (that is the condition under test).
+**Runs against live hardware** using `/home/admin/.ssh/fiehnlab_cluster_ed25519` (root on the head, `128.120.143.172`). Commands run on the head from `/root/cluster`. The BeeGFS storage tier is expected to be **down** (that is the condition under test).
 
 - [ ] **Step 1: Get the branch onto the head**
 
 From the workstation:
 ```bash
 git bundle create /tmp/hwloc.bundle fix/slurmd-hwloc-self-sufficient
-scp -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no /tmp/hwloc.bundle root@128.120.143.172:/root/cluster/
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 \
+scp -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no /tmp/hwloc.bundle root@128.120.143.172:/root/cluster/
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 \
   'cd /root/cluster && git fetch /root/cluster/hwloc.bundle fix/slurmd-hwloc-self-sufficient && git checkout -B fix/slurmd-hwloc-self-sufficient FETCH_HEAD && git log --oneline -1'
 ```
 Expected: branch tip is the Task 2 commit.

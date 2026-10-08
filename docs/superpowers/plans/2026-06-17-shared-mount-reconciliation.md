@@ -283,15 +283,15 @@ git commit -m "feat(scripts): ww-set-shared-mounts.sh — BeeGFS binds as Warewu
 
 ## Task 3: Live acceptance on node-9 (requires head access via the cluster SSH key)
 
-**This runs against live hardware** using `/home/diego/.ssh/fiehnlab_cluster_ed25519` (root on the head, `128.120.143.172`). Per policy, no secrets are stored. Commands run on the head from `/root/cluster`.
+**This runs against live hardware** using `/home/admin/.ssh/fiehnlab_cluster_ed25519` (root on the head, `128.120.143.172`). Per policy, no secrets are stored. Commands run on the head from `/root/cluster`.
 
 - [ ] **Step 1: Get the branch onto the head**
 
 The head can't reach GitHub; transfer via a bundle (from the workstation):
 ```bash
 git bundle create /tmp/reconcile.bundle fix/shared-mount-reconciliation
-scp -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no /tmp/reconcile.bundle root@128.120.143.172:/root/cluster/
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 \
+scp -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no /tmp/reconcile.bundle root@128.120.143.172:/root/cluster/
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 \
   'cd /root/cluster && git fetch /root/cluster/reconcile.bundle fix/shared-mount-reconciliation && git checkout fix/shared-mount-reconciliation && git merge --ff-only FETCH_HEAD && git log --oneline -1'
 ```
 Expected: branch tip is the Task 2 commit.

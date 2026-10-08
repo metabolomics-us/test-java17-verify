@@ -1,7 +1,7 @@
 # Cluster Live Rebuild — Execution Runbook (Plan B)
 
 > **For agentic workers:** This is an **operator-in-the-loop, destructive, live-hardware** runbook,
-> not a code/TDD plan. The operator (Diego) drives the rebuild by following
+> not a code/TDD plan. The operator drives the rebuild by following
 > `docs/runbooks/tutorial/00..08`; Claude drives every automatable command, verifies each phase's
 > GATE before advancing, and **STOPS at every `⛔ PAUSE` marker** for explicit operator go-ahead.
 > Steps use checkbox (`- [ ]`) syntax for tracking. Do not batch past a failed GATE.
@@ -36,8 +36,8 @@ run from the **head**.
   PXE-install, not just a BeeGFS rebuild. This requires **Phase 2a** below, which the tutorial lacks.
 - **`⛔ PAUSE` = stop and get explicit operator confirmation** before running the next (irreversible)
   command. Every disk-wipe / power-cycle of a fresh chassis is a pause point.
-- **Single common G7 iLO password** for nodes 1,3,4,5,6,7,8 (user `diego`); node-9 + head + storage
-  are Supermicro (user `diego`). node-6 iLO sometimes needs a retry.
+- **Single common G7 iLO password** for nodes 1,3,4,5,6,7,8 (user `admin`); node-9 + head + storage
+  are Supermicro (user `admin`). node-6 iLO sometimes needs a retry.
 - **Abort policy:** if any GATE fails, STOP. Do not proceed to the next phase. Diagnose using the
   tutorial's Troubleshooting section + `docs/runbooks/operations.md`. The cluster is already being
   rebuilt from zero, so the rollback is "fix forward / re-run the phase," not "restore old state."
@@ -109,7 +109,7 @@ GATE: all four print versions.
 - [ ] **Step 2: 🔑 CREDENTIAL — confirm IPMI reachability** (operator supplies head BMC creds now;
       do not store)
 ```bash
-read -rsp 'Head IPMI password: ' IPMI_PASSWORD; export IPMI_PASSWORD IPMI_USER=diego
+read -rsp 'Head IPMI password: ' IPMI_PASSWORD; export IPMI_PASSWORD IPMI_USER=admin
 ipmitool -I lanplus -H 192.168.40.31 -U "$IPMI_USER" -E chassis status | grep 'System Power'
 ```
 GATE: `System Power : on`. (Repeat-spot-check one G7, e.g. `-H 192.168.40.20`, with the common iLO pw.)
@@ -136,14 +136,14 @@ ls -lh "$ISO"   # ~9–10 GB; sha256-verify against the official Rocky checksum
 - [ ] **Step 2: 🔑 CREDENTIAL — start the install** (`IPMI_USER`/`IPMI_PASSWORD`/`ISO`/`SMCIPMITOOL`
       in env, never stored). Follow `02-bootstrap-head.md` §"Phase 0a":
 ```bash
-IPMI_USER=diego IPMI_PASSWORD="$IPMI_PASSWORD" ISO="$ISO" \
+IPMI_USER=admin IPMI_PASSWORD="$IPMI_PASSWORD" ISO="$ISO" \
 SMCIPMITOOL=/opt/smcipmitool/SMCIPMITool ./bootstrap/install-head.sh
 ```
 - [ ] **Step 3: Attach virtual media within ~30–60 s** (SMCIPMITool `wsiso mount` or web iKVM) — the
       script prints the exact command. The kickstart `%pre` guard (`0c:c4:7a:6b:70:db`) aborts on the
       wrong chassis.
 - [ ] **Step 4: Watch the install over SOL** (second terminal):
-      `ipmitool -I lanplus -H 192.168.40.31 -U diego -E sol activate`. Install takes 10–20 min, then powers off.
+      `ipmitool -I lanplus -H 192.168.40.31 -U admin -E sol activate`. Install takes 10–20 min, then powers off.
 - [ ] **Step 5: GATE — head reachable**
 ```bash
 ssh root@128.120.143.172 hostname    # campus uplink, available at first boot
@@ -215,10 +215,10 @@ ls /srv/provision/ks/0c-c4-7a-78-a4-b7.ks /srv/provision/ks/0c-c4-7a-7c-35-5d.ks
       wrong chassis, but confirm `192.168.40.29` = node-10, `.30` = node-11 before power-cycling.
 - [ ] **Step 5: 🔑 CREDENTIAL — install each storage node (workstation), loop-safe:**
 ```bash
-IPMI_USER=diego IPMI_PASSWORD="$IPMI_PASSWORD" ./bootstrap/install-storage.sh   # both; NODES="11" for one
+IPMI_USER=admin IPMI_PASSWORD="$IPMI_PASSWORD" ./bootstrap/install-storage.sh   # both; NODES="11" for one
 # per node: one-time PXE → kickstart installs + POWERS OFF → poll until off → BMC disk-first → power on.
 # Powering off after install means a PXE-first BIOS can't loop; every node behaves identically.
-# watch SOL: ipmitool -I lanplus -H 192.168.40.29 -U diego -E sol activate
+# watch SOL: ipmitool -I lanplus -H 192.168.40.29 -U admin -E sol activate
 ```
 - [ ] **Step 6: GATE — both installed + reachable (head):**
 ```bash
@@ -287,7 +287,7 @@ BeeGFS (the storage tier from Phase 2 is already up).
       VLAN. Registration/slurm config are already done head-side (Phase 1), so this only does IPMI:
 ```bash
 # from the WORKSTATION (VLAN 40):
-read -rsp 'compute iLO password: ' IPMI_PASSWORD; export IPMI_PASSWORD IPMI_USER=diego
+read -rsp 'compute iLO password: ' IPMI_PASSWORD; export IPMI_PASSWORD IPMI_USER=admin
 WAIT=1 ./bootstrap/power-compute.sh           # all of 1,3-9: one-time PXE + power on, then wait for idle
 unset IPMI_PASSWORD
 ```

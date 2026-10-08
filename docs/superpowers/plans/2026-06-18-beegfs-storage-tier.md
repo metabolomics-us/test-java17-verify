@@ -36,7 +36,7 @@ Stages 0/3 touch real config (offline-gated). Stages 1/2/4 are live: kickstart O
 
 On the head:
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 '
   echo "--- default route + resolver ---"; ip route show default; cat /etc/resolv.conf | grep -v "^#"
   echo "--- DNS resolve beegfs.io + rocky + ohpc ---"
   for h in www.beegfs.io dl.rockylinux.org repos.openhpc.community; do echo -n "$h -> "; getent hosts "$h" || echo FAIL; done
@@ -54,7 +54,7 @@ Interpret:
 Pick exactly one based on Step 1:
 - **DNS broken:** add a working resolver. Temporarily test with `8.8.8.8`:
   ```bash
-  ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
+  ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
     'echo "nameserver 8.8.8.8" >> /etc/resolv.conf && dnf makecache --refresh 2>&1 | tail -5'
   ```
   If that fixes it, make it durable: set the resolver in the node's network config (the head's nmstate / `cluster_dns` group_var if the router resolver is the wrong fix) and re-template. Record the durable change.
@@ -64,7 +64,7 @@ Pick exactly one based on Step 1:
 - [ ] **Step 3: Exit criteria — repos reachable**
 
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
   'dnf makecache --refresh 2>&1 | tail -3 && echo "EGRESS OK"'
 ```
 Expected: makecache completes for BaseOS/AppStream + BeeGFS (+ OpenHPC) with no "All mirrors were tried"; prints `EGRESS OK`.
@@ -219,7 +219,7 @@ Ask the operator to check each R308.v6's firmware boot mode (BMC/Setup). If **UE
 
 The workstation must be reachable from the storage nodes' install environment. Serve the repo root:
 ```bash
-cd /home/diego/Documents/Fiehnlab/cluster && python3 -m http.server 8000 &
+cd /home/admin/Documents/Fiehnlab/cluster && python3 -m http.server 8000 &
 ip -o -4 addr show | grep -E '192\.168\.5\.' | awk '{print "workstation cluster IP:", $4}'
 ```
 Note the workstation's cluster IP for the `inst.ks=` URL.
@@ -236,13 +236,13 @@ inst.ks=http://<workstation-cluster-ip>:8000/provision/kickstart/rendered/kvm-no
 
 After each node installs and reboots, from the head (plain `ssh root@<ip>` — the head already holds the cluster identity, as used for compute nodes throughout):
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 '
   for ip in 192.168.5.29 192.168.5.30; do
     echo -n "$ip: "; ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 \
       root@$ip "hostname; cat /etc/rocky-release; lsblk -dno NAME,SIZE | tr \"\n\" \" \"; echo" 2>&1 | tr "\n" " "; echo
   done'
 ```
-Expected: each node returns its hostname, `Rocky Linux release 9.x`, and shows `sda` (OS) + `nvme0n1` (untouched) present. (If the head cannot key-auth to a freshly-installed node, run the SSH from the workstation with `-i /home/diego/.ssh/fiehnlab_cluster_ed25519` instead.)
+Expected: each node returns its hostname, `Rocky Linux release 9.x`, and shows `sda` (OS) + `nvme0n1` (untouched) present. (If the head cannot key-auth to a freshly-installed node, run the SSH from the workstation with `-i /home/admin/.ssh/fiehnlab_cluster_ed25519` instead.)
 
 ---
 
@@ -252,7 +252,7 @@ Expected: each node returns its hostname, `Rocky Linux release 9.x`, and shows `
 
 Bundle the branch to the head (as in prior tasks), then:
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
   'cd /root/cluster && git checkout feat/beegfs-storage-tier && cd ansible && ansible storage -m ping 2>&1 | tail -8'
 ```
 Expected: `kvm-node-10` and `kvm-node-11` → `SUCCESS`/`pong`.
@@ -260,7 +260,7 @@ Expected: `kvm-node-10` and `kvm-node-11` → `SUCCESS`/`pong`.
 - [ ] **Step 2: Run common + storage roles against the storage nodes**
 
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
   'cd /root/cluster/ansible && ansible-playbook site.yml --limit storage 2>&1 | tail -30'
 ```
 Expected: `common` + `storage` complete; `PLAY RECAP` shows `failed=0` for both storage nodes. (The `common` "Base packages" step now succeeds because Stage 0 fixed egress.)
@@ -269,7 +269,7 @@ Expected: `common` + `storage` complete; `PLAY RECAP` shows `failed=0` for both 
 
 The head has no client config for `beegfs-ctl`; run it from a storage node (which the role configured), or pass `--cfgFile`. From the head:
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 '
   ssh -o BatchMode=yes -o StrictHostKeyChecking=no root@192.168.5.29 "
     beegfs-ctl --listnodes --nodetype=meta;
     beegfs-ctl --listnodes --nodetype=storage;
@@ -339,9 +339,9 @@ git commit -m "feat(storage): buddy-mirror meta+storage across both nodes (HA pe
 
 Re-run the storage role (bundle the new commit to the head first), then verify:
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
   'cd /root/cluster && git checkout feat/beegfs-storage-tier && cd ansible && ansible-playbook site.yml --limit storage 2>&1 | tail -15'
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
   'ssh -o BatchMode=yes -o StrictHostKeyChecking=no root@192.168.5.29 "beegfs-ctl --listmirrorgroups --nodetype=storage; beegfs-ctl --listmirrorgroups --nodetype=meta" 2>&1 | tail -12'
 ```
 Expected: one storage mirror group and one meta mirror group, each pairing node 1 + node 2.
@@ -375,7 +375,7 @@ git commit -m "feat(beegfs): enable storage clients (beegfs_storage_ready=true)"
 
 Bundle to the head, then run the head + storage plays (these now pass the `beegfs_storage_ready` gate, mounting `/mnt/beegfs` and binding `/home`, `/scratch`, `/opt/ohpc/pub`):
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
   'cd /root/cluster && git checkout feat/beegfs-storage-tier && cd ansible && ansible-playbook site.yml --limit head,storage 2>&1 | tail -25'
 ```
 Expected: head + storage plays `failed=0`; head shows `/mnt/beegfs`, `/home`, `/scratch`, `/opt/ohpc/pub` mounted.
@@ -384,7 +384,7 @@ Expected: head + storage plays `failed=0`; head shows `/mnt/beegfs`, `/home`, `/
 
 The compute image already enables `beegfs-client`; it just needs the now-working tier. Restart the client on each compute node (no reprovision needed):
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 '
   for n in 1 3 4 5 6 8 9; do ip="192.168.5.$((19+n))";
     ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=6 root@$ip \
       "systemctl restart beegfs-client && sleep 3 && findmnt -no SOURCE,FSTYPE /mnt/beegfs && echo kvm-node-$n OK || echo kvm-node-$n FAIL" 2>&1 | tr "\n" " "; echo
@@ -394,10 +394,10 @@ Expected: each node prints `beegfs_nodev … /mnt/beegfs` and `kvm-node-N OK`.
 
 - [ ] **Step 5: Exit criteria — re-run the cluster smoke test (jobs actually run)**
 
-Re-run the smoke test from the prior session (as user `diego` on the head):
+Re-run the smoke test from the prior session (as user `admin` on the head):
 ```bash
-scp -i /home/diego/.ssh/fiehnlab_cluster_ed25519 /tmp/cluster-smoke.sh root@128.120.143.172:/tmp/cluster-smoke.sh
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 'chmod 0644 /tmp/cluster-smoke.sh && su - diego -c "bash /tmp/cluster-smoke.sh"'
+scp -i /home/admin/.ssh/fiehnlab_cluster_ed25519 /tmp/cluster-smoke.sh root@128.120.143.172:/tmp/cluster-smoke.sh
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 'chmod 0644 /tmp/cluster-smoke.sh && su - admin -c "bash /tmp/cluster-smoke.sh"'
 ```
 Expected: `srun -N7 hostname` returns all 7 nodes; `/localscratch` write OK on each; `HOME_OK`; `SCRATCH_OK`; `/home`, `/scratch`, `/opt/ohpc/pub` mounted on the compute node. (If `/tmp/cluster-smoke.sh` is gone, recreate it: srun hostname across compute, per-node `/localscratch` write, and BeeGFS `/home`+`/scratch` write tests.)
 
