@@ -126,6 +126,11 @@ SOURCES = [
     # caller's copy, verified identical on 2026-09-23); ov.conf is read here
     # because it is the definition rather than a copy of it.
     ("vault_viking_upstream_root_api_key", "/etc/viking-upstream/ov.conf",   _json_path("server", "root_api_key")),
+    # Added 2026-10-08: the viking-portal secret files are now vault-managed
+    # (roles/viking writes them). Each is a whole-file secret, read straight back.
+    ("vault_viking_cognito_client_secret", "/etc/viking-portal/cognito-secret", _whole),
+    ("vault_viking_database_url",          "/etc/viking-portal/database-url",   _whole),
+    ("vault_viking_legacy_token",          "/etc/viking-portal/legacy-token",   _whole),
     # Added 2026-09-24 with the certbot role: the Route53 key the unprivileged
     # certbot container uses for the dns-route53 lineages. An AWS INI file,
     # so `key = value` lines, same as the env files above.

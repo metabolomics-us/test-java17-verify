@@ -29,7 +29,10 @@ vault_viking_upstream_root_api_key: "CHANGE-ME"    # OpenViking root key: openss
                                                    # ov.conf runs auth_mode "trusted", so this key IS
                                                    # the authentication. Rotating it means changing
                                                    # BOTH /etc/viking-upstream/ov.conf (templated) and
-                                                   # /etc/viking-portal/upstream-root-key (out of band).
+                                                   # /etc/viking-portal/upstream-root-key (now vault-written).
+vault_viking_cognito_client_secret: "CHANGE-ME"    # Cognito app client secret for viking.metabolomics.us (client 4cve1a48...)
+vault_viking_database_url: "CHANGE-ME"             # viking-portal Postgres DSN, e.g. postgresql://user:pass@host:5432/db
+vault_viking_legacy_token: "CHANGE-ME"             # legacy pre-Cognito bearer token the portal still accepts
 vault_cluster_ssh_private_key_b64: "CHANGE-ME"     # base64 of the head->node SSH private key:
                                                    #   ssh-keygen -t ed25519 -C "cluster" -f /tmp/cluster -N ""
                                                    #   base64 -w0 /tmp/cluster && echo

@@ -49,19 +49,20 @@ viking_ollama_api_base: "http://127.0.0.1:11434/v1"
 # Vault or -e; never committed.
 viking_upstream_root_api_key: "{{ vault_viking_upstream_root_api_key | default('') }}"
 
-# ---- secrets that are NOT templated ----
+# ---- portal secret files (vault-managed as of 2026-10-08) ----
 #
-# portal.env reads its secrets through *_FILE indirection rather than inline, so
-# the values never pass through Ansible at all. This role manages the path,
-# owner and mode of each file and asserts it exists; the CONTENTS are placed out
-# of band and stay that way. Adding them to the vault would be a change of
-# posture, not an adoption, and it is a real decision rather than a detail:
-# database-url carries a live Postgres DSN.
-viking_portal_secret_files:
-  - cognito-secret
-  - database-url
-  - upstream-root-key
-  - legacy-token
+# portal.env reaches these through *_FILE indirection; the role now WRITES them
+# from the vault (they used to be out of band, which is why a reinstalled head
+# had no cognito-secret and OAuth login silently broke at token exchange). Each
+# is deployed 0600 to /etc/viking-portal/<file>. database-url carries a live
+# Postgres DSN; upstream-root-key is the SAME value as viking_upstream_root_api_key
+# (also written into ov.conf). vault-recover.py reads every one back off the host,
+# so losing the vault password stays recoverable.
+viking_portal_secrets:
+  - { file: cognito-secret,    value: "{{ vault_viking_cognito_client_secret | default('') }}" }
+  - { file: database-url,      value: "{{ vault_viking_database_url | default('') }}" }
+  - { file: upstream-root-key, value: "{{ viking_upstream_root_api_key }}" }
+  - { file: legacy-token,      value: "{{ vault_viking_legacy_token | default('') }}" }
 
 # ---- the units themselves ----
 #
