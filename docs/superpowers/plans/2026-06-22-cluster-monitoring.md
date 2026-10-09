@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-06-22-cluster-monitoring-design.md`
 
-**Conventions:** Work on branch `feat/cluster-monitoring`. No unit-test harness exists for infra — each task's "test" is an offline gate (YAML parse / `bash -n` / grep) that must fail before implementation and pass after, plus a live **exit criteria** run against the cluster. The head is reached as `root@128.120.143.172` with `-i /home/diego/.ssh/fiehnlab_cluster_ed25519`; branch commits reach the head via `git bundle` + `git fetch` (no cluster→GitHub push), as in prior plans. Compute node IPs map `kvm-node-N → 192.168.5.(19+N)` (nodes 1,3,4,5,6,8,9).
+**Conventions:** Work on branch `feat/cluster-monitoring`. No unit-test harness exists for infra — each task's "test" is an offline gate (YAML parse / `bash -n` / grep) that must fail before implementation and pass after, plus a live **exit criteria** run against the cluster. The head is reached as `root@128.120.143.172` with `-i /home/admin/.ssh/fiehnlab_cluster_ed25519`; branch commits reach the head via `git bundle` + `git fetch` (no cluster→GitHub push), as in prior plans. Compute node IPs map `kvm-node-N → 192.168.5.(19+N)` (nodes 1,3,4,5,6,8,9).
 
 ---
 
@@ -39,7 +39,7 @@
 - [ ] **Step 1: Query the head for the four packages**
 
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 '
   for p in golang-github-prometheus golang-github-prometheus-node-exporter grafana prometheus-slurm-exporter; do
     echo -n "$p -> "; dnf -q list --available "$p" 2>/dev/null | tail -1 || echo "NOT IN REPOS"
   done
@@ -82,7 +82,7 @@ grafana_bind_addr: "127.0.0.1"   # localhost only → SSH tunnel
 - [ ] **Step 2: Write the gate (offline)**
 
 ```bash
-cd /home/diego/Documents/Fiehnlab/cluster
+cd /home/admin/Documents/Fiehnlab/cluster
 grep -q 'node_exporter' ansible/roles/common/tasks/main.yml && echo FOUND || echo MISSING
 ```
 Expected before implementation: `MISSING`.
@@ -211,7 +211,7 @@ check "installs + enables node_exporter in the image" 'node_exporter' "$OUT"
 - [ ] **Step 2: Run the test to confirm it fails**
 
 ```bash
-cd /home/diego/Documents/Fiehnlab/cluster && bash scripts/test-ww-build-image.sh 2>&1 | tail -5
+cd /home/admin/Documents/Fiehnlab/cluster && bash scripts/test-ww-build-image.sh 2>&1 | tail -5
 ```
 Expected: the new check FAILS.
 
@@ -346,7 +346,7 @@ Note: confirm the rpm's exact ExecStart/unit name (`prometheus` vs `prometheus.s
 - [ ] **Step 5: Gate (offline)**
 
 ```bash
-cd /home/diego/Documents/Fiehnlab/cluster
+cd /home/admin/Documents/Fiehnlab/cluster
 for f in ansible/roles/monitoring/tasks/main.yml ansible/roles/monitoring/tasks/prometheus.yml ansible/roles/monitoring/handlers/main.yml; do
   python3 -c "import yaml; yaml.safe_load(open('$f'))" && echo "OK $f"
 done
@@ -496,7 +496,7 @@ Note: verify the column order of `beegfs-ctl --listtargets --state` on this clus
 - [ ] **Step 3: Gate + commit**
 
 ```bash
-cd /home/diego/Documents/Fiehnlab/cluster
+cd /home/admin/Documents/Fiehnlab/cluster
 python3 -c "import yaml; yaml.safe_load(open('ansible/roles/monitoring/tasks/beegfs_textfile.yml')); print('YAML OK')"
 git add ansible/roles/monitoring/tasks/beegfs_textfile.yml ansible/roles/monitoring/templates/beegfs-metrics.sh.j2
 git commit -m "feat(monitoring): BeeGFS health via node_exporter textfile collector"
@@ -511,7 +511,7 @@ git commit -m "feat(monitoring): BeeGFS health via node_exporter textfile collec
 - [ ] **Step 1: Add the vaulted admin password**
 
 ```bash
-cd /home/diego/Documents/Fiehnlab/cluster/ansible
+cd /home/admin/Documents/Fiehnlab/cluster/ansible
 ansible-vault edit group_vars/all/vault.yml   # add: vault_grafana_admin_password: "<choose a strong pw>"
 ```
 
@@ -605,7 +605,7 @@ Note: the Node Exporter Full JSON has a `${DS_PROMETHEUS}` datasource input — 
 - [ ] **Step 5: Gate + commit**
 
 ```bash
-cd /home/diego/Documents/Fiehnlab/cluster
+cd /home/admin/Documents/Fiehnlab/cluster
 python3 -c "import yaml; yaml.safe_load(open('ansible/roles/monitoring/tasks/grafana.yml')); print('YAML OK')"
 git add ansible/roles/monitoring/ ansible/group_vars/all/vault.yml
 git commit -m "feat(monitoring): Grafana (localhost) + datasource/dashboard provisioning"
@@ -629,7 +629,7 @@ In `ansible/site.yml`, the head play `roles:` becomes:
 - [ ] **Step 2: Gate + commit**
 
 ```bash
-cd /home/diego/Documents/Fiehnlab/cluster
+cd /home/admin/Documents/Fiehnlab/cluster
 python3 -c "import yaml; list(yaml.safe_load_all(open('ansible/site.yml'))); print('YAML OK')"
 git add ansible/site.yml
 git commit -m "feat(monitoring): add monitoring role to the head play"
@@ -644,17 +644,17 @@ git commit -m "feat(monitoring): add monitoring role to the head play"
 - [ ] **Step 1: Bundle + fetch the branch on the head**
 
 ```bash
-cd /home/diego/Documents/Fiehnlab/cluster
+cd /home/admin/Documents/Fiehnlab/cluster
 git bundle create /tmp/monitoring.bundle feat/cluster-monitoring
-scp -i /home/diego/.ssh/fiehnlab_cluster_ed25519 /tmp/monitoring.bundle root@128.120.143.172:/tmp/
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
+scp -i /home/admin/.ssh/fiehnlab_cluster_ed25519 /tmp/monitoring.bundle root@128.120.143.172:/tmp/
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
   'cd /root/cluster && git fetch /tmp/monitoring.bundle feat/cluster-monitoring && git checkout -B feat/cluster-monitoring FETCH_HEAD && git log --oneline -1'
 ```
 
 - [ ] **Step 2: Deploy node_exporter (common) to head + storage, and the monitoring role to the head**
 
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
   'cd /root/cluster/ansible && ansible-playbook site.yml --limit head,storage 2>&1 | tail -30'
 ```
 Expected: `failed=0` for head + both storage nodes. (Head play re-renders dnsmasq, but `ksinstall` is gated off → safe.)
@@ -662,7 +662,7 @@ Expected: `failed=0` for head + both storage nodes. (Head play re-renders dnsmas
 - [ ] **Step 3: Install node_exporter on the running compute nodes (live; image covers future reboots)**
 
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 '
   for n in 1 3 4 5 6 8 9; do ip="192.168.5.$((19+n))";
     ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new root@$ip \
       "dnf -y install golang-github-prometheus-node-exporter >/dev/null 2>&1 || true;
@@ -675,7 +675,7 @@ Expected: `active` on each. (Rebuilding the Warewulf image — `scripts/ww-build
 - [ ] **Step 4: Exit criteria — Prometheus targets all UP**
 
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
   'curl -s http://127.0.0.1:9090/api/v1/targets | python3 -c "import sys,json; d=json.load(sys.stdin); [print(t[\"labels\"][\"job\"], t[\"scrapeUrl\"], t[\"health\"]) for t in d[\"data\"][\"activeTargets\"]]"'
 ```
 Expected: 10 `node` targets + 1 `slurm` target, all `health=up`.
@@ -683,7 +683,7 @@ Expected: 10 `node` targets + 1 `slurm` target, all `health=up`.
 - [ ] **Step 5: Exit criteria — Slurm + BeeGFS metrics present**
 
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 '
   echo "--- slurm ---"; curl -s http://127.0.0.1:9341/metrics | grep -E "^slurm_" | head -5
   echo "--- beegfs textfile ---"; cat /var/lib/node_exporter/textfile_collector/beegfs.prom
   echo "--- beegfs in prometheus ---"; curl -s "http://127.0.0.1:9090/api/v1/query?query=beegfs_target_reachable" | python3 -c "import sys,json;print(json.load(sys.stdin)[\"data\"][\"result\"])"'
@@ -694,7 +694,7 @@ Expected: `slurm_*` metrics; `beegfs.prom` shows `beegfs_target_reachable` =1 fo
 
 From the workstation:
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -L 3000:localhost:3000 -N -f root@128.120.143.172
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -L 3000:localhost:3000 -N -f root@128.120.143.172
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3000/api/health   # expect 200
 ```
 Then open `http://localhost:3000` in a browser, log in as `admin` (vault password), confirm the Node Exporter Full + Slurm + BeeGFS dashboards render with live data. Kill the tunnel when done (`pkill -f 'ssh.*3000:localhost:3000'`).
@@ -702,7 +702,7 @@ Then open `http://localhost:3000` in a browser, log in as `admin` (vault passwor
 - [ ] **Step 7: Exit criteria — idempotent re-run**
 
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 root@128.120.143.172 \
   'cd /root/cluster/ansible && ansible-playbook site.yml --limit head,storage 2>&1 | tail -6'
 ```
 Expected: `failed=0`; minimal/zero `changed` and no spurious service restarts.

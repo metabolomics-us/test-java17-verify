@@ -29,6 +29,28 @@
   no_log: true
   notify: Restart grafana
 
+# Grafana binds localhost; nginx forwards X-Auth-Request-Email ONLY after
+# oauth2-proxy has authenticated the user via Cognito, so auth.proxy IS the
+# login. Without it Grafana falls back to its own form and every proxied user
+# gets "invalid username or password" (this was an adoption gap: the old head
+# had it hand-set and it vanished on reinstall). Not secret -> no no_log.
+- name: Grafana auth.proxy — trust the oauth2-proxy forwarded identity
+  community.general.ini_file:
+    path: /etc/grafana/grafana.ini
+    section: "{{ item.s }}"
+    option: "{{ item.o }}"
+    value: "{{ item.v }}"
+    mode: "0640"
+    no_extra_spaces: true
+  loop:
+    - { s: auth.proxy, o: enabled, v: "true" }
+    - { s: auth.proxy, o: header_name, v: "X-Auth-Request-Email" }
+    - { s: auth.proxy, o: header_property, v: "email" }
+    - { s: auth.proxy, o: auto_sign_up, v: "true" }
+    - { s: users, o: auto_assign_org_role, v: "{{ grafana_auth_proxy_org_role }}" }
+  notify: Restart grafana
+  when: grafana_oauth2_proxy | default(true)
+
 - name: Grafana dashboards dir
   ansible.builtin.file:
     path: /var/lib/grafana/dashboards

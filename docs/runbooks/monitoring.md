@@ -17,7 +17,7 @@ http://192.168.5.31:3000   → log in as admin
 **From a workstation that only reaches the head over campus** (no `.5` route), use an SSH tunnel:
 
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -L 3000:192.168.5.31:3000 -N -f root@128.120.143.172
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -L 3000:192.168.5.31:3000 -N -f root@128.120.143.172
 # open http://localhost:3000 ; tear down: pkill -f 'ssh.*3000:192.168.5.31:3000'
 ```
 

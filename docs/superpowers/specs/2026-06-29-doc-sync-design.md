@@ -35,7 +35,7 @@ Update the example `sinfo` output in section 1 to show `30-00:00:00` instead of 
 Add a **"Power control (day-2)"** section between the existing "Remove a compute node" and "Add a storage node" sections. Content:
 
 - Introduce `scripts/ipmi-power.sh` as the day-2 general-purpose IPMI tool: `on/off/reset/cycle/status`, any subset of nodes, runs from the workstation.
-- Show the usage pattern: `IPMI_USER=diego ./scripts/ipmi-power.sh <cmd> [node ...]`
+- Show the usage pattern: `IPMI_USER=admin ./scripts/ipmi-power.sh <cmd> [node ...]`
 - Show concrete examples: status all nodes, reset one node, power off a subset.
 - Distinguish from `bootstrap/power-compute.sh`: that script is provisioning-specific (sets one-time PXE + polls `sinfo` for `idle`); `ipmi-power.sh` is for day-2 power management.
 

@@ -6,7 +6,7 @@
 
 **Architecture:** Staged A→B. **Stage A** (cheap, reversible, also diagnostic): hand *BIOS* real-iPXE a tiny iPXE script over **TFTP** (`warewulf-stage2.ipxe`) that re-runs `dhcp` then `chain`s the Warewulf HTTP endpoint, scoping it by DHCP client-arch 0 so node-9/UEFI keeps its proven direct-HTTP path. **Stage B** (only if A fails): replace the stock 2020 `undionly.kpxe` with a custom iPXE built from current source with HTTP + a serial console (so SOL becomes a real diagnostic), persisted via the head role.
 
-**Tech Stack:** Ansible (head role), dnsmasq proxyDHCP, iPXE/gPXE, Warewulf 4.7, the cluster SSH key (head), workstation `ipmitool` (node-8 BMC `192.168.40.27`, user `diego`) + SOL, iPXE build toolchain (Stage B, on the workstation).
+**Tech Stack:** Ansible (head role), dnsmasq proxyDHCP, iPXE/gPXE, Warewulf 4.7, the cluster SSH key (head), workstation `ipmitool` (node-8 BMC `192.168.40.27`, user `admin`) + SOL, iPXE build toolchain (Stage B, on the workstation).
 
 **Spec:** `docs/superpowers/specs/2026-06-18-bios-ipxe-proxydhcp-stage2-design.md`
 
@@ -135,15 +135,15 @@ git commit -m "fix(ansible): deliver BIOS iPXE stage-2 via TFTP chain script und
 
 ## Task 2: Stage-A — deploy + live verify on node-8 (decision gate)
 
-**Live hardware.** Head via the cluster key `/home/diego/.ssh/fiehnlab_cluster_ed25519` (root@`128.120.143.172`). node-8 BMC `192.168.40.27` (user `diego`) is reachable only from the workstation; ask the operator for the iLO password and pass it as `IPMI_PASSWORD` (never store it). node-8 is currently on its old OS; provisioning it wipes that OS — **already approved**.
+**Live hardware.** Head via the cluster key `/home/admin/.ssh/fiehnlab_cluster_ed25519` (root@`128.120.143.172`). node-8 BMC `192.168.40.27` (user `admin`) is reachable only from the workstation; ask the operator for the iLO password and pass it as `IPMI_PASSWORD` (never store it). node-8 is currently on its old OS; provisioning it wipes that OS — **already approved**.
 
 - [ ] **Step 1: Get the branch onto the head**
 
 From the workstation:
 ```bash
 git bundle create /tmp/stage2.bundle fix/bios-ipxe-proxydhcp-stage2
-scp -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no /tmp/stage2.bundle root@128.120.143.172:/root/cluster/
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 \
+scp -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no /tmp/stage2.bundle root@128.120.143.172:/root/cluster/
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 \
   'cd /root/cluster && git fetch /root/cluster/stage2.bundle fix/bios-ipxe-proxydhcp-stage2 && git checkout -B fix/bios-ipxe-proxydhcp-stage2 FETCH_HEAD && git log --oneline -1'
 ```
 Expected: branch tip is the Task 1 commit.
@@ -169,7 +169,7 @@ Expected: branch tip is the Task 1 commit.
 ```
 Then run, verify, and restart dnsmasq:
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
   cd /root/cluster/ansible && ansible-playbook deploy-stage2.yml --limit head &&
   echo "--- live config ---" &&
   grep -nE "set:bios,option:client-arch|tag:bios,warewulf-stage2|tag:!bios,http" /etc/dnsmasq.d/warewulf-proxy.conf &&
@@ -183,11 +183,11 @@ Expected: the three new directives in the live config; the rendered `warewulf-st
 Operator supplies the iLO password. On the workstation:
 ```bash
 export IPMI_PASSWORD='<node-8 iLO password>'
-ipmitool -I lanplus -H 192.168.40.27 -U diego -E sol deactivate 2>/dev/null
+ipmitool -I lanplus -H 192.168.40.27 -U admin -E sol deactivate 2>/dev/null
 rm -f /tmp/node8-sol.log
-timeout 300 bash -c "tail -f /dev/null | ipmitool -I lanplus -H 192.168.40.27 -U diego -E sol activate" > /tmp/node8-sol.log 2>&1 &
+timeout 300 bash -c "tail -f /dev/null | ipmitool -I lanplus -H 192.168.40.27 -U admin -E sol activate" > /tmp/node8-sol.log 2>&1 &
 sleep 2
-ipmitool -I lanplus -H 192.168.40.27 -U diego -E chassis power reset
+ipmitool -I lanplus -H 192.168.40.27 -U admin -E chassis power reset
 unset IPMI_PASSWORD
 ```
 (SOL likely shows only ANSI noise unless serial redirection is set — that's expected in Stage A; the dnsmasq/warewulfd logs are the authoritative signal here.)
@@ -196,7 +196,7 @@ unset IPMI_PASSWORD
 
 On the head, wait for and capture node-8's boot (MAC `28:92:4a:d1:e2:c0`):
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
   for _ in $(seq 1 40); do journalctl -u dnsmasq -u warewulfd --since "5 min ago" --no-pager \
     | grep -qiE "warewulf-stage2|28-92-4a" && break; sleep 6; done
   echo "=== dnsmasq/tftp/warewulfd for node-8 ===";
@@ -212,7 +212,7 @@ Decisive signals, in order:
 
 On the head:
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
   scontrol show node kvm-node-8 | tr " " "\n" | grep -E "^State=";
   ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 \
     root@192.168.5.27 "systemctl is-active slurmd; findmnt -no SOURCE,FSTYPE /localscratch" 2>&1 | head'
@@ -314,8 +314,8 @@ Expected: grep line, `binary vendored`, `YAML OK`, commit succeeds.
 
 ```bash
 git bundle create /tmp/stage2.bundle fix/bios-ipxe-proxydhcp-stage2
-scp -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no /tmp/stage2.bundle root@128.120.143.172:/root/cluster/
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 \
+scp -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no /tmp/stage2.bundle root@128.120.143.172:/root/cluster/
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 \
   'cd /root/cluster && git fetch /root/cluster/stage2.bundle fix/bios-ipxe-proxydhcp-stage2 && git checkout -B fix/bios-ipxe-proxydhcp-stage2 FETCH_HEAD && git log --oneline -1'
 ```
 
@@ -323,7 +323,7 @@ ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no roo
 
 The stock-staging task has `creates:` guard, so overwrite explicitly. On the head:
 ```bash
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
   install -m 0644 /root/cluster/ansible/roles/head/files/undionly.kpxe /var/lib/tftpboot/undionly.kpxe &&
   ls -l /var/lib/tftpboot/undionly.kpxe && systemctl restart dnsmasq && systemctl is-active dnsmasq'
 ```
@@ -337,7 +337,7 @@ Same as Task 2 Step 3 (operator supplies the iLO password). With the serial-cons
 
 ```bash
 echo "=== node-8 serial (iPXE) ==="; grep -aiE 'iPXE|http://|tftp|error|timed out|no such|Operation' /tmp/node8-sol.log | tail -40
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 '
   journalctl -u dnsmasq -u warewulfd --since "6 min ago" --no-pager | grep -iE "28-92-4a|warewulf-stage2|kvm-node-8" | grep -v kvm-node-9 | tail -40;
   scontrol show node kvm-node-8 | tr " " "\n" | grep -E "^State=";
   ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 \

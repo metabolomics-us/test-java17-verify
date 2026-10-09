@@ -81,6 +81,28 @@
   no_log: true
   notify: reload nginx
 
+- name: nginx SSL directory (for the self-signed placeholder cert)
+  ansible.builtin.file:
+    path: /etc/nginx/ssl
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# conf.d/00-default-server.conf points the catch-all server at this placeholder
+# cert (it exists only so the default vhost can terminate TLS for requests to
+# unknown names; real vhosts bring their own certs). Nothing shipped the file,
+# so a freshly reinstalled head failed `nginx -t` here until this task was added
+# (2026-10-06, during the whiteale/kvm-node-12 rebuild).
+- name: Generate the default self-signed placeholder cert (idempotent)
+  ansible.builtin.command:
+    cmd: >
+      openssl req -x509 -nodes -newkey rsa:2048 -days 3650
+      -keyout /etc/nginx/ssl/default-self-signed.key
+      -out /etc/nginx/ssl/default-self-signed.crt
+      -subj "/CN=default-self-signed"
+    creates: /etc/nginx/ssl/default-self-signed.crt
+
 # A bad vhost only fails at reload, by which point the handler has already
 # been queued and the next play carries on. Validating here means a broken
 # template stops the converge instead of the web tier.

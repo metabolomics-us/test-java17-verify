@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# The live ISO ships the Ollama runtime but NOT a baked-in model (a Q4 7-8B
+# gguf is ~4.5-5GB and would roughly double the live squashfs layer and the
+# build time - deferred by design, see provision/live-rescue/README.md).
+# Run this once per live session (network required) to pull a local model
+# for offline/fallback coding-agent use via pi's "ollama" provider.
+set -euo pipefail
+MODEL="${1:-qwen2.5-coder:7b}"
+systemctl is-active --quiet ollama || sudo systemctl start ollama
+echo "[fiehnlab-pull-model] pulling $MODEL (this downloads several GB) ..."
+ollama pull "$MODEL"
+echo "[fiehnlab-pull-model] done. Available at http://localhost:11434 ; pi's 'ollama' provider is pre-wired to that endpoint - set defaultModel to ollama/$MODEL in ~/.pi/agent/settings.json to use it."

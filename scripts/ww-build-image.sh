@@ -84,7 +84,23 @@ mount_chroot
 run dnf --installroot="$CHROOT" --setopt=reposdir=/etc/yum.repos.d --releasever=9 -y install \
   kernel ohpc-base-compute hwloc-libs munge lmod-ohpc chrony \
   apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make ignition \
-  vim-enhanced cvmfs git
+  vim-enhanced cvmfs git dbus-libs pmix-ohpc
+# pmix-ohpc provides /opt/ohpc/admin/pmix/lib/libpmix.so.2, which the Spack slurmd's
+# mpi/pmix plugin dlopens. slurm.conf sets MpiDefault=pmix, so this plugin loads for
+# EVERY step (even a plain `srun hostname`); without libpmix, slurmstepd init fails
+# ("can not load PMIx library" -> "mpi_conf_send_stepd ... plugin_id=106 ... not compiled
+# into slurmd") and the step launch times out on the srun side. The Spack build used pmix
+# as a buildable:false external at that exact OpenHPC prefix, so the runtime lib must be
+# present there too (confirmed on kvm-node-3, 2026-10-06). libpmix itself only needs hwloc
+# (hwloc-libs, already installed).
+#
+# dbus-libs provides libdbus-1.so.3, which the Spack slurmd's cgroup/v2 plugin
+# (cgroup_v2.so) dlopens at startup — slurm.conf uses cgroup, so this plugin ALWAYS
+# loads, and without the lib slurmd dies ("cannot create cgroup context for cgroup/v2" ->
+# "slurmd initialization failed"). The OpenHPC slurmd RPM would have pulled dbus in; the
+# baked Spack binary (3b) does not, so it must be installed explicitly. (The hdf5/mariadb
+# libs the other Spack plugins reference are NOT needed: slurm.conf sets no hdf5 profile
+# and the mysql accounting plugins run only on the head, so slurmd never dlopens them.)
 
 # 3. Cluster auth + identity
 run mkdir -p "${CHROOT}/etc/munge" "${CHROOT}/etc/beegfs"
@@ -92,6 +108,20 @@ run cp /etc/munge/munge.key "${CHROOT}/etc/munge/munge.key"
 inchroot "chown munge:munge /etc/munge/munge.key && chmod 0400 /etc/munge/munge.key"
 run cp /etc/beegfs/connauthfile "${CHROOT}/etc/beegfs/connauthfile"
 inchroot "chmod 0400 /etc/beegfs/connauthfile"
+
+# 3a. SlurmUser identity. slurm.conf sets SlurmUser=slurm; slurmd refuses to start
+# ("Invalid user for SlurmUser slurm, ignored" -> "fatal: Unable to process configuration
+# file") if that account is absent. The OpenHPC ohpc-slurm-slurmd-ohpc RPM used to create
+# it, but 3b bakes in the Spack slurmd binary instead (no RPM post-install useradd), so the
+# user was never created in the image — a freshly reimaged node-3 hit exactly this on the
+# 2026-10-06 rebuild. Create a system slurm group+user with the SAME uid/gid as the head
+# (read live from the head this script runs on, so controller and nodes always agree).
+SLURM_UID="$(getent passwd slurm | cut -d: -f3)"; SLURM_GID="$(getent group slurm | cut -d: -f3)"
+: "${SLURM_UID:?slurm user must exist on the head before building the image (run the head role first)}"
+inchroot "getent group slurm  >/dev/null || groupadd -r -g ${SLURM_GID} slurm; \
+          getent passwd slurm >/dev/null || useradd -r -u ${SLURM_UID} -g ${SLURM_GID} \
+            -d /var/lib/slurm -s /sbin/nologin -c 'Slurm workload manager' slurm; \
+          install -d -o slurm -g slurm -m 0755 /var/lib/slurm /var/spool/slurmd"
 
 # 3b. Spack-built slurmd (26-05-1-1, matches hive -- see docs/superpowers/sdd/
 #     2026-08-19-slurm-spack-version-parity/ and docs/runbooks/

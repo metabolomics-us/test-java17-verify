@@ -146,6 +146,9 @@ grafana_oidc_client_secret: "{{ vault_grafana_oidc_client_secret | default('') }
 # Must decode to 16, 24 or 32 BYTES; a 44 character base64 string is read
 # literally and refused. See the note in the CI proxy's template.
 grafana_oauth2_cookie_secret: "{{ vault_grafana_oauth2_cookie_secret | default('') }}"
+# Org role auto-assigned to anyone who signs in through the proxy — pool
+# membership is the gate. Editor: build/edit dashboards, not manage users.
+grafana_auth_proxy_org_role: "Editor"
 
 # ---- Viking memory stack (roles/viking) ----
 # Nothing here on purpose: the whole of it is in roles/viking/defaults/main.yml,

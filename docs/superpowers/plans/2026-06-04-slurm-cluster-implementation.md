@@ -10,7 +10,7 @@
 
 ---
 
-## ⚠️ Plan deviation from spec (needs Diego's sign-off before Task 12)
+## ⚠️ Plan deviation from spec (needs the operator's sign-off before Task 12)
 
 The spec's "Compute boot mode" decision says **thin-on-disk (persistent)**. Warewulf 4's supported provisioning model is **image-in-RAM (tmpfs root)** plus **ignition-managed local disks**. There is no mainline "write rootfs to disk and boot from it" mode in Warewulf 4.5/4.6. This plan implements the closest supported equivalent of the decision's *rationale* ("robust, low RAM footprint, local disk reusable as scratch"):
 
@@ -31,7 +31,7 @@ The compute image carries cluster secrets (`/etc/munge/munge.key`, BeeGFS `conna
 | `cluster_gateway` — today's default route on 192.168.5.0/24 (`ip route show default` on any node pre-wipe) | group_vars, kickstarts, Warewulf node config | Task 15 |
 | `cluster_dns` — today's resolvers (`resolv.conf` on any node pre-wipe) | kickstarts, compute image | Task 15 |
 | Head public uplink: IP/prefix/gateway/DNS on 128.120.143.0/24 for `kvm-node-12 eno1` | head role network config | Task 15 |
-| Root SSH public key (Diego's) | kickstarts (`sshkey` directive) | Task 4 (fill before Task 16) |
+| Root SSH public key (the operator's) | kickstarts (`sshkey` directive) | Task 4 (fill before Task 16) |
 | Storage nodes' 10G (X540) NIC names + MACs (identify with `ethtool -i`/`lspci`, then cable) | storage kickstarts | Task 15 |
 | `kvm-node-9` confirmed BIOS PXE NIC/MAC (proposed `enp7s0f0` is a guess) | `inventory/macs.csv` correction if wrong | Task 15 |
 | Cluster user list (name, uid, ssh pubkey) | `group_vars/all.yml` `cluster_users` | Task 19 |
@@ -72,7 +72,7 @@ docs/runbooks/
   drills.md                         # HA failover, update, rebuild drill procedures + results
 ```
 
-**Phasing:** Tasks 1–14 are **offline repo work** (testable on this workstation, TDD where there is logic). Tasks 15–21 are **hardware execution** (human at iLO/console required; each has explicit verification commands). Subagents can run 1–14 unattended; 15–21 are checkpointed with Diego.
+**Phasing:** Tasks 1–14 are **offline repo work** (testable on this workstation, TDD where there is logic). Tasks 15–21 are **hardware execution** (human at iLO/console required; each has explicit verification commands). Subagents can run 1–14 unattended; 15–21 are checkpointed with the operator.
 
 ---
 
@@ -180,8 +180,8 @@ cluster_nodes:
 # ---- Filled in Task 19 ----
 cluster_users: []
 # cluster_users:
-#   - { name: dpedrosa, uid: 2001, comment: "Diego Pedrosa",
-#       pubkey: "ssh-ed25519 AAAA... dpedrosa@ucdavis.edu" }
+#   - { name: admin, uid: 2001, comment: "Cluster operator",
+#       pubkey: "ssh-ed25519 AAAA... admin@ucdavis.edu" }
 
 # ---- Filled in Task 20 ----
 ecr_account_id: ""
@@ -1389,7 +1389,7 @@ git commit -m "feat(ansible): storage role — nvme layout, beegfs meta/storage/
 
 ### Task 12: `ww-build-image.sh` — the golden compute image (TDD)
 
-⛔ **Gate: resolve the “Plan deviation” section with Diego before building this task.**
+⛔ **Gate: resolve the “Plan deviation” section with the operator before building this task.**
 
 **Files:**
 - Create: `scripts/test-ww-build-image.sh`
@@ -1859,7 +1859,7 @@ git commit -m "feat(validation): drill jobs, mpi smoke source, operations runboo
 
 ---
 
-## Phase 1 — Hardware execution (human-in-the-loop; checkpoint with Diego before each task)
+## Phase 1 — Hardware execution (human-in-the-loop; checkpoint with the operator before each task)
 
 ### Task 15: Execute preflight, capture inputs
 
@@ -2072,7 +2072,7 @@ ssh root@192.168.5.31 'sinfo -Nel'
 
 Expected: 7 nodes `idle` across `compute`/`mpi`/`bigmem`; node-9 RealMemory ≈ 245000 (correct from its `slurmd -C` if needed, as in Task 17 Step 6).
 
-- [ ] **Step 3:** Fill `cluster_users` in `ansible/group_vars/all/main.yml` (real names/uids/pubkeys, starting with dpedrosa), then:
+- [ ] **Step 3:** Fill `cluster_users` in `ansible/group_vars/all/main.yml` (real names/uids/pubkeys, starting with admin), then:
 
 ```bash
 cd ansible && ansible-playbook site.yml
@@ -2083,7 +2083,7 @@ ssh root@192.168.5.31 'scontrol reboot nextstate=resume ASAP kvm-node-[1,3-6,8],
 - [ ] **Step 4: Accounting associations**
 
 ```bash
-ssh root@192.168.5.31 'sacctmgr -i add cluster fiehnlab; sacctmgr -i add account fiehnlab Description="Fiehn lab"; sacctmgr -i add user dpedrosa Account=fiehnlab'
+ssh root@192.168.5.31 'sacctmgr -i add cluster fiehnlab; sacctmgr -i add account fiehnlab Description="Fiehn lab"; sacctmgr -i add user admin Account=fiehnlab'
 ```
 
 (Repeat the `add user` line per cluster user. `add cluster` may already exist from slurmctld registration — "Nothing new added" is fine.)
@@ -2091,7 +2091,7 @@ ssh root@192.168.5.31 'sacctmgr -i add cluster fiehnlab; sacctmgr -i add account
 - [ ] **Step 5: Verify as a real user (not root)**
 
 ```bash
-ssh dpedrosa@192.168.5.31 'id; df -h /home; srun -N1 hostname; sacct -X | tail -2'
+ssh admin@192.168.5.31 'id; df -h /home; srun -N1 hostname; sacct -X | tail -2'
 ```
 
 Expected: uid 2001; `/home` on beegfs; job runs and is accounted.
@@ -2108,7 +2108,7 @@ git add -A && git commit -m "feat(cluster): fleet booted, users provisioned, acc
 - [ ] **Step 2:** As a user on the head: `aws configure` (their access keys), then:
 
 ```bash
-ssh dpedrosa@192.168.5.31 'ecr-login'
+ssh admin@192.168.5.31 'ecr-login'
 ```
 
 Expected: `ECR token refreshed ... (valid ~12h)`.
@@ -2116,7 +2116,7 @@ Expected: `ECR token refreshed ... (valid ~12h)`.
 - [ ] **Step 3: Container drill (§8)**
 
 ```bash
-ssh dpedrosa@192.168.5.31 'cd cluster && sbatch validation/jobs/ecr-pull.sbatch && sleep 90 && cat /scratch/$USER/ecr-pull-*.out'
+ssh admin@192.168.5.31 'cd cluster && sbatch validation/jobs/ecr-pull.sbatch && sleep 90 && cat /scratch/$USER/ecr-pull-*.out'
 ```
 
 Expected: `apptainer pull` succeeds from the lab's ECR; `apptainer inspect` prints labels.

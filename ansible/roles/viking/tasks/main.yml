@@ -78,36 +78,36 @@
     mode: "0600"
   notify: restart viking-portal
 
-# The four *_FILE targets. Their CONTENTS are out of band (see defaults), so
-# this asserts presence and enforces the mode rather than writing them. A
-# missing one is a hard stop: node reads them at startup and the portal would
-# come up unable to authenticate anybody.
-- name: Look for the out-of-band portal secrets
-  ansible.builtin.stat:
-    path: "/etc/viking-portal/{{ item }}"
-  loop: "{{ viking_portal_secret_files }}"
-  register: viking_portal_secret_stat
-  changed_when: false
-
-- name: Refuse to converge with a portal secret file missing
+# The *_FILE targets, now WRITTEN from the vault (previously out of band, which
+# is why a reinstalled head had no cognito-secret and login broke at token
+# exchange). node reads them through *_FILE at startup; an empty one brings the
+# portal up unable to authenticate anybody, so a blank is a hard stop.
+- name: Refuse to converge without the portal secrets
   ansible.builtin.assert:
     that:
-      - viking_portal_secret_stat.results | rejectattr('stat.exists') | list | length == 0
+      - vault_viking_cognito_client_secret | default('') | length > 0
+      - vault_viking_database_url | default('') | length > 0
+      - vault_viking_legacy_token | default('') | length > 0
+      - viking_upstream_root_api_key | length > 0
     fail_msg: >-
-      One of /etc/viking-portal/{{ viking_portal_secret_files | join(', ') }} is
-      missing. These are placed by hand and are NOT in the vault; this role only
-      enforces their owner and mode. Restore them from the operator's copy
-      before converging.
+      Set vault_viking_cognito_client_secret / vault_viking_database_url /
+      vault_viking_legacy_token (and vault_viking_upstream_root_api_key) in the
+      vault. These populate /etc/viking-portal/*; an empty cognito-secret
+      silently breaks OAuth token exchange and every browser login fails.
     quiet: true
 
-- name: Portal secret files stay 0600 and owned by the service
-  ansible.builtin.file:
-    path: "/etc/viking-portal/{{ item }}"
-    state: file
+- name: Portal secret files (from the vault, 0600, service-owned)
+  ansible.builtin.copy:
+    content: "{{ item.value }}"
+    dest: "/etc/viking-portal/{{ item.file }}"
     owner: viking-portal
     group: viking-portal
     mode: "0600"
-  loop: "{{ viking_portal_secret_files }}"
+  loop: "{{ viking_portal_secrets }}"
+  loop_control:
+    label: "{{ item.file }}"
+  no_log: true
+  notify: restart viking-portal
 
 # ---- viking-upstream configuration ----
 

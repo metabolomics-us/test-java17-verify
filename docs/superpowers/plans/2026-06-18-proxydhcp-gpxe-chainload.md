@@ -149,15 +149,15 @@ git commit -m "chore(ansible): remove orphaned warewulf-chain.ipxe from tftproot
 
 ## Task 3: Deploy + live verify on node-8 (provisions node-8)
 
-**Live hardware.** Head reached via the cluster key `/home/diego/.ssh/fiehnlab_cluster_ed25519` (root@`128.120.143.172`). G7 BMCs are on `192.168.40.x` and reachable **only from the workstation** (`VLAN 40`) — so `ipmitool` runs on the workstation. node-8's iLO is `192.168.40.27`, user `diego`; ask the operator for the iLO password and pass it as `IPMI_PASSWORD` (never store it). node-8 RBSU is already set to 10G PXE / IPL:1.
+**Live hardware.** Head reached via the cluster key `/home/admin/.ssh/fiehnlab_cluster_ed25519` (root@`128.120.143.172`). G7 BMCs are on `192.168.40.x` and reachable **only from the workstation** (`VLAN 40`) — so `ipmitool` runs on the workstation. node-8's iLO is `192.168.40.27`, user `admin`; ask the operator for the iLO password and pass it as `IPMI_PASSWORD` (never store it). node-8 RBSU is already set to 10G PXE / IPL:1.
 
 - [ ] **Step 1: Get the branch onto the head**
 
 From the workstation:
 ```bash
 git bundle create /tmp/gpxe.bundle fix/proxydhcp-gpxe-chainload
-scp -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no /tmp/gpxe.bundle root@128.120.143.172:/root/cluster/
-ssh -i /home/diego/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 \
+scp -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no /tmp/gpxe.bundle root@128.120.143.172:/root/cluster/
+ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -o StrictHostKeyChecking=no root@128.120.143.172 \
   'cd /root/cluster && git fetch /root/cluster/gpxe.bundle fix/proxydhcp-gpxe-chainload && git checkout -B fix/proxydhcp-gpxe-chainload FETCH_HEAD && git log --oneline -1'
 ```
 Expected: branch tip is the Task 2 commit.
@@ -185,7 +185,7 @@ for _ in $(seq 1 30); do grep -q '3/6 reboot' reprovision-node8-gpxe.log && brea
 ```
 Then, from the **workstation** (BMC network), power-cycle node-8 (operator supplies the iLO password):
 ```bash
-IPMI_PASSWORD='<node-8 iLO password>' ipmitool -I lanplus -H 192.168.40.27 -U diego -E chassis power cycle
+IPMI_PASSWORD='<node-8 iLO password>' ipmitool -I lanplus -H 192.168.40.27 -U admin -E chassis power cycle
 ```
 
 - [ ] **Step 4: Confirm the full chain on the head logs**
