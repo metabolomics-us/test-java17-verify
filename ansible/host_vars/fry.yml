@@ -1,0 +1,10 @@
+---
+# CI host (fry): the Woodpecker server, the Cognito proxy, a local Docker
+# agent and the vhost/certificate.
+#
+# The whiteale-era Slurm dispatcher stays off: hive runs its own dispatcher
+# from the metabolomics-us/woodpecker-slurm clone (supervised by cron on
+# hive's login1 as gw) and only needs the server to be reachable at
+# ci.metabolomics.us.
+woodpecker_local_agent: true
+woodpecker_nginx_vhost: true

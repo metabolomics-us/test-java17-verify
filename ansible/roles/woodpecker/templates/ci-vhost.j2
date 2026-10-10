@@ -1,4 +1,5 @@
-# ci.metabolomics.us -> Woodpecker CI server (whiteale), behind Cognito.
+# {{ ansible_managed }}
+# ci.metabolomics.us -> Woodpecker CI server (CI host), behind Cognito.
 #
 # THREE audiences on one hostname, and only one of them has a browser:
 #
@@ -13,20 +14,35 @@
 #  everything else  the web UI, which is the only part a person visits and
 #             the only part Cognito can meaningfully gate.
 #
-# Cognito gates who may REACH the UI. It does not replace Woodpecker own
-# login: Woodpecker has no OIDC and no auth-proxy mode, and its forge
-# OAuth is also how it obtains the token it uses to list repos, register
+# Cognito gates who may REACH the UI. It does not replace Woodpecker's own
+# login: Woodpecker has no OIDC and no auth-proxy mode, and its forge OAuth
+# is also how it obtains the token it uses to list repos, register
 # webhooks, clone and post statuses. GitHub therefore stays underneath,
 # but only as a one-time authorisation per user -- the recurring login is
 # this one.
-upstream woodpecker_grpc { server 127.0.0.1:9000; }
+upstream woodpecker_grpc { server {{ woodpecker_grpc_addr }}; }
 
 server {
-    listen 443 ssl http2;
-    server_name ci.metabolomics.us;
-    ssl_certificate     /etc/letsencrypt/live/ci.metabolomics.us/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/ci.metabolomics.us/privkey.pem;
-    include conf.d/tls-common.inc;
+    listen 80;
+    listen [::]:80;
+    server_name {{ woodpecker_host | regex_replace('^https?://', '') }};
+    location /.well-known/acme-challenge/ { root /var/www/html; }
+    location / { return 301 https://$host$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name {{ woodpecker_host | regex_replace('^https?://', '') }};
+
+    # gRPC (agents) negotiates ALPN h2 in the TLS handshake; without this
+    # every remote agent dies with "tls: no application protocol" and the
+    # web UI still works, which makes the failure easy to miss.
+    http2 on;
+
+    ssl_certificate     /etc/letsencrypt/live/{{ woodpecker_host | regex_replace('^https?://', '') }}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/{{ woodpecker_host | regex_replace('^https?://', '') }}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
 
     client_max_body_size 64m;
     large_client_header_buffers 8 32k;
@@ -35,33 +51,32 @@ server {
     proxy_busy_buffers_size 32k;
 
     location /oauth2/ {
-        proxy_pass http://127.0.0.1:4181;
+        proxy_pass http://{{ woodpecker_oauth2_listen }};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
     location = /oauth2/auth {
-        proxy_pass http://127.0.0.1:4181;
+        proxy_pass http://{{ woodpecker_oauth2_listen }};
         proxy_set_header Host $host;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
     }
 
     # Agents. No auth_request: see the note above.
-    #
-    # An agent holds one Wait call open for the whole workflow. At 3600s nginx
-    # answered it with a 504 after an hour and the agent cancelled the running
-    # step (wcmc pipeline 33, 2026-09-22). Keep these above the agent's Slurm
-    # walltime (240 min) so only the walltime or the repo timeout ends a run.
     location /proto. {
         grpc_pass grpc://woodpecker_grpc;
-        grpc_read_timeout 16200s;
-        grpc_send_timeout 16200s;
+        # Agent gRPC streams can be idle in the server->agent direction for the
+        # whole duration of a long build (the agent streams logs upstream, the
+        # server stays quiet). 3600s killed every build over one hour with a
+        # 504 (wcmc, 2026-10-09). 14400s matches the agent Slurm walltime.
+        grpc_read_timeout 14400s;
+        grpc_send_timeout 14400s;
     }
 
     # Webhooks and the token API. No auth_request: see the note above.
     location /api/ {
-        proxy_pass http://127.0.0.1:8000;
+        proxy_pass http://{{ woodpecker_server_addr }};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -72,32 +87,12 @@ server {
         proxy_read_timeout 3600s;
     }
 
-    # CI toolchain artifact (LO+poppler prefix for the Slurm exec hosts;
-    # built for Rocky 9 / glibc 2.34). Exact-match: build inputs, no auth.
-    location = /ci-artifacts/ci-prefix-el9.tgz {
-        alias /opt/woodpecker-ci/ci-prefix-el9.tgz;
-        default_type application/gzip;
-    }
-
-    # CI CAPACITY SIGNAL. whiteale's dispatcher writes its own state here
-    # every minute and hive's dispatcher reads it to decide when to take
-    # spill-over work, so CI moves to hive by itself when whiteale is full.
-    #
-    # No auth_request: hive's cron carries no Cognito cookie, and this is
-    # counts only -- pending/running/inflight per pool. Exact-match, like
-    # the artifact above, so nothing else under /ci-state/ is served.
-    location = /ci-state/whiteale.json {
-        alias /opt/woodpecker-ci/state/whiteale.json;
-        default_type application/json;
-        add_header Cache-Control "no-store";
-    }
-
     location / {
         auth_request /oauth2/auth;
         error_page 401 = /oauth2/sign_in;
         auth_request_set $email $upstream_http_x_auth_request_email;
         proxy_set_header X-Auth-Request-Email $email;
-        proxy_pass http://127.0.0.1:8000;
+        proxy_pass http://{{ woodpecker_server_addr }};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

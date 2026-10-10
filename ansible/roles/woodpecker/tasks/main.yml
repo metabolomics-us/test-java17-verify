@@ -140,3 +140,11 @@
 - name: The Slurm dispatcher and everything the nodes need
   ansible.builtin.include_tasks: dispatcher.yml
   when: woodpecker_dispatcher
+
+- name: Local Docker agent next to the server
+  ansible.builtin.include_tasks: local-agent.yml
+  when: woodpecker_local_agent
+
+- name: Vhost and Let's Encrypt certificate
+  ansible.builtin.include_tasks: vhost.yml
+  when: woodpecker_nginx_vhost

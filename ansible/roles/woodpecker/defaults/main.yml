@@ -1,11 +1,12 @@
 ---
-# Woodpecker CI server on the head node.
+# Woodpecker CI server on the CI host (the [ci] group, currently fry).
 #
-# The head is the only machine in this cluster with a public address
-# (ens1f0, 128.120.143.172), which is the whole reason CI lives here: GitHub
-# has to reach it to deliver webhooks. The BUILDS do not run here -- agents
-# dial out from wherever the fast hardware is, so this role installs the
-# server only.
+# The host is the only machine with a public address GitHub can reach for
+# webhooks, which is the whole reason the server lives there. With whiteale
+# decommissioned, the CI host also runs a local Docker agent for small
+# builds (woodpecker_local_agent); the big builds scale out to hive, whose
+# dispatcher runs independently from the woodpecker-slurm clone and needs
+# nothing from this role.
 woodpecker_version: "3.18.1"
 woodpecker_host: "https://ci.metabolomics.us"
 #
@@ -27,6 +28,14 @@ woodpecker_repo_owners:
   - metabolomics-us
   - InferWeave
   - berlinguyinca
+# Server-level default workflow labels: the only task-label source in
+# v3.18 (a pipeline's YAML `labels:` does NOT route -- it only feeds the
+# kubernetes WorkflowLabels passthrough). Every workflow therefore carries
+# cluster=hive, which only the hive Slurm agents advertise, so the local
+# docker agent on fry matches no task and can never steal work from the
+# hive dispatcher.
+woodpecker_default_workflow_labels:
+  - cluster=hive
 woodpecker_data_dir: /var/lib/woodpecker
 
 # Where step logs are kept: "file" or "database".
@@ -82,11 +91,12 @@ woodpecker_oauth2_cookie_secret: ""
 # ── the Slurm dispatcher ────────────────────────────────────────────
 #
 # Woodpecker has no Slurm backend and its official autoscaler drives
-# cloud VMs only, so agents are dispatched here instead: a cron job on
-# the head polls the queue and sbatches a one-shot agent per pending
-# workflow. Each agent runs `--single-workflow` inside an Apptainer
-# image, then exits with its allocation.
-woodpecker_dispatcher: true
+# cloud VMs only, so a cron job on the CI host polled the queue and
+# sbatched a one-shot Apptainer agent per pending workflow. That design
+# lived with whiteale's kvm-node cluster and is gone with it (hive
+# dispatches its own agents from the woodpecker-slurm clone), hence OFF
+# by default.
+woodpecker_dispatcher: false
 # The submitting user. Jobs are accounted to it, and pipeline steps run
 # as it, so it is deliberately a real cluster account rather than root.
 woodpecker_ci_user: wohlgemuth
@@ -145,3 +155,35 @@ woodpecker_forge_token: ""
 # Holds Nexus credentials, so it is never committed here. Set to "" to
 # skip deploying it; wcmc then cannot resolve its dependencies.
 woodpecker_maven_settings_src: "~/.m2/settings.xml"
+
+# ── local Docker agent on the CI host ────────────────────────────────────────────────────
+#
+# The fry deployment runs one agent next to the server (Docker backend),
+# picking up unlabelled work in seconds. Labelled work (cluster: hive) is
+# never claimable by it -- the label does not match -- and goes to hive's
+# dispatcher instead. OFF by default so the role stays inert on hosts that
+# only run the server.
+woodpecker_local_agent: false
+woodpecker_local_agent_name: "{{ inventory_hostname }}-ci-agent"
+# Capacity of the local agent. hive's overflow pool takes unlabelled work
+# that is still pending ten minutes after this agent should have grabbed it.
+woodpecker_local_agent_max_workflows: 8
+
+# ── vhost + certificate on the CI host ───────────────────────────────────────────────────
+#
+# The CI vhost (Debian sites-available layout) is owned by THIS role rather
+# than the nginx role: the nginx role manages the whiteale head's conf.d,
+# and the CI host's other vhosts are managed outside this repo. Includes the
+# Let's Encrypt certificate, renewed via the webroot in the vhost itself.
+woodpecker_nginx_vhost: false
+woodpecker_acme_email: "wohlgemuth@ucdavis.edu"
+
+# ── pipeline + secret encryption ─────────────────────────────────────────────────────────
+#
+# Default pipeline timeout in minutes, applied when a repo is registered.
+# 120 because wcmc runs an 84-minute test suite and the Slurm agent walltime
+# is 4h; 60 (the upstream default) killed every run over an hour.
+# Maps to WOODPECKER_DEFAULT_PIPELINE_TIMEOUT (the env name in this build;
+# the config struct field is Pipeline.DefaultTimeout). Per-repo timeouts are
+# capped by WOODPECKER_MAX_PIPELINE_TIMEOUT (default 120).
+woodpecker_pipeline_default_timeout: 120

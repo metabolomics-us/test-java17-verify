@@ -32,10 +32,6 @@
     - { role: warewulf_image, tags: [image] }
     - { role: node_register, tags: [register] }
     - { role: monitoring, tags: [monitoring] }
-    # CI lives on the head because it is the only public address in the
-    # cluster and GitHub must reach it for webhooks. Builds run on agents
-    # elsewhere; this is the server only.
-    - { role: woodpecker, tags: [woodpecker, ci] }
     # Woodpecker's deploy hook for flasheic.metabolomics.us: a forced-command
     # account, so CI can ask for a deploy of main's tip and nothing else.
     - { role: flasheic_deploy, tags: [flasheic_deploy, ci] }
@@ -51,6 +47,18 @@
     # own unprivileged accounts, never root.
     - { role: openviking, tags: [openviking, viking] }
     - { role: llm_review, tags: [llm_review] }
+
+# Woodpecker CI moved off the head to a dedicated public host (fry) when
+# whiteale was decommissioned: GitHub must reach the server for webhooks,
+# and the head is no longer a public address. The play below owns the
+# server, the Cognito proxy, the local Docker agent and the vhost; the
+# Slurm-side scaling on hive dispatches its own agents from the
+# woodpecker-slurm clone and needs nothing here.
+- name: CI host (Woodpecker server + local Docker agent)
+  hosts: ci
+  tags: [woodpecker, ci]
+  roles:
+    - { role: woodpecker, tags: [woodpecker, ci] }
 
 - name: Cluster users (head accounts + live Warewulf users overlay)
   hosts: head

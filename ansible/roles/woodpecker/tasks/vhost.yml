@@ -1,0 +1,50 @@
+---
+# The CI vhost (Debian sites-available layout) and its Let's Encrypt
+# certificate, on the CI host.
+#
+# Owned by this role rather than the nginx role: the nginx role manages the
+# whiteale head's /etc/nginx/conf.d, while the CI host's other vhosts live
+# outside this repo. The vhost itself carries the ACME webroot location, so
+# renewal needs no second server block.
+
+- name: ACME webroot
+  ansible.builtin.file:
+    path: /var/www/html
+    state: directory
+    mode: "0755"
+
+- name: CI vhost
+  ansible.builtin.template:
+    src: ci-vhost.j2
+    dest: "/etc/nginx/sites-available/{{ woodpecker_host | regex_replace('^https?://', '') }}"
+    mode: "0644"
+  notify: reload nginx
+
+- name: CI vhost enabled
+  ansible.builtin.file:
+    src: "/etc/nginx/sites-available/{{ woodpecker_host | regex_replace('^https?://', '') }}"
+    dest: "/etc/nginx/sites-enabled/{{ woodpecker_host | regex_replace('^https?://', '') }}"
+    state: link
+  notify: reload nginx
+
+# The webroot challenge must be served before certbot runs, so reload
+# explicitly here (handlers fire at the end of the play, which would be
+# too late) and only after nginx accepts the config.
+- name: Validate nginx configuration
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Reload nginx for the ACME challenge
+  ansible.builtin.systemd:
+    name: nginx
+    state: reloaded
+
+- name: Let's Encrypt certificate (webroot, idempotent)
+  ansible.builtin.command: >-
+    certbot certonly --webroot -w /var/www/html
+    -d {{ woodpecker_host | regex_replace('^https?://', '') }}
+    --non-interactive --agree-tos
+    -m {{ woodpecker_acme_email }}
+    --reuse-existing-cert
+  register: acme
+  changed_when: "'Certificate not yet due for renewal' not in acme.stdout"

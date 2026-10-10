@@ -1,0 +1,19 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Woodpecker CI agent (Docker backend) on the CI host
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/woodpecker/agent.env
+ExecStart=/usr/local/bin/woodpecker-agent
+Restart=on-failure
+RestartSec=5
+# Root + docker group: a dedicated CI box, and the Docker backend needs
+# the socket. Pipeline steps run inside their own containers, not as the
+# agent's user.
+SupplementaryGroups=docker
+
+[Install]
+WantedBy=multi-user.target
