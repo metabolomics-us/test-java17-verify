@@ -59,10 +59,10 @@ viking_upstream_root_api_key: "{{ vault_viking_upstream_root_api_key | default('
 # (also written into ov.conf). vault-recover.py reads every one back off the host,
 # so losing the vault password stays recoverable.
 viking_portal_secrets:
-  - { file: cognito-secret,    value: "{{ vault_viking_cognito_client_secret | default('') }}" }
-  - { file: database-url,      value: "{{ vault_viking_database_url | default('') }}" }
+  - { file: cognito-secret, value: "{{ vault_viking_cognito_client_secret | default('') }}" }
+  - { file: database-url, value: "{{ vault_viking_database_url | default('') }}" }
   - { file: upstream-root-key, value: "{{ viking_upstream_root_api_key }}" }
-  - { file: legacy-token,      value: "{{ vault_viking_legacy_token | default('') }}" }
+  - { file: legacy-token, value: "{{ vault_viking_legacy_token | default('') }}" }
 
 # ---- the units themselves ----
 #

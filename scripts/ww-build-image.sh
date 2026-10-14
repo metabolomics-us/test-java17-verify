@@ -116,7 +116,11 @@ inchroot "chmod 0400 /etc/beegfs/connauthfile"
 # user was never created in the image — a freshly reimaged node-3 hit exactly this on the
 # 2026-10-06 rebuild. Create a system slurm group+user with the SAME uid/gid as the head
 # (read live from the head this script runs on, so controller and nodes always agree).
-SLURM_UID="$(getent passwd slurm | cut -d: -f3)"; SLURM_GID="$(getent group slurm | cut -d: -f3)"
+SLURM_UID="$(getent passwd slurm | cut -d: -f3 || true)"; SLURM_GID="$(getent group slurm | cut -d: -f3 || true)"
+# A dry run has to work on a host with no slurm account (CI agents): getent exits 2 for a
+# missing name and pipefail would otherwise kill the script before it prints anything.
+# Placeholder ids are DRY_RUN only; a real build still hard-fails on the guard below.
+if [ "${DRY_RUN:-0}" = "1" ]; then SLURM_UID="${SLURM_UID:-990}"; SLURM_GID="${SLURM_GID:-990}"; fi
 : "${SLURM_UID:?slurm user must exist on the head before building the image (run the head role first)}"
 inchroot "getent group slurm  >/dev/null || groupadd -r -g ${SLURM_GID} slurm; \
           getent passwd slurm >/dev/null || useradd -r -u ${SLURM_UID} -g ${SLURM_GID} \

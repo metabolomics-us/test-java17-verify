@@ -101,7 +101,7 @@ UPPER_MNT="$WORK/mnt/work-ext4"
 L=/var/log/fiehnlab-live-build.log   # inside the chroot
 
 mkdir -p "$WORK" "$M" "$LOWER_MIN" "$LOWER_STD" "$UPPER_MNT"
-cd "$WORK"
+cd "$WORK" || exit 1
 
 log(){ echo "[$(date -Is)] $*"; }
 
