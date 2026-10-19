@@ -1,23 +1,14 @@
 ---
-# Local Woodpecker agent on the CI host (Docker backend).
+# Local Woodpecker agent (Docker backend), itself a container.
 #
-# One agent next to the server: it claims unlabelled work in seconds, so
-# small builds do not wait for a Slurm dispatch. Labelled work (e.g.
-# cluster: hive) is NOT claimable by it -- agent labels must cover task
-# labels -- and goes to hive's dispatcher instead.
-#
-# The agent runs as root with the docker group, exactly like the manual fry
-# deployment: a dedicated CI box, and the Docker backend needs the docker
-# socket. Steps run inside their own containers, not as the agent's user.
+# Pipelines that need a real Docker daemon run here; everything that runs under
+# Apptainer is handled by the hive agents. The agent container drives the host's
+# Docker daemon, so each pipeline step becomes a sibling container.
 
-- name: Agent binary
-  ansible.builtin.unarchive:
-    src: "https://github.com/woodpecker-ci/woodpecker/releases/download/v{{ woodpecker_agent_version }}/woodpecker-agent_linux_amd64.tar.gz"
-    dest: /usr/local/bin
-    remote_src: true
-    mode: "0755"
-    creates: /usr/local/bin/woodpecker-agent
-  notify: restart woodpecker-agent
+- name: Docker is required for the Docker agent
+  ansible.builtin.command: docker --version
+  changed_when: false
+  check_mode: false
 
 - name: Local agent environment
   ansible.builtin.template:
@@ -27,6 +18,13 @@
     group: root
     # Carries the agent-shared secret.
     mode: "0600"
+  notify: restart woodpecker-agent
+
+- name: Pull the pinned agent image
+  ansible.builtin.command: "docker pull {{ woodpecker_agent_image }}"
+  register: woodpecker_agent_pull
+  changed_when: "'Downloaded newer image' in woodpecker_agent_pull.stdout"
+  check_mode: false
   notify: restart woodpecker-agent
 
 - name: Local agent systemd unit
@@ -42,3 +40,4 @@
     enabled: true
     state: started
     daemon_reload: true
+  when: woodpecker_start | bool

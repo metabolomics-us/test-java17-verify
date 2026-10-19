@@ -1,15 +1,25 @@
 # {{ ansible_managed }}
 [Unit]
-Description=oauth2-proxy (Cognito) for ci.metabolomics.us
+Description=oauth2-proxy (Cognito) for {{ woodpecker_host }} ({{ woodpecker_runtime }})
 After=network-online.target
+
 [Service]
+{% if woodpecker_runtime == 'apptainer' %}
+# Unprivileged, from the pinned official image. The proxy keeps sessions in
+# encrypted cookies and writes nothing to disk. The env file holds the Cognito
+# client secret and the cookie key, so it is owned by this user and 0600.
+User=woodpecker
+Group=woodpecker
+ExecStart=/usr/bin/apptainer --silent run --containall --no-home \
+    --env-file /etc/oauth2-proxy/ci.env \
+    {{ woodpecker_images_dir }}/oauth2-proxy-{{ (woodpecker_oauth2_proxy_image | regex_replace('^.*@sha256:', ''))[:12] }}.sif
+NoNewPrivileges=yes
+PrivateTmp=yes
+{% else %}
 EnvironmentFile=/etc/oauth2-proxy/ci.env
 ExecStart=/usr/local/bin/oauth2-proxy
-Restart=on-failure
 # No local user at all: a fresh uid per start. EnvironmentFile= is read by
-# systemd before it drops privileges, so the env file (client + cookie secret)
-# stays root:root 0600 and the proxy process never needs to open it. The proxy
-# keeps sessions in encrypted cookies, so it writes nothing to disk.
+# systemd before it drops privileges, so the env file stays root:root 0600.
 DynamicUser=yes
 NoNewPrivileges=yes
 CapabilityBoundingSet=
@@ -18,5 +28,8 @@ ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+{% endif %}
+Restart=on-failure
+
 [Install]
 WantedBy=multi-user.target

@@ -1,0 +1,117 @@
+---
+- name: Is the flasheic overlay defined
+  ansible.builtin.command: wwctl overlay list
+  register: flasheic_overlay_list
+  changed_when: false
+  check_mode: false
+
+- name: Create the flasheic overlay
+  ansible.builtin.command: "wwctl overlay create {{ flasheic_overlay }}"
+  when: flasheic_overlay not in flasheic_overlay_list.stdout
+  register: flasheic_overlay_created
+  notify: Build flasheic overlay for its nodes
+
+- name: Overlay directories
+  ansible.builtin.file:
+    path: "{{ flasheic_overlay_root }}/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - etc/systemd/system
+    - etc/systemd/system/multi-user.target.wants
+    - etc/tmpfiles.d
+  when: not ansible_check_mode
+
+- name: Service unit and tmpfiles rule in the overlay
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ flasheic_overlay_root }}/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { src: flasheic.service, dest: etc/systemd/system/flasheic.service }
+    - { src: flasheic-tmpfiles.conf, dest: etc/tmpfiles.d/flasheic.conf }
+  when: not ansible_check_mode
+  notify: Build flasheic overlay for its nodes
+
+# MUST be a symlink. `wwctl overlay import` copies a regular file, so systemd
+# loads the unit but WantedBy= stays empty, the unit stays disabled, and the
+# service silently never starts at boot.
+- name: Enable the unit (a symlink, not a copy)
+  ansible.builtin.file:
+    src: ../flasheic.service
+    dest: "{{ flasheic_overlay_root }}/etc/systemd/system/multi-user.target.wants/flasheic.service"
+    state: link
+    owner: root
+    group: root
+  when: not ansible_check_mode
+  notify: Build flasheic overlay for its nodes
+
+# Node-level overlays ADD to the profile's, so pass only the delta: the full
+# list again would duplicate the SystemOverlay.
+- name: Attach the overlay to each node
+  ansible.builtin.shell: |
+    set -o pipefail
+    if wwctl node list -a {{ item }} | grep SystemOverlay | grep -qw {{ flasheic_overlay }}; then
+      echo NOTHING_TO_DO
+    else
+      wwctl node set --yes --system-overlays={{ flasheic_overlay }} {{ item }} && echo OVERLAY_SET_NOW
+    fi
+  args:
+    executable: /bin/bash
+  register: flasheic_attach
+  changed_when: "'OVERLAY_SET_NOW' in flasheic_attach.stdout"
+  loop: "{{ flasheic_nodes }}"
+  notify: Build flasheic overlay for its nodes
+
+# Root's ssh config only waives host-key checks for the 192.168.5.* ADDRESSES,
+# so deploy.sh, which uses the node NAMES, failed with "Host key verification
+# failed". Publish the nodes' real keys from Warewulf instead of disabling
+# the check.
+- name: Warewulf node host public keys
+  ansible.builtin.slurp:
+    src: "{{ flasheic_warewulf_keys_dir }}/ssh_host_{{ item }}_key.pub"
+  register: flasheic_hostkeys
+  loop: [ed25519, rsa]
+  no_log: false
+
+- name: Trust the nodes' host keys (ssh_known_hosts)
+  ansible.builtin.known_hosts:
+    path: /etc/ssh/ssh_known_hosts
+    name: "{{ item.0 }}"
+    key: "{{ item.0 }} {{ (item.1.content | b64decode).split()[0] }} {{ (item.1.content | b64decode).split()[1] }}"
+    state: present
+  loop: "{{ (flasheic_nodes + flasheic_nodes_fabric_ips) | product(flasheic_hostkeys.results) | list }}"
+  loop_control:
+    label: "{{ item.0 }}"
+
+# DRAIN rather than editing slurm.conf: it persists in Slurm's state save,
+# reverses with one command, and touches no config on the slurmctld host.
+- name: Is each node already drained
+  ansible.builtin.command: "sinfo -h -N -n {{ item }} -o %T"
+  register: flasheic_node_state
+  changed_when: false
+  check_mode: false
+  loop: "{{ flasheic_nodes }}"
+
+- name: Keep the nodes out of scheduling
+  ansible.builtin.command: >-
+    scontrol update NodeName={{ item.item }} State=DRAIN
+    Reason="{{ flasheic_drain_reason }}"
+  when: "'drain' not in item.stdout"
+  loop: "{{ flasheic_node_state.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# A changed overlay reaches a node only when it boots. Rebooting nodes is the
+# operator's call (this role never does it), so say so.
+- name: Say when the nodes need a reboot
+  ansible.builtin.debug:
+    msg: >-
+      The overlay changed. Reboot {{ flasheic_nodes | join(', ') }} to pick it
+      up, e.g. scontrol reboot nextstate=DOWN reason="flasheic overlay"
+      {{ flasheic_nodes | join(',') }}, then re-drain them.
+  when: flasheic_attach.changed or flasheic_overlay_created is changed

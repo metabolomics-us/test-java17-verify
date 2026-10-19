@@ -84,7 +84,8 @@ mount_chroot
 run dnf --installroot="$CHROOT" --setopt=reposdir=/etc/yum.repos.d --releasever=9 -y install \
   kernel ohpc-base-compute hwloc-libs munge lmod-ohpc chrony \
   apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make ignition \
-  vim-enhanced cvmfs git dbus-libs pmix-ohpc
+  vim-enhanced cvmfs git dbus-libs pmix-ohpc \
+  docker-ce docker-ce-cli containerd.io
 # pmix-ohpc provides /opt/ohpc/admin/pmix/lib/libpmix.so.2, which the Spack slurmd's
 # mpi/pmix plugin dlopens. slurm.conf sets MpiDefault=pmix, so this plugin loads for
 # EVERY step (even a plain `srun hostname`); without libpmix, slurmstepd init fails
@@ -489,7 +490,25 @@ inchroot '
   sed -i "s/^buildEnabled.*/buildEnabled=false/" /etc/beegfs/beegfs-client-autobuild.conf || true'
 
 # 8. Services
-inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client node_exporter beegfs-shared-mounts-trigger autofs cvmfs-premount; systemctl disable firewalld 2>/dev/null || true'
+# Docker Engine on the compute nodes, for the few workloads that need a real daemon
+# (the Woodpecker Docker agent). Apptainer stays the default runtime. The nodes are
+# stateless (root is RAM), so images and layers MUST NOT live under /var/lib/docker:
+# data-root goes to the node's local NVMe, and the daemon waits for that mount.
+# Same live-restore setting as roles/docker on the head.
+write /etc/docker/daemon.json <<'EOF'
+{"live-restore": true, "data-root": "/localscratch/docker"}
+EOF
+write /etc/systemd/system/docker.service.d/localscratch.conf <<'EOF'
+[Unit]
+RequiresMountsFor=/localscratch
+EOF
+# Node accounts come from the users overlay, so the "docker" group the package
+# unit names does not exist and docker.socket dies with status=216/GROUP.
+write /etc/systemd/system/docker.socket.d/group.conf <<'EOF'
+[Socket]
+SocketGroup=root
+EOF
+inchroot 'systemctl enable munge slurmd chronyd beegfs-helperd beegfs-client node_exporter beegfs-shared-mounts-trigger autofs cvmfs-premount docker; systemctl disable firewalld 2>/dev/null || true'
 
 # Disable SELinux in the image. Warewulf boots nodes from tmpfs (rootfs), which has no
 # xattr support. With SELinux=enforcing, dbus-broker can't label its socket and crashes,

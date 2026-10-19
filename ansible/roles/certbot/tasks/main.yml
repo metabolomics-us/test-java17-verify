@@ -234,3 +234,56 @@
     - certbot-apptainer.timer
     - certbot-nginx-reload.path
   when: not (ansible_check_mode and (certbot_units_service.changed or certbot_units_other.changed))
+
+# ---- lineages ------------------------------------------------------------
+- name: Which DNS-01 certificates exist
+  ansible.builtin.stat:
+    path: "{{ certbot_config_dir }}/renewal/{{ item.name }}.conf"
+  register: certbot_dns_cert_stat
+  loop: "{{ certbot_dns_certs }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# A real issuance, so it is skipped in --check and only runs when the lineage
+# is missing. The deploy hook is the same stamp the renewal timer uses.
+- name: Issue missing DNS-01 certificates (as certbot, never root)
+  ansible.builtin.command:
+    argv: >-
+      {{ ['/usr/local/sbin/certbot-apptainer', 'certonly', '--dns-route53',
+          '--non-interactive', '--agree-tos', '-m', certbot_account_email,
+          '--cert-name', item.item.name,
+          '--deploy-hook', 'touch ' ~ certbot_reload_stamp]
+         + (item.item.domains | map('regex_replace', '^', '-d ') | map('split', ' ') | flatten | list) }}
+  become: true
+  become_user: "{{ certbot_user }}"
+  when: not item.stat.exists
+  loop: "{{ certbot_dns_cert_stat.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Read the authenticator each old certificate renews with
+  ansible.builtin.command: "grep -E '^authenticator' {{ certbot_config_dir }}/renewal/{{ item }}.conf"
+  register: certbot_lineage_auth
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  loop: "{{ certbot_webroot_lineages }}"
+
+- name: Move standalone certificates to webroot renewal
+  ansible.builtin.command:
+    argv:
+      - /usr/local/sbin/certbot-apptainer
+      - reconfigure
+      - --cert-name
+      - "{{ item.item }}"
+      - --authenticator
+      - webroot
+      - --webroot-path
+      - "{{ certbot_webroot }}"
+      - --non-interactive
+  become: true
+  become_user: "{{ certbot_user }}"
+  when: "'standalone' in item.stdout"
+  loop: "{{ certbot_lineage_auth.results }}"
+  loop_control:
+    label: "{{ item.item }}"

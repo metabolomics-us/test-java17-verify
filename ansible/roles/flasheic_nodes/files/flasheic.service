@@ -1,0 +1,75 @@
+[Unit]
+Description=FlashEIC EIC backend (Apptainer)
+Documentation=https://github.com/metabolomics-us/flasheic
+After=network-online.target beegfs-client.service
+Wants=network-online.target
+RequiresMountsFor=/mnt/beegfs /localscratch
+
+[Service]
+Type=simple
+
+# Runs as root. Two reasons, both deliberate:
+#   - the credentials file is root-owned 0600 on BeeGFS (no root_squash here),
+#   - compute nodes are Warewulf-stateless with no local account database, so a
+#     dedicated `flasheic` user would have to come from the syncuser overlay.
+# To harden later, add that user via syncuser and set User=/Group= here; the
+# tmpfiles rule below has to change ownership to match.
+
+# Storage split, deliberately:
+#
+#   /tmp/lcb-raw            -> BeeGFS, SHARED by both nodes. Downloads and the
+#                              parsed-index cache. This is the arrangement AWS
+#                              ran (both ECS tasks mounted one EFS at /tmp), and
+#                              it is safe here because FileOrderedCache locks
+#                              with O_CREAT|O_EXCL lockfiles rather than flock —
+#                              BeeGFS on this cluster has
+#                              tuneUseGlobalFileLocks=false, so flock would be
+#                              node-local and useless. Sharing means one download
+#                              per sample instead of one per node, and a cache
+#                              that survives the reformat of /localscratch on
+#                              every Warewulf provision.
+#
+#   /tmp/prometheus-multiproc -> node-local NVMe, NOT shared. The entrypoint
+#                              deletes this directory's contents at startup, so
+#                              sharing it would make each node's restart wipe the
+#                              other's live metrics. AWS did share it, and had
+#                              exactly that bug.
+#
+# Both are created here rather than trusting systemd-tmpfiles ordering against a
+# freshly mounted NVMe and a network filesystem.
+ExecStartPre=/usr/bin/install -d -m 0700 -o root -g root /localscratch/flasheic/prometheus-multiproc
+ExecStartPre=/usr/bin/install -d -m 0755 -o root -g root /mnt/beegfs/opt/flasheic/data/lcb-raw
+
+ExecStart=/usr/bin/apptainer run \
+    --contain \
+    --cleanenv \
+    --no-home \
+    --bind /mnt/beegfs/opt/flasheic/data/lcb-raw:/tmp/lcb-raw \
+    --bind /localscratch/flasheic/prometheus-multiproc:/tmp/prometheus-multiproc \
+    --env-file /mnt/beegfs/opt/flasheic/etc/flasheic.env \
+    /mnt/beegfs/opt/flasheic/sif/current.sif
+
+Restart=always
+RestartSec=10s
+
+# EIC requests are synchronous and the app's own Gunicorn timeout is 30s.
+# Give in-flight work room to drain before SIGKILL.
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=45s
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=flasheic
+
+# The container rootfs is read-only and every application write lands under the
+# bound /tmp, so the unit needs no writable paths of its own.
+NoNewPrivileges=yes
+# Safe here: BeeGFS is mounted at BOTH /home and /mnt/beegfs on these nodes, and
+# everything the unit reads — the SIF and flasheic.env — is addressed under
+# /mnt/beegfs, which ProtectHome does not touch. Never rewrite those paths to
+# their /home equivalents without dropping this.
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

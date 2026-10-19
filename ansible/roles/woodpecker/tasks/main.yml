@@ -29,7 +29,7 @@
     create_home: true
     shell: /sbin/nologin
 
-- name: Install the server binary
+- name: Install the server binary (native runtime only)
   ansible.builtin.unarchive:
     src: "https://github.com/woodpecker-ci/woodpecker/releases/download/v{{ woodpecker_version }}/woodpecker-server_linux_amd64.tar.gz"
     dest: /usr/local/bin
@@ -37,6 +37,44 @@
     mode: "0755"
     creates: /usr/local/bin/woodpecker-server
   notify: restart woodpecker-server
+  when: woodpecker_runtime == 'native'
+
+# ── container images, pulled once as the unprivileged service account ────────
+- name: Image directory
+  ansible.builtin.file:
+    path: "{{ woodpecker_images_dir }}"
+    state: directory
+    owner: woodpecker
+    group: woodpecker
+    mode: "0755"
+  when: woodpecker_runtime == 'apptainer'
+
+# `creates` makes this a no-op once the digest-named SIF exists, so a pinned
+# image is fetched exactly once. Pulled as woodpecker, never root.
+- name: Pull the server and proxy images (Apptainer)
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/apptainer
+      - --silent
+      - pull
+      - --disable-cache
+      - "{{ woodpecker_images_dir }}/{{ item.name }}-{{ (item.ref | regex_replace('^.*@sha256:', ''))[:12] }}.sif"
+      - "docker://{{ item.ref }}"
+    creates: "{{ woodpecker_images_dir }}/{{ item.name }}-{{ (item.ref | regex_replace('^.*@sha256:', ''))[:12] }}.sif"
+  become: true
+  become_user: woodpecker
+  environment:
+    HOME: "{{ woodpecker_data_dir }}"
+    APPTAINER_TMPDIR: "{{ woodpecker_images_dir }}"
+  loop:
+    - { name: woodpecker-server, ref: "{{ woodpecker_server_image }}" }
+    - { name: oauth2-proxy, ref: "{{ woodpecker_oauth2_proxy_image }}" }
+  loop_control:
+    label: "{{ item.name }}"
+  notify:
+    - restart woodpecker-server
+    - restart oauth2-proxy-ci
+  when: woodpecker_runtime == 'apptainer'
 
 - name: Config directory
   ansible.builtin.file:
@@ -79,6 +117,7 @@
     enabled: true
     state: started
     daemon_reload: true
+  when: woodpecker_start | bool
 
 # ── Cognito in front of the UI ──────────────────────────────────────
 
@@ -108,10 +147,11 @@
   ansible.builtin.template:
     src: oauth2-proxy-ci.env.j2
     dest: /etc/oauth2-proxy/ci.env
-    owner: root
-    group: root
-    # Carries the Cognito client secret and the cookie key. Read by systemd
-    # (EnvironmentFile=) as root; the proxy itself runs as a DynamicUser.
+    # Carries the Cognito client secret and the cookie key. Native: read by
+    # systemd as root, the proxy is a DynamicUser. Apptainer: the service
+    # account reads it itself for --env-file.
+    owner: "{{ 'woodpecker' if woodpecker_runtime == 'apptainer' else 'root' }}"
+    group: "{{ 'woodpecker' if woodpecker_runtime == 'apptainer' else 'root' }}"
     mode: "0600"
   # Otherwise --diff prints both secrets whenever the file would change.
   no_log: true
@@ -134,7 +174,7 @@
     enabled: true
     state: started
     daemon_reload: true
-  when: woodpecker_oauth2_proxy
+  when: woodpecker_oauth2_proxy and (woodpecker_start | bool)
   tags: [oauth2_proxy_ci]
 
 - name: The Slurm dispatcher and everything the nodes need

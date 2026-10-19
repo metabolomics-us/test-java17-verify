@@ -1,6 +1,6 @@
 # {{ ansible_managed }}
 [Unit]
-Description=Woodpecker CI server
+Description=Woodpecker CI server ({{ woodpecker_runtime }})
 Documentation=https://woodpecker-ci.org
 After=network-online.target
 Wants=network-online.target
@@ -9,15 +9,27 @@ Wants=network-online.target
 Type=simple
 User=woodpecker
 Group=woodpecker
+{% if woodpecker_runtime == 'apptainer' %}
+# The official image, unprivileged. --containall drops the host env, so the
+# settings come in through --env-file. The host network namespace is kept (the
+# default), so the loopback ports in server.env are the host's own.
+ExecStart=/usr/bin/apptainer --silent run --containall --no-home \
+    --env-file /etc/woodpecker/server.env \
+    --bind {{ woodpecker_data_dir }} \
+    {{ woodpecker_images_dir }}/woodpecker-server-{{ (woodpecker_server_image | regex_replace('^.*@sha256:', ''))[:12] }}.sif
+{% else %}
 EnvironmentFile=/etc/woodpecker/server.env
 ExecStart=/usr/local/bin/woodpecker-server
+{% endif %}
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
 PrivateTmp=true
+{% if woodpecker_runtime != 'apptainer' %}
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths={{ woodpecker_data_dir }}
+{% endif %}
 
 [Install]
 WantedBy=multi-user.target

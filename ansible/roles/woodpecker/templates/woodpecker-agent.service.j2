@@ -1,19 +1,27 @@
 # {{ ansible_managed }}
 [Unit]
-Description=Woodpecker CI agent (Docker backend) on the CI host
+Description=Woodpecker CI agent (Docker backend) on {{ inventory_hostname }}
 After=network-online.target docker.service
-Wants=network-online.target docker.service
+Requires=docker.service
+Wants=network-online.target
 
 [Service]
 Type=simple
-EnvironmentFile=/etc/woodpecker/agent.env
-ExecStart=/usr/local/bin/woodpecker-agent
+# The agent is itself a container (official image, pinned by digest) that talks
+# to the host's Docker daemon: every pipeline step it runs is a sibling
+# container started through the socket. That socket is root on this host, so
+# only work from the repos this server allows (woodpecker_repo_owners) reaches
+# it. Host network so the loopback gRPC address in agent.env is reachable.
+ExecStartPre=-/usr/bin/docker rm -f woodpecker-agent
+ExecStart=/usr/bin/docker run --rm --name woodpecker-agent \
+    --network host \
+    --env-file /etc/woodpecker/agent.env \
+    --volume /var/run/docker.sock:/var/run/docker.sock \
+    --log-opt max-size=10m --log-opt max-file=3 \
+    {{ woodpecker_agent_image }}
+ExecStop=/usr/bin/docker stop woodpecker-agent
 Restart=on-failure
 RestartSec=5
-# Root + docker group: a dedicated CI box, and the Docker backend needs
-# the socket. Pipeline steps run inside their own containers, not as the
-# agent's user.
-SupplementaryGroups=docker
 
 [Install]
 WantedBy=multi-user.target

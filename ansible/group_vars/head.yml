@@ -1,0 +1,32 @@
+---
+# Woodpecker CI on the head (ci.metabolomics.us): the server and the Cognito
+# proxy run from pinned OCI images under Apptainer (the default runtime here),
+# against the shared PostgreSQL on hazy. Docker runs only the Docker-backend
+# agent; every Apptainer-based job runs on hive, whose dispatcher in
+# woodpecker-slurm dials this server by hostname.
+#
+# The secrets are vault vars: scripts/ci-import-secrets.sh copies them from the
+# running server so nobody retypes them.
+woodpecker_github_client: "{{ vault_woodpecker_github_client }}"
+woodpecker_github_secret: "{{ vault_woodpecker_github_secret }}"
+woodpecker_agent_secret: "{{ vault_woodpecker_agent_secret }}"
+woodpecker_grpc_secret: "{{ vault_woodpecker_grpc_secret }}"
+woodpecker_oidc_client_id: "{{ vault_woodpecker_oidc_client_id }}"
+woodpecker_oidc_client_secret: "{{ vault_woodpecker_oidc_client_secret }}"
+woodpecker_oauth2_cookie_secret: "{{ vault_woodpecker_oauth2_cookie_secret }}"
+
+woodpecker_runtime: apptainer
+woodpecker_database_driver: postgres
+woodpecker_database_datasource: "{{ vault_woodpecker_database_dsn }}"
+
+# Pipelines that need a Docker daemon run on this host's Docker agent.
+woodpecker_local_agent: true
+woodpecker_local_agent_labels:
+  - backend=docker
+# The CI vhost is a file in the nginx role (it owns conf.d here), not this role's.
+woodpecker_nginx_vhost: false
+# Hive dispatches its own agents; the whiteale-era Slurm dispatcher stays off.
+woodpecker_dispatcher: false
+# The live server keeps step logs in the database (no file store), so history
+# stays readable only if the new server reads the same store.
+woodpecker_log_store: database

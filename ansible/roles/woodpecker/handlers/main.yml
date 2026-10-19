@@ -4,18 +4,21 @@
     name: woodpecker-server
     state: restarted
     daemon_reload: true
+  when: woodpecker_start | bool
 
 - name: restart oauth2-proxy-ci
   ansible.builtin.systemd:
     name: oauth2-proxy-ci
     state: restarted
     daemon_reload: true
+  when: woodpecker_start | bool
 
 - name: restart woodpecker-agent
   ansible.builtin.systemd:
     name: woodpecker-agent
     state: restarted
     daemon_reload: true
+  when: woodpecker_start | bool
 
 - name: reload nginx
   ansible.builtin.systemd:

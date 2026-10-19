@@ -28,12 +28,12 @@ woodpecker_repo_owners:
   - metabolomics-us
   - InferWeave
   - berlinguyinca
-# Server-level default workflow labels: the only task-label source in
-# v3.18 (a pipeline's YAML `labels:` does NOT route -- it only feeds the
-# kubernetes WorkflowLabels passthrough). Every workflow therefore carries
-# cluster=hive, which only the hive Slurm agents advertise, so the local
-# docker agent on fry matches no task and can never steal work from the
-# hive dispatcher.
+# Server-level default workflow labels, applied to every workflow that does
+# not set its own. Verified on 3.18.1 (2026-10-19): a workflow whose YAML says
+#   labels: {backend: docker}
+# is scheduled on the Docker agent on the head (filter backend=docker), while
+# an unlabelled workflow gets cluster=hive, which only the hive Slurm agents
+# advertise, so the Docker agent never steals the hive dispatcher's work.
 woodpecker_default_workflow_labels:
   - cluster=hive
 woodpecker_data_dir: /var/lib/woodpecker
@@ -187,3 +187,42 @@ woodpecker_acme_email: "wohlgemuth@ucdavis.edu"
 # the config struct field is Pipeline.DefaultTimeout). Per-repo timeouts are
 # capped by WOODPECKER_MAX_PIPELINE_TIMEOUT (default 120).
 woodpecker_pipeline_default_timeout: 120
+
+# ── runtime: containers, Apptainer by default ─────────────────────────────
+#
+# The server and the oauth2-proxy run from their official OCI images, pinned by
+# index digest, under systemd + Apptainer as the unprivileged `woodpecker` user.
+# That is the cluster default (certbot and flasheic run the same way). Docker is
+# used only where the thing being run speaks only Docker: the Docker-backend
+# agent starts every pipeline step as a container through the Docker socket.
+# "native" keeps the old release-binary install for a host without Apptainer.
+woodpecker_runtime: apptainer
+woodpecker_images_dir: "{{ woodpecker_data_dir }}/images"
+# Pinned by index digest; the tag is only for humans. Bump deliberately.
+#   docker.io/woodpeckerci/woodpecker-server:v3.18.1
+woodpecker_server_image: "docker.io/woodpeckerci/woodpecker-server@sha256:58dafbe56bb3529d78b48ee8d56a1f4b0886748763fd04ac23c01cc06c3dd24e"
+#   docker.io/woodpeckerci/woodpecker-agent:v3.18.1
+woodpecker_agent_image: "docker.io/woodpeckerci/woodpecker-agent@sha256:73ee7cc63161b40bfefa4a26eae45c518a09124ab34f7e3c5e781df85e1ba4ac"
+#   quay.io/oauth2-proxy/oauth2-proxy:v7.6.0
+woodpecker_oauth2_proxy_image: "quay.io/oauth2-proxy/oauth2-proxy@sha256:dcb6ff8dd21bf3058f6a22c6fa385fa5b897a9cd3914c88a2cc2bb0a85f8065d"
+
+# ── database ──────────────────────────────────────────────────────────────
+# sqlite3 is the standalone default. Production uses the shared PostgreSQL on
+# hazy through pgbouncer (all repos, pipelines, secrets and agent records live
+# there): set driver to postgres and put the DSN, which carries the password,
+# in the vault.
+woodpecker_database_driver: sqlite3
+woodpecker_database_datasource: "{{ woodpecker_data_dir }}/woodpecker.sqlite?_journal_mode=WAL&_busy_timeout=15000"
+woodpecker_database_max_connections: 20
+woodpecker_database_idle_connections: 4
+
+# Labels the local Docker agent advertises (FILTER_LABELS), e.g. ["backend=docker"].
+# Empty = it takes only work with no label requirement.
+woodpecker_local_agent_labels: []
+
+# false = install and configure everything but do NOT enable or start the
+# services (and the handlers will not restart them). Used to stage a new CI host
+# while the old server is still live: two servers on one database would both
+# schedule pipelines. scripts/ci-cutover.sh stops the old one, then converges
+# with the default (true).
+woodpecker_start: true

@@ -44,3 +44,29 @@ certbot_timer_randomized_delay: 6h
 certbot_aws_access_key_id: "{{ vault_certbot_aws_access_key_id | default('') }}"
 certbot_aws_secret_access_key: "{{ vault_certbot_aws_secret_access_key | default('') }}"
 certbot_aws_region: us-west-2
+
+# ---- lineages ------------------------------------------------------------
+# Contact address for expiry notices on newly issued certificates.
+certbot_account_email: berlinguyinca@gmail.com
+
+# DNS-01 certificates this role issues when missing. DNS-01 because nginx
+# already holds :80, and an unprivileged certbot could not bind it anyway.
+# The IAM user behind the Route53 key can only touch the
+# _acme-challenge.{flasheic,flasheic-onprem,mcp,ci} TXT records, so a name outside
+# those fails; widen that policy first.
+certbot_dns_certs:
+  - name: flasheic-onprem.metabolomics.us
+    domains: [flasheic.metabolomics.us, flasheic-onprem.metabolomics.us]
+  - name: ci.metabolomics.us
+    domains: [ci.metabolomics.us]
+
+# Older certificates that were issued with `--standalone` (certbot binding :80,
+# as root). The unprivileged certbot cannot do that, so renewal would fail
+# silently until expiry. Each must have a vhost serving
+# /.well-known/acme-challenge/ from {{ certbot_webroot }}.
+certbot_webroot_lineages:
+  - grafana.metabolomics.us
+  - masswiki.mcp.metabolomics.us
+  - mcp.metabolomics.us
+  - review.metabolomics.us
+  - viking.metabolomics.us

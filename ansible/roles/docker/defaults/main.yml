@@ -1,0 +1,26 @@
+---
+# Docker Engine, for the workloads that need a real Docker daemon. Everything
+# else on this cluster runs under Apptainer by default; Docker is the exception,
+# used where the thing being run only speaks Docker (the Woodpecker Docker-
+# backend agent starts its pipeline steps as containers through the socket).
+#
+# Adopted from the head as it stood on 2026-10-19 (docker-ce 29.x from Docker's
+# own repo, hand-installed): converging this role is a no-op there.
+docker_repo_baseurl: "https://download.docker.com/linux/rhel/$releasever/$basearch/stable"
+docker_repo_gpgkey: "https://download.docker.com/linux/rhel/gpg"
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+# present = install if missing, never upgrade behind anyone's back. Engine
+# upgrades restart the daemon; do those on purpose (docker_package_state: latest).
+docker_package_state: present
+# Containers keep running while the daemon restarts or is upgraded. Reloadable,
+# so adding it does not restart the daemon and the containers already on this
+# host (llm-mirror) are not touched.
+docker_live_restore: true
+# Users allowed to talk to the daemon. Membership is ROOT-EQUIVALENT on the
+# host (a container can mount /), so keep this list short.
+docker_users: [wohlgemuth]

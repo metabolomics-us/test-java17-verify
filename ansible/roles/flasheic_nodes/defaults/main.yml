@@ -1,0 +1,18 @@
+---
+# The compute nodes that run FlashEIC (flasheic.metabolomics.us): two Apptainer
+# services behind the head's nginx. Their unit comes from a Warewulf SYSTEM
+# overlay, because the nodes are stateless and a hand-placed unit vanishes at
+# the next boot.
+#
+# files/flasheic.service and files/flasheic-tmpfiles.conf are copies of
+# deploy/whiteale/overlay/ in metabolomics-us/flasheic (as of df5248b). That
+# repo's deploy.sh owns the build and the roll; this role owns where the unit
+# lives and that the nodes stay out of Slurm scheduling.
+flasheic_nodes: [kvm-node-7, kvm-node-8]
+flasheic_nodes_fabric_ips: [192.168.5.26, 192.168.5.27]
+flasheic_overlay: flasheic-service
+flasheic_overlay_root: "/srv/warewulf/overlays/{{ flasheic_overlay }}/rootfs"
+flasheic_drain_reason: flasheic service host
+# Warewulf's own node host keys. The head holds them, so root on the head can
+# verify the nodes without trusting the first connection it sees.
+flasheic_warewulf_keys_dir: /etc/warewulf/keys

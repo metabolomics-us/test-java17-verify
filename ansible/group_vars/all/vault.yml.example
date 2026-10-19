@@ -62,3 +62,14 @@ woodpecker_oauth2_cookie_secret: "CHANGE-ME"     # 32 hex chars; must decode to 
 
 # masswiki-mcp read-only DB user (roles/masswiki_deploy)
 vault_masswiki_db_password: CHANGE_ME
+
+# Woodpecker CI (roles/woodpecker, mapped in inventory/group_vars/head.yml).
+# Fill these from the running server with: ansible/scripts/ci-import-secrets.sh
+vault_woodpecker_github_client: CHANGE_ME
+vault_woodpecker_github_secret: CHANGE_ME
+vault_woodpecker_agent_secret: CHANGE_ME
+vault_woodpecker_grpc_secret: CHANGE_ME
+vault_woodpecker_database_dsn: "postgres://USER:PASSWORD@HAZY:6432/woodpecker?sslmode=disable"
+vault_woodpecker_oidc_client_id: CHANGE_ME
+vault_woodpecker_oidc_client_secret: CHANGE_ME
+vault_woodpecker_oauth2_cookie_secret: CHANGE_ME

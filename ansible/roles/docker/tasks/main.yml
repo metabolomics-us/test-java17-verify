@@ -1,0 +1,37 @@
+---
+- name: Docker CE repository
+  ansible.builtin.yum_repository:
+    name: docker-ce-stable
+    file: docker-ce
+    description: Docker CE Stable - $basearch
+    baseurl: "{{ docker_repo_baseurl }}"
+    gpgcheck: true
+    gpgkey: "{{ docker_repo_gpgkey }}"
+    enabled: true
+
+- name: Docker Engine
+  ansible.builtin.package:
+    name: "{{ docker_packages }}"
+    state: "{{ docker_package_state }}"
+
+- name: Daemon configuration
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: "{{ {'live-restore': docker_live_restore} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload docker
+
+- name: Docker group members
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: docker
+    append: true
+  loop: "{{ docker_users }}"
+
+- name: Enable and start Docker
+  ansible.builtin.systemd:
+    name: docker
+    enabled: true
+    state: started
