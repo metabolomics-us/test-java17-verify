@@ -3,7 +3,7 @@
   "uid": "inferweave-scheduling",
   "title": "InferWeave Scheduling Policy",
   "schemaVersion": 38,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {
     "from": "now-6h",
@@ -391,6 +391,42 @@
           "refId": "B",
           "expr": "sum by (model) (increase(iw_sched_forecast_naive_abs_error_sum{job=\"$job\",instance=\"$instance\"}[1h])) / clamp_min(sum by (model) (increase(iw_sched_forecast_samples_total{job=\"$job\",instance=\"$instance\"}[1h])), 1)",
           "legendFormat": "naive {{model}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Mean queue wait by caller standing (owner vs other)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 29,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Queue wait of finished attempts, averaged over 5 minutes, by whether the caller was an owner (named in adaptive.priority_principals or providing the node), another caller, or no owners are configured (none). Owner priority is working when owner stays well below other under load. Counted per attempt; per-person figures are in request_fact.queue_admission. Empty until the gateway exports iw_sched_standing_wait_ms_*.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "no requests"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (standing) (rate(iw_sched_standing_wait_ms_sum{job=\"$job\",instance=\"$instance\"}[5m])) / sum by (standing) (rate(iw_sched_standing_wait_ms_count{job=\"$job\",instance=\"$instance\"}[5m]))",
+          "legendFormat": "{{standing}}",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
