@@ -1,0 +1,407 @@
+{
+  "id": null,
+  "uid": "inferweave-scheduling",
+  "title": "InferWeave Scheduling Policy",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "tags": [
+    "inferweave",
+    "scheduling"
+  ],
+  "description": "Rollout state and effect of the unified gateway scheduling policies (owner priority, System One ordering, cache economics). Aggregates only; one gateway job+instance per view.",
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "selected": true,
+          "text": "prometheus",
+          "value": "prometheus"
+        },
+        "hide": 0
+      },
+      {
+        "name": "job",
+        "label": "Job",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(iw_sched_policy_mode, job)",
+          "refId": "job"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "name": "instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(iw_sched_policy_mode{job=\"$job\"}, instance)",
+          "refId": "instance"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Policy modes",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 5
+      },
+      "description": "Which mode each scheduling policy is in right now (value 1 = current). Switch with PUT /v1/admin/scheduling.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "UNKNOWN"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "iw_sched_policy_mode{job=\"$job\",instance=\"$instance\"} == 1",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true,
+              "job": true,
+              "instance": true,
+              "__name__": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Owner priority: dispatches reordered / sec",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Dispatches where owner priority picked a different caller than the plain order. Under shadow this is what WOULD change; under on it is what did.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "UNKNOWN"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (model) (rate(iw_sched_owner_reordered_total{job=\"$job\",instance=\"$instance\"}[5m]))",
+          "legendFormat": "{{model}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Owner priority: callers told 'owner took your slot' / sec",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 12,
+        "h": 8
+      },
+      "description": "429 owner_priority answers (mode on only). A sustained rate means non-owners are waiting out their deadline behind owners.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "UNKNOWN"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (model) (rate(iw_sched_owner_delayed_total{job=\"$job\",instance=\"$instance\"}[5m]))",
+          "legendFormat": "{{model}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Cache economics: dispatches rerouted / sec",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Dispatches where the context-sized cache bonus chose a different instance than the flat bonus.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "UNKNOWN"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (model) (rate(iw_sched_cache_rerouted_total{job=\"$job\",instance=\"$instance\"}[5m]))",
+          "legendFormat": "{{model}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "System One owner ordering / sec",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 13,
+        "w": 12,
+        "h": 8
+      },
+      "description": "deferred = non-owner callers held back for a waiting owner (mode on); would defer = the same, counted in shadow.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "UNKNOWN"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(iw_sched_systemone_deferred_total{job=\"$job\",instance=\"$instance\"}[5m])",
+          "legendFormat": "deferred",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(iw_sched_systemone_would_defer_total{job=\"$job\",instance=\"$instance\"}[5m])",
+          "legendFormat": "would defer (shadow)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Static-fleet owner passes / sec",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 12,
+        "h": 8
+      },
+      "description": "passed = an owner placed ahead of waiting callers in the static-fleet admission line (mode on); would pass = the same, counted in shadow.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "UNKNOWN"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(iw_sched_legacy_owner_passed_total{job=\"$job\",instance=\"$instance\"}[5m])",
+          "legendFormat": "passed",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(iw_sched_legacy_owner_would_pass_total{job=\"$job\",instance=\"$instance\"}[5m])",
+          "legendFormat": "would pass (shadow)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Cold arrivals / sec by model",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 21,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Arrivals for a model nothing serves right now. Counted only: the autoscaler owns model churn.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "UNKNOWN"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (model) (rate(iw_sched_cold_arrivals_total{job=\"$job\",instance=\"$instance\"}[5m]))",
+          "legendFormat": "{{model}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Arrival forecast error vs naive",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Mean absolute error per 10 s interval of the smoothed forecast and of 'same as the last interval'. Smoothed below naive over a long window is the evidence a predictive policy needs; UNKNOWN until intervals have closed.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "UNKNOWN"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (model) (increase(iw_sched_forecast_abs_error_sum{job=\"$job\",instance=\"$instance\"}[1h])) / clamp_min(sum by (model) (increase(iw_sched_forecast_samples_total{job=\"$job\",instance=\"$instance\"}[1h])), 1)",
+          "legendFormat": "smoothed {{model}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (model) (increase(iw_sched_forecast_naive_abs_error_sum{job=\"$job\",instance=\"$instance\"}[1h])) / clamp_min(sum by (model) (increase(iw_sched_forecast_samples_total{job=\"$job\",instance=\"$instance\"}[1h])), 1)",
+          "legendFormat": "naive {{model}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    }
+  ],
+  "annotations": {
+    "list": []
+  }
+}
