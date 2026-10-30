@@ -89,3 +89,17 @@ The next push to `main` rolls forward again; revert the commit in git to keep th
   hardening: allow `:8300` only from `192.168.5.31` in the nodes' firewall.
 - The shared config binds `0.0.0.0` (one file for both nodes).
 - `DynamicUser` needs the release tree world-readable; the role creates it with umask 022.
+
+## nginx conf.d adoption (2026-10-30)
+
+whiteale's live `conf.d` had drifted from the `nginx` role: five vhosts were live-only (`s3`, `artifacts`,
+`peakaboo`, `inferweave-benchmark` with its `bench-intake-zones` / `bench-auth-zones`) and `mcp.conf` /
+`viking.conf` had been edited on the host. With purge on, a converge would have DELETED the live-only files
+and taken those sites offline, so the live copies were adopted verbatim into `roles/nginx/files/conf.d/`
+(repo == live; a converge is a no-op for them). Sources of truth: peakaboo's file is also tracked in
+`metabolomics-us/peakaboo` (`deploy/whiteale/nginx/`); s3/artifacts belong to the INFRA-001 Artifact Studio
+work; the bench files belong to the InferWeave bench deploy. `mcp.conf` carries the live fix (upstream
+127.0.0.1:8180 and `location = /metrics { return 404; }`). `viking.conf` is the live single-upstream version
+(OpenViking :8090); the earlier repo fragment routing `/` to the viking-portal (:8091) was NOT adopted, so
+decide whether the portal should front the site before changing it. The leftover backup
+`mcp.conf.3321340.2026-10-22@15:33:30~` on the host is inert and was left in place.
