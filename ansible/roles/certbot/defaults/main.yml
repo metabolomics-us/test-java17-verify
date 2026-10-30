@@ -52,13 +52,15 @@ certbot_account_email: berlinguyinca@gmail.com
 # DNS-01 certificates this role issues when missing. DNS-01 because nginx
 # already holds :80, and an unprivileged certbot could not bind it anyway.
 # The IAM user behind the Route53 key can only touch the
-# _acme-challenge.{flasheic,flasheic-onprem,mcp,ci} TXT records, so a name outside
+# _acme-challenge.{flasheic,flasheic-onprem,mcp,ci,denoise} TXT records, so a name outside
 # those fails; widen that policy first.
 certbot_dns_certs:
   - name: flasheic-onprem.metabolomics.us
     domains: [flasheic.metabolomics.us, flasheic-onprem.metabolomics.us]
   - name: ci.metabolomics.us
     domains: [ci.metabolomics.us]
+  - name: denoise.metabolomics.us
+    domains: [denoise.metabolomics.us]
 
 # Older certificates that were issued with `--standalone` (certbot binding :80,
 # as root). The unprivileged certbot cannot do that, so renewal would fail

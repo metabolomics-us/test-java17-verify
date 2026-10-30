@@ -1,0 +1,12 @@
+---
+# The compute nodes that run the denoise service (denoise.metabolomics.us): a
+# plain systemd unit behind the head's nginx. The nodes are stateless Warewulf
+# nodes, so the unit comes from a SYSTEM overlay. They are the same drained
+# pair that serves FlashEIC; this role makes sure they stay out of Slurm and
+# adds a second overlay beside flasheic-service. The release tree, the
+# `current` symlink and the config live on BeeGFS and belong to denoise_deploy
+# (denoise_nodes / denoise_nodes_fabric_ips / denoise_root are defined there).
+denoise_overlay: denoise-service
+denoise_overlay_root: "/srv/warewulf/overlays/{{ denoise_overlay }}/rootfs"
+denoise_drain_reason: denoise service host
+denoise_warewulf_keys_dir: /etc/warewulf/keys

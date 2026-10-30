@@ -1,0 +1,150 @@
+---
+- name: Deploy account (reachable only through its forced command)
+  ansible.builtin.user:
+    name: "{{ denoise_deploy_user }}"
+    system: true
+    shell: /bin/bash
+    home: "/var/lib/{{ denoise_deploy_user }}-home"
+    create_home: true
+    password: "!"
+
+# See flasheic_deploy: Warewulf's ssh_setup.sh would mint an UNRESTRICTED key
+# for this account on its first ssh session unless ~/.ssh/config exists.
+- name: ~/.ssh for the deploy account
+  ansible.builtin.file:
+    path: "/var/lib/{{ denoise_deploy_user }}-home/.ssh"
+    state: directory
+    owner: "{{ denoise_deploy_user }}"
+    group: "{{ denoise_deploy_user }}"
+    mode: "0700"
+
+- name: Keep Warewulf's ssh_setup.sh from minting a key here
+  ansible.builtin.copy:
+    dest: "/var/lib/{{ denoise_deploy_user }}-home/.ssh/config"
+    content: |
+      # Managed by Ansible (denoise_deploy role). Its existence is what stops
+      # /etc/profile.d/ssh_setup.sh adding an unrestricted key for this account.
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Remove a key ssh_setup.sh already minted
+  ansible.builtin.file:
+    path: "/var/lib/{{ denoise_deploy_user }}-home/.ssh/{{ item }}"
+    state: absent
+  loop: [cluster, cluster.pub]
+
+- name: Only the CI key, only from the fabric, only the one command
+  ansible.posix.authorized_key:
+    user: "{{ denoise_deploy_user }}"
+    exclusive: true
+    key: >-
+      restrict,from="{{ denoise_deploy_from }}",command="/usr/local/bin/denoise-deploy-request"
+      {{ denoise_deploy_ci_pubkey }}
+
+# The state directory is root-owned, so the deploy user (which runs repo-derived
+# code: pip installs from the lock) cannot replace the pinned host keys, the
+# ready markers or the probe. It owns only repo/ and its own GitHub key.
+- name: State directories (root) and the deploy user's clone directory
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ denoise_deploy_dir }}", owner: root, mode: "0755" }
+    - { path: "{{ denoise_deploy_dir }}/ready", owner: root, mode: "0755" }
+    - { path: "{{ denoise_deploy_dir }}/repo", owner: "{{ denoise_deploy_user }}", mode: "0755" }
+    - { path: "{{ denoise_deploy_log_dir }}", owner: root, mode: "0700" }
+
+# Generated here and never leaves the host. Register it on the GitHub repo as a
+# READ-ONLY deploy key. Owned by the deploy user (ssh rejects group-readable
+# keys), which is why it must stay read-only.
+- name: GitHub deploy key (read-only on metabolomics-us/impossible-mass-denoise)
+  community.crypto.openssh_keypair:
+    path: "{{ denoise_deploy_dir }}/github_ed25519"
+    type: ed25519
+    comment: "whiteale denoise-deploy (read-only)"
+    owner: "{{ denoise_deploy_user }}"
+    group: "{{ denoise_deploy_user }}"
+    mode: "0600"
+  register: denoise_deploy_github_key
+
+- name: Pin github.com's host key
+  ansible.builtin.copy:
+    src: github_known_hosts
+    dest: "{{ denoise_deploy_dir }}/github_known_hosts"
+    owner: root
+    group: root
+    mode: "0644"
+
+# BeeGFS layout the nodes read. 0755 so a DynamicUser can traverse it. Root owns
+# the tree, `current` and etc/ (only root repoints `current` or edits the
+# config); only releases/ belongs to the deploy user, which builds in it with
+# umask 022.
+- name: Release tree on BeeGFS
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "0755"
+  loop:
+    - { path: "{{ denoise_root }}", owner: root }
+    - { path: "{{ denoise_root }}/releases", owner: "{{ denoise_deploy_user }}" }
+    - { path: "{{ denoise_root }}/etc", owner: root }
+
+- name: Shared service config (YAML only, no secrets, no environment variables)
+  ansible.builtin.copy:
+    dest: "{{ denoise_root }}/etc/config.yaml"
+    content: |
+      # Managed by Ansible (denoise_deploy role); edits are overwritten.
+      host: {{ denoise_bind_host }}
+      port: {{ denoise_port }}
+      # nginx on the head fronts the service and sets X-Forwarded-For.
+      trusted_proxy: true
+      cors_origins:
+        - "*"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Wrappers and probe
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - { src: denoise-deploy-request.j2, dest: /usr/local/bin/denoise-deploy-request }
+    - { src: denoise-deploy.j2, dest: /usr/local/sbin/denoise-deploy }
+    - { src: denoise-deploy-run.j2, dest: /usr/local/sbin/denoise-deploy-run }
+
+- name: Readiness probe (root-owned, so the deploy user cannot alter it)
+  ansible.builtin.copy:
+    src: denoise-probe.py
+    dest: "{{ denoise_probe }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+# validate: a malformed drop-in disables sudo for everyone on the head.
+- name: The one privileged command the deploy account may run
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/denoise-deploy
+    content: |
+      # Managed by Ansible (denoise_deploy role); edits are overwritten.
+      {{ denoise_deploy_user }} ALL=(root) NOPASSWD: /usr/local/sbin/denoise-deploy
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "visudo -cf %s"
+
+- name: Say which public key to register on GitHub
+  ansible.builtin.debug:
+    msg: >-
+      Read-only deploy key for metabolomics-us/impossible-mass-denoise:
+      {{ denoise_deploy_github_key.public_key }}
+  when: denoise_deploy_github_key.changed

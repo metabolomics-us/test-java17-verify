@@ -1,0 +1,44 @@
+---
+# Woodpecker deploys the denoise service (denoise.metabolomics.us, repo
+# metabolomics-us/impossible-mass-denoise) on every push to main, without CI
+# ever holding root or a production secret. Same trigger as flasheic_deploy:
+# a CI step can only ssh here as {{ denoise_deploy_user }} and say
+# "deploy <sha>"; the key is forced onto one command and accepted only from
+# the cluster fabric. The head re-derives the commit from GitHub itself, so a
+# SHA that is not the tip of origin/main is refused (or reported superseded).
+#
+# DIFFERENCE FROM flasheic_deploy: the privileged script lives HERE, not in
+# the repo. Merges to main can come from autonomous agents, so nothing from the
+# repo runs as root. The repo contributes data only: requirements-service.lock
+# (hash-pinned, installed by the unprivileged deploy user) and
+# ops/deploy/smoke.json (expected fingerprint and a smoke request). Root only
+# repoints `current`, restarts the unit on the nodes and probes them.
+denoise_deploy_user: denoise-deploy
+denoise_deploy_repo: git@github.com:metabolomics-us/impossible-mass-denoise.git
+denoise_deploy_dir: /var/lib/denoise-deploy
+denoise_deploy_log_dir: /var/log/denoise-deploy
+# The fabric the CI agents run on; the key is refused from anywhere else.
+denoise_deploy_from: "192.168.5.0/24"
+# Public half of the key held by the Woodpecker secret denoise_deploy_ssh_key
+# (events: push only) on metabolomics-us/impossible-mass-denoise.
+# Public keys are not secrets; rotating means replacing both halves.
+denoise_deploy_ci_pubkey: >-
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA3s9vpKsb+khkcOmqRq4HpejadehnhqONm7GHc/DbjL
+  woodpecker denoise deploy (push to main only)
+
+# Releases, the live symlink and the shared config sit on BeeGFS so both nodes
+# see them. Release trees are world-readable: the unit runs as a DynamicUser.
+denoise_root: /mnt/beegfs/opt/denoise
+denoise_port: 8300
+# Compute nodes serving the service, in roll order (same drained pair as FlashEIC).
+denoise_nodes: [kvm-node-7, kvm-node-8]
+denoise_nodes_fabric_ips: [192.168.5.26, 192.168.5.27]
+denoise_unit: denoise-service
+# Root-owned, outside any directory the deploy user can write.
+denoise_probe: /usr/local/libexec/denoise-probe.py
+
+# Rendered to {{ denoise_root }}/etc/config.yaml (YAML only, no secrets, no env
+# vars). One file for both nodes, so it binds all interfaces; they sit on the
+# private fabric like FlashEIC's. Operator option: allow 8300 only from the
+# head (192.168.5.31) in the nodes' firewall.
+denoise_bind_host: 0.0.0.0

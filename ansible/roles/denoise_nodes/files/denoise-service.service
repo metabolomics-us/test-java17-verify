@@ -1,0 +1,32 @@
+[Unit]
+Description=Impossible-mass denoise service (REST API and web page)
+Documentation=https://github.com/metabolomics-us/impossible-mass-denoise
+After=network-online.target beegfs-client.service
+Wants=network-online.target
+RequiresMountsFor=/mnt/beegfs
+
+[Service]
+Type=simple
+# Nodes are stateless Warewulf nodes with no local account database, so a
+# dedicated user cannot exist; DynamicUser gives an unprivileged one per start.
+# Release trees on BeeGFS are world-readable, which is all it needs.
+DynamicUser=yes
+WorkingDirectory=/mnt/beegfs/opt/denoise/current/app
+ExecStart=/mnt/beegfs/opt/denoise/current/venv/bin/python -B -m denoise_service --config /mnt/beegfs/opt/denoise/etc/config.yaml
+# One worker per node on purpose: the cache, rate limiter and queue are per-process.
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

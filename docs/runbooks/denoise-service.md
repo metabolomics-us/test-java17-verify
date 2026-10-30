@@ -1,0 +1,88 @@
+# denoise.metabolomics.us (impossible-mass denoise service)
+
+The REST API and web page of `metabolomics-us/impossible-mass-denoise`, open to anyone (no login).
+BinView calls it to colour possible and impossible ions. Design:
+`impossible-mass-denoise/docs/superpowers/specs/2026-10-30-denoise-service-auto-deploy-design.md`.
+
+## Shape
+
+```
+push to main --> Woodpecker (gate, service-gate, deploy) --ssh forced command--> denoise-deploy@kvm-node-12
+                                                                                   |  re-derives tip of origin/main from GitHub
+                                                                                   |  builds release as denoise-deploy (hash-pinned lock)
+                                                                                   v
+  browser/BinView --> nginx :443 (head) --hash $remote_addr--> kvm-node-7:8300, kvm-node-8:8300   (BeeGFS /mnt/beegfs/opt/denoise/{releases,current,etc})
+```
+
+| Piece | Where |
+|---|---|
+| DNS | Route53 zone `metabolomics.us.` (Z2ANBWTR462YC8): `denoise A 128.120.143.172 TTL 300` (created 2026-10-30, same IP as ci/review/grafana/flasheic) |
+| TLS | Let's Encrypt via the `certbot` role (Route53 DNS-01, unprivileged). The ACM wildcard `*.metabolomics.us` cannot be used: public ACM certificates are not exportable, so nginx cannot load them |
+| IAM | Inline policy `flasheic-certbot-route53` on user `flasheic-certbot`, now including `_acme-challenge.denoise.metabolomics.us` (TXT only). The tracked copy is `deploy/whiteale/aws/flasheic-certbot-route53.json` in `metabolomics-us/flasheic` (PR #145) |
+| nginx | `ansible/roles/nginx/files/conf.d/denoise.conf` (upstream `denoise_backend`, hashed on the client address so the per-process rate limits stay per client) |
+| Deploy trigger | role `denoise_deploy` (forced-command account, role-owned deploy script, sudoers drop-in) |
+| Nodes | role `denoise_nodes` (Warewulf overlay `denoise-service`, node host keys, DRAIN); same drained pair as FlashEIC |
+| Release layout | `/mnt/beegfs/opt/denoise/releases/<sha>/{app,venv}`, symlink `current`, `etc/config.yaml` (YAML only) |
+| Logs | head: `/var/log/denoise-deploy/<time>-<sha>.log`; nodes: `journalctl -u denoise-service` |
+
+Unlike `flasheic_deploy`, the privileged script lives in this role. Nothing from the repo runs as root:
+the repo supplies only `requirements-service.lock` (installed with `--require-hashes --only-binary=:all:` by the
+unprivileged `denoise-deploy` user) and `ops/deploy/smoke.json` (parsed as data by the role's probe).
+Trust boundaries: `/var/lib/denoise-deploy`, `/mnt/beegfs/opt/denoise`, `current` and `etc/config.yaml` are
+root-owned; the deploy user owns only `repo/`, its GitHub key and `releases/`. The probe lives in
+`/usr/local/libexec`, runs as `nobody` with `python3 -I`, refuses redirects and never prints the service's
+answers. Residual: a compromised deploy user could alter a built release's files (it serves only as an
+unprivileged DynamicUser) but cannot repoint `current` or change what root executes.
+
+## First-time setup (operator-owned, in order)
+
+1. **Merge** the cluster PR and the `impossible-mass-denoise` deploy PR.
+2. **Certificate first** (nginx's `nginx -t` fails while the vhost's certificate file does not exist):
+   `ansible-playbook site.yml --tags certbot`, confirm `/etc/letsencrypt/live/denoise.metabolomics.us/`.
+3. `ansible-playbook site.yml --tags denoise_deploy,denoise_nodes,nginx`. The run prints the head's read-only
+   GitHub deploy key.
+4. **GitHub** (repo admin): add that public key as a read-only deploy key on `metabolomics-us/impossible-mass-denoise`.
+5. **Woodpecker**: add the secret `denoise_deploy_ssh_key` (events: push only) to repo `impossible-mass-denoise`
+   (id 40) with the private half of the key whose public half is `denoise_deploy_ci_pubkey` in
+   `roles/denoise_deploy/defaults/main.yml`. Rotating means replacing both halves.
+6. **Nodes**: the overlay reaches a node only at boot. Reboot `kvm-node-7` and `kvm-node-8` one at a time
+   (`scontrol reboot nextstate=DOWN reason="denoise overlay" kvm-node-7`), then re-drain
+   (`scontrol update NodeName=kvm-node-7 State=DRAIN Reason="denoise service host"`). FlashEIC runs on the same
+   nodes: do one node at a time. Without a reboot, the unit can be tested by hand with
+   `scp` of the unit to `/etc/systemd/system/` and `systemctl enable --now`, which a reboot then replaces.
+7. **First release**: either re-run the latest `main` pipeline (its `deploy` step) or on the head
+   `sudo /usr/local/sbin/denoise-deploy <tip sha>`.
+8. **Verify**: `curl -s https://denoise.metabolomics.us/healthz` shows fingerprint `5aae4ec26694da4d`;
+   open the page; run the classify example.
+
+First run of the CI deploy step is the proof that hive can reach the head over the fabric as FlashEIC's does.
+If it is refused, pin the `deploy` step to a whiteale agent label.
+
+## Normal operation
+
+- Every push to `main` that passes the gates deploys by itself: build, roll node-7 then node-8 with a readiness
+  gate (`/healthz` 200 with the expected fingerprint and both tables loaded, plus a smoke classification), and
+  restore the previous release on any failure (exit non-zero, so the pipeline goes red).
+- A commit that is no longer the tip of `main` reports "superseded" and exits 0; the newer commit deploys itself.
+- A chemistry change bumps the fingerprint in `ops/deploy/smoke.json` in the same commit.
+- Old releases are never deleted automatically. Prune by hand: keep `current`, its predecessor and a few more.
+
+## Rollback
+
+```bash
+# on the head, as root: pick an older release that still has .ready
+ln -sfn /mnt/beegfs/opt/denoise/releases/<sha> /mnt/beegfs/opt/denoise/current.new && mv -T /mnt/beegfs/opt/denoise/current.new /mnt/beegfs/opt/denoise/current
+for n in kvm-node-7 kvm-node-8; do ssh root@$n systemctl restart denoise-service; done
+```
+
+The next push to `main` rolls forward again; revert the commit in git to keep the old release.
+
+## Traps
+
+- **Cert before nginx**: see step 2. A converge of `--tags nginx` before the certificate exists stops at `nginx -t`.
+- **Rate limits are per process.** nginx hashes on `$remote_addr`; never switch the upstream to round-robin.
+- **X-Forwarded-For is overwritten**, not appended, so clients cannot pick their own rate-limit identity. Any
+  host on the fabric that can reach `:8300` can still send its own header (same trust as FlashEIC). Optional
+  hardening: allow `:8300` only from `192.168.5.31` in the nodes' firewall.
+- The shared config binds `0.0.0.0` (one file for both nodes).
+- `DynamicUser` needs the release tree world-readable; the role creates it with umask 022.

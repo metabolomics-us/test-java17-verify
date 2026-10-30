@@ -45,6 +45,11 @@
     # overlay carrying the unit, the nodes' host keys for root's deploy ssh,
     # and the DRAIN that keeps Slurm off them.
     - { role: flasheic_nodes, tags: [flasheic_nodes, flasheic] }
+    # denoise.metabolomics.us: Woodpecker's deploy hook for
+    # metabolomics-us/impossible-mass-denoise (forced command, role-owned deploy
+    # script, release tree on BeeGFS), then the two nodes' Warewulf overlay.
+    - { role: denoise_deploy, tags: [denoise_deploy, ci] }
+    - { role: denoise_nodes, tags: [denoise_nodes, denoise] }
     # masswiki.mcp.metabolomics.us: the service (unit + vaulted env) and the
     # same forced-command deploy hook as flasheic, for metabolomics-us/masswiki-mcp.
     - { role: masswiki_deploy, tags: [masswiki_deploy, ci] }

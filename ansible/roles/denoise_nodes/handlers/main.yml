@@ -1,0 +1,4 @@
+---
+- name: Build denoise overlay for its nodes
+  ansible.builtin.command: "wwctl overlay build {{ denoise_nodes | join(' ') }}"
+  changed_when: true

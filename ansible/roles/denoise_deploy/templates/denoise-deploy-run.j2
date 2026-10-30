@@ -1,0 +1,128 @@
+#!/bin/bash
+# {{ ansible_managed }}
+#
+# denoise-deploy-run <sha> -- the deploy itself, inside its systemd unit.
+# Owned by this role, NOT by the repo: nothing from the repo executes as root.
+#
+# What CI asked for is checked against GitHub from here, not trusted:
+#   * sha == tip of origin/main  -> build, roll, verify
+#   * sha an ancestor of the tip -> "superseded", exit 0; the newer commit's
+#                                   own pipeline deploys it
+#   * anything else              -> refused
+# The checkout and the venv build run as {{ denoise_deploy_user }} (git archive
+# does not run repo code; pip installs from a hash-pinned lock, wheels only).
+# Root only repoints `current`, restarts the unit on a node, and probes it.
+# Runs are serialised by a lock. Old releases are never deleted here.
+set -euo pipefail
+sha=$1
+dir={{ denoise_deploy_dir }}
+repo=$dir/repo
+root={{ denoise_root }}
+rel=$root/releases/$sha
+nodes=({{ denoise_nodes | join(' ') }})
+ips=({{ denoise_nodes_fabric_ips | join(' ') }})
+unit={{ denoise_unit }}
+as_dep() { runuser -u {{ denoise_deploy_user }} -- "$@"; }
+
+exec 9>/run/denoise-deploy.lock
+if ! flock -w 3600 9; then
+    echo "another deploy has held the lock for an hour; giving up"
+    exit 75
+fi
+
+export GIT_SSH_COMMAND="ssh -F /dev/null -i $dir/github_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$dir/github_known_hosts"
+[[ -d $repo/.git ]] || as_dep env GIT_SSH_COMMAND="$GIT_SSH_COMMAND" git clone --quiet --no-checkout {{ denoise_deploy_repo }} "$repo"
+as_dep env GIT_SSH_COMMAND="$GIT_SSH_COMMAND" git -C "$repo" fetch --quiet --prune origin '+refs/heads/main:refs/remotes/origin/main'
+tip=$(as_dep git -C "$repo" rev-parse refs/remotes/origin/main)
+
+if [[ $sha != "$tip" ]]; then
+    if as_dep git -C "$repo" merge-base --is-ancestor "$sha" "$tip" 2>/dev/null; then
+        echo "superseded: main has moved on to $tip, whose own pipeline deploys it"
+        exit 0
+    fi
+    echo "refused: $sha is not on origin/main"
+    exit 65
+fi
+
+# The probe is root-owned code in a root-owned directory, run isolated (-I) and
+# as nobody: the repo's smoke.json is only data and the service's answers are
+# never printed.
+probe() {  # probe <ip> [release-dir]
+    runuser -u nobody -- python3 -I {{ denoise_probe }} "http://$1:{{ denoise_port }}" "${2:-$rel}/app/ops/deploy/smoke.json"
+}
+verify_all() {
+    local i rc=0
+    for i in "${!nodes[@]}"; do probe "${ips[$i]}" || rc=1; done
+    return $rc
+}
+
+prev=$(readlink -e "$root/current" || true)
+if [[ $prev == "$rel" ]]; then
+    echo "==> $sha is already current; verifying only"
+    verify_all
+    exit $?
+fi
+
+if [[ ! -f $dir/ready/$sha || ! -d $rel/venv ]]; then
+    echo "==> building release $sha as {{ denoise_deploy_user }}"
+    as_dep bash -euo pipefail -c '
+        umask 022
+        repo=$1 sha=$2 rel=$3
+        rm -rf "$rel"
+        mkdir -p "$rel/app"
+        git -C "$repo" archive "$sha" | tar -x -C "$rel/app"
+        python3 -m venv "$rel/venv"
+        "$rel/venv/bin/pip" install --quiet --no-cache-dir --require-hashes --only-binary=:all: \
+            -r "$rel/app/requirements-service.lock"
+        "$rel/venv/bin/python" -B -c "import fastapi, uvicorn, numpy"
+    ' _ "$repo" "$sha" "$rel"
+    touch "$dir/ready/$sha"
+fi
+
+echo "==> rolling $sha (previous: ${prev:-none})"
+ln -sfn "$rel" "$root/current.new"
+mv -T "$root/current.new" "$root/current"
+
+restart() {  # restart <node>
+    ssh -o BatchMode=yes "root@$1" systemctl restart "$unit"
+}
+rollback() {
+    echo "==> roll failed; restoring ${prev:-nothing} on every node"
+    if [[ -z $prev ]]; then echo "no previous release to restore"; return 1; fi
+    ln -sfn "$prev" "$root/current.new"
+    mv -T "$root/current.new" "$root/current"
+    local i rc=0
+    for i in "${!nodes[@]}"; do
+        restart "${nodes[$i]}" || rc=1
+    done
+    for i in "${!nodes[@]}"; do
+        local ok=0 _
+        for _ in $(seq 1 30); do
+            if probe "${ips[$i]}" "$prev"; then ok=1; break; fi
+            sleep 2
+        done
+        [[ $ok -eq 1 ]] || rc=1
+    done
+    return $rc
+}
+
+for i in "${!nodes[@]}"; do
+    n=${nodes[$i]}
+    echo "==> $n"
+    ok=0
+    if restart "$n"; then
+        for _ in $(seq 1 30); do
+            if probe "${ips[$i]}"; then ok=1; break; fi
+            sleep 2
+        done
+    fi
+    if [[ $ok -ne 1 ]]; then
+        if rollback; then
+            echo "==> rolled back; production is on the previous release"
+        else
+            echo "==> ROLLBACK FAILED: investigate by hand ($unit on ${nodes[*]})"
+        fi
+        exit 1
+    fi
+done
+echo "==> $sha live on ${nodes[*]}"
