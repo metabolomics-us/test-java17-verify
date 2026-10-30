@@ -55,8 +55,11 @@ unprivileged DynamicUser) but cannot repoint `current` or change what root execu
 8. **Verify**: `curl -s https://denoise.metabolomics.us/healthz` shows fingerprint `5aae4ec26694da4d`;
    open the page; run the classify example.
 
-First run of the CI deploy step is the proof that hive can reach the head over the fabric as FlashEIC's does.
-If it is refused, pin the `deploy` step to a whiteale agent label.
+CI runs on hive, not on the fabric: the deploy step connects to whiteale's PUBLIC address (128.120.143.172:22),
+pinned to its current ssh ed25519 host key, and the key's `from=` list is `192.168.5.0/24,169.237.233.0/24`
+(hive's observed source, 2026-10-30). If a deploy is refused with "not from a permitted host", the head's
+`journalctl _COMM=sshd-session` shows the source address; widen `denoise_deploy_from` only on that evidence.
+If the host is ever rebuilt, re-pin its key in `ops/ci/woodpecker-deploy.sh` (a stale pin fails before authentication).
 
 ## Normal operation
 
