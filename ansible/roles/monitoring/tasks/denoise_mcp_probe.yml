@@ -57,9 +57,15 @@
     state: absent
 
 - name: Denoise MCP probe oneshot service
-  # ExecStart must stay one line; systemd's own backslash continuation would inject
-  # unwanted leading whitespace into the value (same trap noted in tasks/prometheus.yml).
+  # Ansible renders templates with trim_blocks on, so a Jinja block tag ending a line
+  # swallows that line's newline -- an ExecStart built with {% for %} ran the next unit
+  # directive (User=...) as one of its own arguments. The flags are therefore computed
+  # as task vars and interpolated as plain expressions. ExecStart must also stay on one
+  # line; systemd's own backslash continuation injects unwanted leading whitespace.
   # yamllint disable rule:line-length
+  vars:
+    probe_tool_flags: "--expect-tool {{ denoise_mcp_probe_expected_tools | join(' --expect-tool ') }}"
+    probe_fp_flag: "{{ '--expect-fingerprint ' + denoise_mcp_probe_expected_fingerprint if denoise_mcp_probe_expected_fingerprint else '' }}"
   ansible.builtin.copy:
     dest: /etc/systemd/system/denoise-mcp-probe.service
     mode: "0644"
@@ -69,7 +75,7 @@
       After=network-online.target
       [Service]
       Type=oneshot
-      ExecStart=/usr/bin/python3 /usr/local/bin/denoise-mcp-probe.py --probe --url {{ denoise_mcp_probe_url }} --timeout {{ denoise_mcp_probe_timeout }} --prom {{ node_exporter_textfile_dir }}/denoise_mcp.prom {% for tool in denoise_mcp_probe_expected_tools %}--expect-tool {{ tool }} {% endfor %}{% if denoise_mcp_probe_expected_fingerprint %}--expect-fingerprint {{ denoise_mcp_probe_expected_fingerprint }}{% endif %}
+      ExecStart=/usr/bin/python3 /usr/local/bin/denoise-mcp-probe.py --probe --url {{ denoise_mcp_probe_url }} --timeout {{ denoise_mcp_probe_timeout }} --prom {{ node_exporter_textfile_dir }}/denoise_mcp.prom {{ probe_tool_flags }} {{ probe_fp_flag }}
       User=denoise-mcp-probe
       Group=denoise-mcp-probe
       SupplementaryGroups={{ node_exporter_textfile_group }}
@@ -100,6 +106,9 @@
   notify: Reload systemd daemon
 
 - name: Enable Denoise MCP probe timer
+  # Only a check-mode failure: before the first real converge the unit does not exist
+  # yet, and drift-check runs this role under --check (site.yml --tags ... monitoring).
+  ignore_errors: "{{ ansible_check_mode }}"
   ansible.builtin.systemd:
     name: denoise-mcp-probe.timer
     enabled: true
