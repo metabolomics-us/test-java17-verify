@@ -37,6 +37,39 @@ groups:
             service_info reports a fingerprint other than denoise_mcp_probe_expected_fingerprint.
             Either a release moved and the pin was not updated, or something other than the
             deployed service is answering on this hostname. Only fires when a pin is configured.
+      # The build the endpoint reports changed within the last 30m.
+      #
+      # Deliberately not `changes()`: a new fingerprint label value is a NEW
+      # series, so changes() on the old series stays 0 forever. Nor can the two
+      # builds be counted together in one scrape -- node_exporter reads the
+      # textfile whole, so a scrape carries exactly one fingerprint and the
+      # older series is gone, not coexisting. What distinguishes a new build is
+      # a label set that did not exist 30m ago, which is `unless` with an
+      # offset. The second half says a fingerprint DID exist 30m ago, so a
+      # monitor that was down for half an hour and came back reads as a return,
+      # not as a release (DenoiseMcpProbeNotRunning covers that case).
+      #
+      # This is also why denoise_mcp_probe_expected_fingerprint stays empty by
+      # default: the pin catches a wrong build, but pages on every legitimate
+      # release until someone updates it. A release now shows up as an info
+      # alert that resolves on its own once the older build leaves the window --
+      # and an operator who wants a hard expectation can set the pin and get
+      # DenoiseMcpFingerprintUnexpected on top.
+      - alert: DenoiseMcpFingerprintChanged
+        expr: >-
+          (count(denoise_mcp_fingerprint unless denoise_mcp_fingerprint offset 30m) > 0)
+          and on()
+          (count(denoise_mcp_fingerprint offset 30m) > 0)
+        for: 0m
+        labels: {severity: info, service: denoise}
+        annotations:
+          summary: Denoise MCP is serving a different build than 30m ago
+          description: >-
+            service_info reports a fingerprint now that no scrape in the last 30m reported, and a
+            scrape 30m ago did report one. Either denoise was released -- expected, and the
+            fingerprint label on this alert names the build now serving -- or something else began
+            answering on denoise.mcp.metabolomics.us, which is not. Check denoise-mcp.service on
+            the serving node and the image tag in impossible-mass-denoise's ops/deploy.
       - alert: DenoiseMcpProbeNotRunning
         expr: absent(denoise_mcp_up)
         for: 30m
