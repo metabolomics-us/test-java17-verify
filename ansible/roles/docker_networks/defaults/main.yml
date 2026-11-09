@@ -1,43 +1,56 @@
 ---
-# Where Docker may allocate the networks it creates for itself.
+# docker_networks -- default-address-pools, and (only when asked) docker0's address.
 #
-# Docker's built-in fallback, once 172.17-172.31 are used up, is
-# 192.168.0.0/16 -- and this cluster lives inside that range: the head and
-# storage nodes on 192.168.5.0/24, the compute nodes on 192.168.110.0/24. A
-# Compose project that grabs a /20 there takes the cluster's addresses with
-# it, and the host stops being able to reach the machines it is supposed to
-# manage.
+# Why the pool is set at all. Docker's default pool is 172.17.0.0/16, and when
+# that is used up it does not fail: it moves to the NEXT range in a hard-coded
+# list, 192.168.0.0/16 -- which is this cluster's own space. On 2026-11-12 that
+# produced a container on 192.168.102.2 and a docker0 at 192.168.99.1/24 on
+# kvm-node-eclipse. Storage nodes carry bond0.101 in 192.168.101.0/24, so the
+# overlap is not a warning in a log, it is a node that stops answering on its
+# storage network. Consequence measured here: jupyterhub on the head could not
+# reach its own containers, so the single-user servers never became ready.
 #
-# This is not hypothetical. On the admin workstation, a compose project
-# ("wcmc-wf_wcmc-test") held 192.168.0.0/20, which spans 192.168.0.0 through
-# 192.168.15.255 and therefore swallowed the whole 192.168.5.0/24 head range.
-# `ip route get 192.168.5.31` resolved to the docker bridge, so every ssh and
-# every ansible run to the head was handed to a local bridge and died there.
-# It reads exactly like a firewall or a down host, and it is neither.
+# Why a /24 and not a /16. A pool of 172.17.0.0/16 lets Docker hand out
+# whole-/16 networks, so creating one container network can consume the entire
+# 172.17 block and step straight into the 192.168 fallback. Carving /24s keeps a
+# single network from swallowing a range anything here might route.
 #
-# The mechanism is EXHAUSTION, and the size matters as much as the base.
-#
-# Docker's default pool hands every network a /16, and 172.16.0.0/12 holds
-# only sixteen of those. On the workstation where this was found, one compose
-# file launched under seven different project names had taken 172.18, 172.21,
-# 172.22, 172.23, 172.26 and 172.31 -- a /16 each for a pair of containers --
-# and the next project had nowhere left in 172.16/12 to go. That is when
-# Docker reached for 192.168.0.0/16 and took the cluster with it. Moving the
-# base without shrinking the size only postpones the same failure.
-#
-# So: the whole of 172.16.0.0/12, carved into /24s. 4096 networks instead of
-# 16, which no host here will exhaust. Docker skips ranges already routed, so
-# this coexists with bridges that existing projects hold and with docker0
-# below.
+# So: the whole of 172.16.0.0/12, carved into /24s. 4096 networks instead of 16,
+# which no host here will exhaust. Docker skips ranges already routed, so this
+# coexists with bridges existing projects hold.
 docker_networks_pool_base: "172.16.0.0/12"
 docker_networks_pool_size: 24
 
-# docker0 itself, pinned.
+# docker0's address. EMPTY by default, meaning this role does not write the `bip`
+# key and Docker keeps the bridge it already has.
 #
-# Left alone, Docker may take docker0's subnet from the pool above, which
-# would move the bridge off 172.17.0.1 -- and that address is hard-coded in
-# things that are not managed from this repository (fry's LibreChat model
-# tooling defaults IW_BASE to http://172.17.0.1:8080/iw/v1, and an nginx
-# vhost there listens on 172.17.0.1:8082). Constraining the pool must not
-# silently move a bridge other people's configuration names by address.
-docker_networks_bip: "172.17.0.1/16"
+# Setting it is a per-host decision, not a fleet constant, for one reason that is
+# easy to miss: `bip` is only read when the bridge is created. A pin that
+# disagrees with the bridge running today changes nothing during the converge and
+# then MOVES the bridge the next time Docker restarts for any reason -- an
+# apt-upgrade postinst, an operator's `systemctl restart docker`, a reboot. The
+# role deliberately has no restart handler (see tasks/main.yml), which is the
+# only reason a converge here cannot move a bridge by itself.
+# Things outside this repository name docker0
+# by address (fry's LibreChat tooling defaults IW_BASE to http://172.17.0.1:8080/iw/v1,
+# and an nginx vhost there listens on 172.17.0.1:8082), so a wrong pin shows up
+# as a broken integration weeks later, not as a failed run.
+#
+# Measured, not assumed: the head is docker0 172.17.0.1/16 with daemon.json
+# {"live-restore": true}; kvm-node-eclipse is docker0 192.168.99.1/24 with an
+# nvidia runtime entry in daemon.json -- that node is still sitting in the
+# fallback range this rule exists to prevent, and pinning it would move a bridge
+# while containers are running. kvm-node-10 and kvm-node-11 have never been read
+# (the account cannot become root there; the sudo is TTY-requiring, non-interactive
+# ssh is Permission denied), so this role does not guess for them either.
+#
+# So a host opts in by declaring its own address in host_vars, and the value is
+# checked against the live bridge before anything is written (see
+# files/docker-address-policy.py). A pin that does not match the bridge that
+# exists fails the run instead of scheduling a bridge move.
+docker_networks_bip: ""
+
+# Set true only when the pin is deliberately meant to move the bridge -- Docker
+# stopped first, on a host where that is the intent. It does not skip the check;
+# it answers it.
+docker_networks_bip_force: false
