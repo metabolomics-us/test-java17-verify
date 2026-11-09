@@ -34,6 +34,16 @@
     mode: "0644"
   notify: Restart prometheus
 
+# Static file: its thresholds repeat cert_expiry_warn_days / cert_expiry_crit_days
+# from group_vars, and scripts/test-cert-expiry-alerts.sh fails if they drift, so an
+# operator cannot read "ok" from the probe while Prometheus pages for the same cert.
+- name: Certificate expiry alert rules
+  ansible.builtin.copy:
+    src: cert-expiry-alerts.yml
+    dest: /etc/prometheus/cert-expiry-alerts.yml
+    mode: "0644"
+  notify: Restart prometheus
+
 - name: Prometheus scrape config
   ansible.builtin.template:
     src: prometheus.yml.j2

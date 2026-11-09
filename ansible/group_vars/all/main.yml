@@ -231,6 +231,24 @@ denoise_mcp_probe_expected_fingerprint: ""
 denoise_mcp_probe_interval: "5min"
 denoise_mcp_probe_timeout: 10
 
+# --- Certificate expiry monitoring ----
+# Days-remaining per certbot lineage, scraped out of the certificates themselves.
+# The renewal timer is not a monitor of this: a lineage whose authenticator cannot
+# work (see roles/certbot/defaults/main.yml on the --standalone webroot lineages)
+# reports success every run and then expires.
+cert_expiry_probe_live_dir: /etc/letsencrypt/live
+# /etc/letsencrypt/{live,archive} are 0700 certbot:certbot on the head, so the probe
+# reads them through this group instead of the directories being loosened.
+cert_expiry_probe_reader_group: certbot
+cert_expiry_probe_interval: "6h"
+# Certbot renews at 14 days by default, so anything still above 21 has skipped its
+# renewal window; 14 and below means the renewal attempts that already happened failed.
+cert_expiry_warn_days: 21
+cert_expiry_crit_days: 14
+# Every lineage certbot is told to keep, so a renamed or deleted one shows up as a
+# missing certificate rather than as a series that quietly stopped existing.
+cert_expiry_probe_required: "{{ (certbot_dns_certs | default([]) | map(attribute='name') | list) + (certbot_webroot_lineages | default([])) }}"
+
 # --- MikroTik monitoring secrets (inline-encrypted) ---
 vault_snmp_community: !vault |
           $ANSIBLE_VAULT;1.1;AES256
