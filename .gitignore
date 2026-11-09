@@ -19,3 +19,11 @@ ansible/collections/
 provision/kickstart/rendered/
 __pycache__/
 *.pyc
+
+# Ansible runtime — galaxy-installed collections and the ansible-compat cache.
+# ansible-lint installs collections into ansible/.ansible/collections (see
+# collections_path in ansible/ansible.cfg). Those trees are third-party code:
+# linting them (roles it does not ship) and shellchecking their test scripts
+# makes the gate fail on code this repo does not own, and `git add -A` sweeps
+# them into a commit. PR #217 proved that by committing 591 of them.
+ansible/.ansible/

@@ -35,15 +35,47 @@
   when: nginx_conf_d_purge
   changed_when: false
 
+- name: Plan conf.d removals (never delete a vhost this role does not ship)
+  ansible.builtin.script:
+    cmd: >-
+      {{ role_path }}/files/conf-d-purge-plan.py
+      {{ lookup('ansible.builtin.fileglob', role_path ~ '/files/conf.d/*', wantlist=True)
+         | map('basename') | map('quote') | map('regex_replace', '^', '--managed ') | join(' ') }}
+      {{ nginx_live_conf_d.files | map(attribute='path') | list
+         | map('quote') | map('regex_replace', '^', '--live ') | join(' ') }}
+      {{ nginx_conf_d_purge_allow | list | map('quote')
+         | map('regex_replace', '^', '--allow ') | join(' ') }}
+  register: nginx_conf_d_plan
+  changed_when: false
+  # 0 = nothing to refuse, 3 = there are files it will not touch. Anything else
+  # is a broken invocation (an empty --managed list, for instance, which would
+  # mean the checkout ships no vhosts at all) and must stop the run.
+  failed_when: nginx_conf_d_plan.rc not in [0, 3]
+  when: nginx_conf_d_purge
+
+- name: Refuse to purge conf.d files this role does not ship
+  ansible.builtin.assert:
+    that: nginx_conf_d_plan.rc == 0
+    fail_msg: |-
+      Purging conf.d would delete vhosts this converge tree does not ship:{{ '\n' }}
+      {{ nginx_conf_d_plan.stdout_lines | select('match', '^refuse ') | join('\n') }}{{ '\n' }}
+      That list is produced by a tree that is simply BEHIND the box as much as by a
+      vhost that is genuinely stale, and deleting one takes its site down. Ship each
+      file as roles/nginx/files/conf.d/<name> (the usual answer, and what
+      docs/denoise.md's nginx section asks for), or add its basename to
+      nginx_conf_d_purge_allow if it really should go. Then run
+      ansible/playbooks/drift-check.yml to see how far apart the two trees are.
+    success_msg: Every file live in conf.d is shipped by this role.
+    quiet: true
+  when: nginx_conf_d_purge
+
 - name: Remove unmanaged conf.d files
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ item.split(' ', 1)[1] }}"
     state: absent
-  loop: >-
-    {{ nginx_live_conf_d.files | map(attribute='path') | list
-       | difference(lookup('ansible.builtin.fileglob',
-                           role_path ~ '/files/conf.d/*', wantlist=True)
-                    | map('basename') | map('regex_replace', '^', '/etc/nginx/conf.d/') | list) }}
+  loop: "{{ nginx_conf_d_plan.stdout_lines | select('match', '^purge ') | list }}"
+  loop_control:
+    label: "{{ item }}"
   when: nginx_conf_d_purge
   notify: reload nginx
 
