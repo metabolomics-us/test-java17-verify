@@ -26,3 +26,9 @@
 - name: Denoise_mcp_probe
   ansible.builtin.import_tasks: denoise_mcp_probe.yml
   tags: [denoise_mcp_probe]
+# Certificates do not complain when their renewal path is broken; they serve and
+# validate until the day they expire. This probe reports days-remaining straight
+# from each lineage, independent of what the renewal machinery thinks of itself.
+- name: Cert_expiry_probe
+  ansible.builtin.import_tasks: cert_expiry_probe.yml
+  tags: [cert_expiry_probe]

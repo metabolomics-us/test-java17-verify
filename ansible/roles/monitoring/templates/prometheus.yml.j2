@@ -142,3 +142,7 @@ rule_files:
   # Denoise MCP endpoint: written by the textfile-collector probe, alerted on
   # there rather than in a dashboard nobody watches.
   - /etc/prometheus/denoise-mcp-alerts.yml
+  # Certificate days-remaining. Nothing else measures this: certbot's own renewal
+  # timer rates itself as succeeding even when a lineage's authenticator cannot
+  # work, which is how a certificate here nearly lapsed silently.
+  - /etc/prometheus/cert-expiry-alerts.yml

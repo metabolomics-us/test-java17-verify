@@ -36,6 +36,8 @@ ssh -i /home/admin/.ssh/fiehnlab_cluster_ed25519 -L 3000:192.168.5.31:3000 -N -f
 | `grafana-server` | 192.168.5.31:3000 | bound to the cluster IP (reachable on the `.5` VLAN, not campus); datasource + dashboards file-provisioned under `/etc/grafana/provisioning` |
 | `prometheus-slurm-exporter` | 9341 | built from source (`/usr/local/src/prometheus-slurm-exporter`) |
 | `beegfs-metrics.timer` | — | every 60s runs `/usr/local/bin/beegfs-metrics.sh` → writes node_exporter textfile metrics |
+| `cert-expiry-probe.timer` | — | every 6h reads `notAfter` from every certbot lineage → writes node_exporter textfile metrics |
+| `denoise-mcp-probe.timer` | — | every 5min POSTs the two MCP calls that answer → writes node_exporter textfile metrics |
 | `node_exporter` | 9100 | on **every** node (head, storage, compute) |
 
 ## Quick health checks (on the head)
@@ -119,6 +121,57 @@ GRANT pg_monitor TO grafana_ro;          -- pg_stat_*/pg_class visibility, nothi
 Size against scans. A large index with a scan count near zero is disk and write amplification
 bought for nothing. Two caveats: scan counters reset when statistics are reset, and a genuinely
 new index has not had time to be used — check the table's age before concluding an index is dead.
+
+## Certificate expiry
+
+Certificates are monitored from the certificate, not from certbot. `cert-expiry-probe.py`
+reads `openssl x509 -enddate` for every lineage in `/etc/letsencrypt/live` and writes
+textfile metrics; `cert-expiry-alerts.yml` turns them into three disjoint tiers so one
+ageing certificate is one alert, never three:
+
+| Alert | Condition | Severity |
+|---|---|---|
+| `CertExpired` | `cert_expiry_days < 0` | critical |
+| `CertExpiryCritical` | under `cert_expiry_crit_days` (14) and not yet expired, 1h | critical |
+| `CertExpirySoon` | under `cert_expiry_warn_days` (21), at or above 14, 12h | warning |
+| `CertLineageMissing` | a required lineage has no `cert.pem`, 24h | warning |
+| `CertUnreadable` | `openssl` could not read a lineage, 6h | warning |
+| `CertExpiryProbeNotRunning` / `CertExpiryProbeStale` | no series at all for 24h / reading older than a day | warning |
+
+Why this exists when certbot has its own renewal timer: a lineage whose **authenticator**
+cannot work reports success every single run. The `--standalone` lineages on this head
+were exactly that (an unprivileged certbot cannot bind `:80`), and the certificate kept
+serving and validating right up to the day it stopped. `certbot renew --dry-run` asks the
+renewal machinery whether it is happy; days-remaining asks the certificate.
+
+```bash
+# what the probe sees, in the same words the alert uses
+systemctl start cert-expiry-probe.service && journalctl -u cert-expiry-probe.service -n 20 --no-pager
+grep cert_expiry_days /var/lib/node_exporter/textfile_collector/cert_expiry.prom
+# firing / pending expiry rules
+curl -s localhost:9090/api/v1/alerts | python3 -c 'import sys,json;[print(a["labels"]["cert"], a["state"], a["alertName"]) for a in json.load(sys.stdin)["data"]["alerts"] if a["labels"].get("service")=="tls"]'
+certbot certificates
+```
+
+Two details that are easy to get wrong when changing this:
+
+- `/etc/letsencrypt/live` **and** `archive` are `0700 certbot:certbot`. The probe runs as the
+  dedicated `cert-expiry-probe` user, which is a member of the `certbot` group so it can read
+  the lineages. Do not "fix" a permission failure by loosening those directories or running
+  the unit as root; add the reader group (`cert_expiry_probe_reader_group`) to the unit instead.
+- Thresholds live in three places that are edited at different times: the static rules file,
+  `cert_expiry_warn_days` / `cert_expiry_crit_days` in `group_vars/all/main.yml` (which the unit
+  passes to the probe), and the probe's argparse defaults. `scripts/test-cert-expiry-alerts.sh`
+  fails if they disagree, and checks that every metric an expression selects is still emitted
+  and that the rules file is still in Prometheus' `rule_files`.
+
+A new certificate is monitored automatically if it is added to `certbot_dns_certs` or
+`certbot_webroot_lineages` in `ansible/roles/certbot/defaults/main.yml` — the required list is
+derived from those two. Issuing one by hand outside those lists is invisible to the monitor
+until it is added.
+
+Nothing routes these alerts yet: there is no Alertmanager (see follow-ups), so until one exists
+they are read from `/api/v1/alerts` above, the same as the Denoise MCP alerts.
 
 ## Not yet configured (follow-ups)
 

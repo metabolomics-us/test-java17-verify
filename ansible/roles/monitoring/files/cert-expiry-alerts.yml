@@ -1,0 +1,100 @@
+groups:
+  - name: cert-expiry
+    rules:
+      # This file is static on purpose. Templating it would put `$labels.cert` inside a
+      # Jinja file, and Jinja rejects `$`; the alternative (`{% raw %}` around every
+      # annotation) hides which parts are Prometheus and which are Ansible. The
+      # thresholds below therefore duplicate cert_expiry_warn_days / cert_expiry_crit_days
+      # from group_vars/all/main.yml, and scripts/test-cert-expiry-alerts.sh fails if the
+      # two ever disagree -- including the probe's own --warn-days/--crit-days defaults,
+      # which is what an operator reads in `systemctl start cert-expiry-probe.service`.
+      #
+      # The three expiry tiers are mutually exclusive as written (`... and ... >= <lower
+      # tier>`). During a 90-day lapse a certificate would otherwise page as Soon, then
+      # Critical, then Expired at once, and three series for one failing certificate reads
+      # like three incidents in the middle of a TLS outage.
+      - alert: CertExpired
+        expr: cert_expiry_days < 0
+        labels: {severity: critical, service: tls}
+        annotations:
+          summary: "Certificate {{ $labels.cert }} has expired"
+          description: >-
+            cert_expiry_days is negative, so the certificate stopped validating and clients
+            are failing now.
+            certbot certificates && journalctl -u certbot-renew.service --since "30 days ago"
+            Check the authenticator before re-running renewal: the webroot lineages listed in
+            roles/certbot/defaults/main.yml renew against the host webroot, and a lineage left
+            on --standalone cannot be renewed by an unprivileged certbot, which is how this
+            nearly lapsed once already.
+      - alert: CertExpiryCritical
+        expr: cert_expiry_days < 14 and cert_expiry_days >= 0
+        for: 1h
+        labels: {severity: critical, service: tls}
+        annotations:
+          summary: "Certificate {{ $labels.cert }} expires in under 14 days"
+          description: >-
+            14 days is also certbot's default renewal window, so a certificate below it has
+            had every scheduled renewal attempt and is still ageing -- this is broken renewal,
+            not a certificate that has merely not been renewed yet.
+            certbot certificates && certbot renew --dry-run
+      - alert: CertExpirySoon
+        expr: cert_expiry_days < 21 and cert_expiry_days >= 14
+        for: 12h
+        labels: {severity: warning, service: tls}
+        annotations:
+          summary: "Certificate {{ $labels.cert }} expires in under 21 days"
+          description: >-
+            Still above the renewal window, so certbot has not tried hard yet; below 14 it
+            will have, and CertExpiryCritical takes over.
+            certbot certificates && certbot renew --dry-run
+      # Emitted as cert_present == 0 rather than as a missing series: "the lineage was
+      # renamed or deleted" is a different finding from "renewal stopped working", and
+      # silence from a collector cannot tell them apart.
+      - alert: CertLineageMissing
+        expr: cert_present == 0
+        for: 24h
+        labels: {severity: warning, service: tls}
+        annotations:
+          summary: "Certificate lineage {{ $labels.cert }} is not present"
+          description: >-
+            The name is listed in certbot_dns_certs / certbot_webroot_lineages, but
+            /etc/letsencrypt/live/{{ $labels.cert }} has no cert.pem. Either the lineage was
+            renamed or deleted -- and the nginx vhost pointing at it is now serving a dead
+            path -- or the required list is stale. ls -l /etc/letsencrypt/live
+      - alert: CertUnreadable
+        expr: cert_parse_error == 1
+        for: 6h
+        labels: {severity: warning, service: tls}
+        annotations:
+          summary: "Certificate {{ $labels.cert }} could not be read"
+          description: >-
+            The probe could not get notAfter, so this certificate's expiry is unknown, which
+            is not the same as healthy. Usually permissions: /etc/letsencrypt/live and
+            archive are 0700 certbot:certbot, and cert-expiry-probe reads them through the
+            certbot group.
+            sudo -u cert-expiry-probe openssl x509 -in /etc/letsencrypt/live/{{ $labels.cert }}/cert.pem -noout -enddate
+            journalctl -u cert-expiry-probe.service --since "1 hour ago"
+      # A dead monitor is not a healthy certificate: with no series at all, nothing measures
+      # expiry and every certificate looks fine.
+      - alert: CertExpiryProbeNotRunning
+        expr: absent(cert_expiry_probe_up)
+        for: 24h
+        labels: {severity: warning, service: tls}
+        annotations:
+          summary: No certificate expiry metrics at all
+          description: >-
+            cert_expiry_* has been absent for 24h: the probe timer is not running, or
+            node_exporter is not reading the textfile directory.
+            systemctl list-timers cert-expiry-probe.timer
+      # The subtler version of the same failure: the textfile is still scraped, but the
+      # days-remaining on screen was written a day ago, so a collector that died mid-run
+      # keeps reporting its last good reading as though it were current.
+      - alert: CertExpiryProbeStale
+        expr: time() - cert_expiry_probe_last_success_timestamp > 86400
+        for: 6h
+        labels: {severity: warning, service: tls}
+        annotations:
+          summary: "Certificate expiry metrics are older than a day"
+          description: >-
+            The reading being displayed is stale, so its days-remaining is not today's.
+            systemctl status cert-expiry-probe.timer && journalctl -u cert-expiry-probe.service --since "2 days ago"
