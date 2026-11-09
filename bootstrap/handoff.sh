@@ -21,6 +21,9 @@ SRC_MODE="${SRC_MODE:-rsync}"
 BRANCH="${BRANCH:-main}"
 VAULT_PASS_FILE="${VAULT_PASS_FILE:-$HOME/.fiehnlab-vault-pass}"
 run(){ if [ "${DRY_RUN:-0}" = "1" ]; then echo "+ $*"; else "$@"; fi; }
+# run_capture is like run but returns stdout; under DRY_RUN it yields nothing, since there is no
+# command to execute.
+run_capture(){ if [ "${DRY_RUN:-0}" = "1" ]; then return 0; else "$@"; fi; }
 hssh(){ run ssh -o StrictHostKeyChecking=accept-new "$HEAD" "$@"; }
 
 # 1. Toolchain on the head
@@ -39,6 +42,36 @@ case "$SRC_MODE" in
     ;;
   *) echo "FATAL: SRC_MODE must be 'rsync' or 'git'" >&2; exit 1 ;;
 esac
+
+# 2b. Record WHICH COMMIT was delivered, on the head, where it can be read back.
+#
+# rsync is the default mode precisely because the repo is private and the head has no GitHub
+# credentials -- and it leaves the tree with no revision of its own. `git rev-parse HEAD` fails under
+# /root/cluster, so nothing on the head can say what it is running. The playbooks that take
+# cluster_repo_dir (drift-check, health-check, reprovision) then act on a tree whose age nobody can
+# state: drift-check's dry-run converge reports "drift" for a checkout that is merely old, and a real
+# converge from it silently deletes vhosts the tree predates (issue #217 -- the purge now refuses, but
+# the tree still cannot say what it is). Stamp the source commit so `which commit is this node
+# converging from?` has an answer offline.
+if [ "$SRC_MODE" = git ]; then
+  SRC_REV="$(run_capture ssh "$HEAD" "git -C '$DEST' rev-parse HEAD 2>/dev/null")" || SRC_REV=""
+else
+  SRC_REV="$(git -C "$REPO_LOCAL" rev-parse HEAD 2>/dev/null || true)"
+fi
+SRC_BRANCH="$(git -C "$REPO_LOCAL" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+STAMP="commit=${SRC_REV:-unknown}
+branch=${SRC_BRANCH:-unknown}
+mode=$SRC_MODE
+delivered=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+source=$(hostname)"
+echo "Recording delivered revision -> $HEAD:$DEST/.cluster-rev (${SRC_REV:-unknown}, mode=$SRC_MODE)" >&2
+if [ "${DRY_RUN:-0}" = "1" ]; then
+  echo "+ ssh $HEAD 'cat > $DEST/.cluster-rev' <<EOF" >&2
+  echo "$STAMP" >&2
+  echo "+ EOF" >&2
+else
+  printf '%s\n' "$STAMP" | ssh "$HEAD" "cat > '$DEST/.cluster-rev'; chmod 644 '$DEST/.cluster-rev'"
+fi
 
 # 3. Head self-SSH: the inventory targets the head at its own IP over SSH, so root must be able to
 #    SSH to itself (the kickstart only authorizes the workstation key, not a head-local key).
