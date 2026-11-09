@@ -133,7 +133,13 @@
       ProtectHome=yes
       PrivateTmp=yes
       PrivateDevices=yes
-      RestrictAddressFamilies=
+      # AF_UNIX only: the probe opens no sockets, but Python's subprocess can use a
+      # socketpair, and an empty value forbids every address family -- the class of
+      # failure that shows up as a probe quietly never producing metrics. The sibling
+      # units here allow AF_INET/AF_INET6 because they talk to endpoints; this one does
+      # not, so those stay closed (beegfs_textfile.yml documents the opposite trade-off,
+      # where a sandbox setting made a probe "succeed" with no data in it).
+      RestrictAddressFamilies=AF_UNIX
       ReadWritePaths={{ node_exporter_textfile_dir }}
   notify: Reload systemd daemon
   when: cert_expiry_live_dir.stat.exists
