@@ -99,6 +99,13 @@ main() {
   export ANSIBLE_CONFIG="$cfg"
   export ANSIBLE_ROLES_PATH="$REPO/ansible/roles"
   export ANSIBLE_INVENTORY="$REPO/ansible/inventory/hosts.ini"
+  # Pin the collections path too. Without it ansible-galaxy installs into
+  # $HOME/.ansible/collections by default while ansible-lint, running isolated,
+  # prepends its OWN ansible-compat cache and downloads a second copy there --
+  # so that copy wins resolution, and a Galaxy outage fails the gate even though
+  # the collections were already installed (issue #221). Naming one directory
+  # makes the install below the only collection fetch in the whole gate.
+  export ANSIBLE_COLLECTIONS_PATH="$HOME/.ansible/collections"
   export ANSIBLE_FORCE_COLOR=0 ANSIBLE_NOCOLOR=1 NO_COLOR=1
   diff ansible/ansible.cfg "$cfg" || true
 
@@ -115,6 +122,16 @@ main() {
     echo "collection install attempt $attempt failed; retrying in 10s"
     sleep 10
   done
+  # ansible-lint runs --offline from here on (scripts/test-all.sh), so nothing
+  # later may depend on a download. Assert the collections are really present
+  # here, where the message names the cause, rather than letting lint report 30
+  # unresolved-module violations that look like a broken playbook.
+  missing_colls=""
+  for coll in ansible.posix community.general community.mysql community.crypto; do
+    [ -d "$ANSIBLE_COLLECTIONS_PATH/ansible_collections/${coll//./\/}" ] || missing_colls="$missing_colls $coll"
+  done
+  [ -z "$missing_colls" ] || { echo "FATAL: absent after install:$missing_colls" >&2; exit 1; }
+  echo "ok: collections present in $ANSIBLE_COLLECTIONS_PATH"
 
   step "scripts/test-all.sh (STRICT_TOOLS=1)"
   STRICT_TOOLS=1 bash scripts/test-all.sh

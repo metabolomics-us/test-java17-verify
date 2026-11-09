@@ -35,9 +35,12 @@
 
     - name: Delete the node from Warewulf
       ansible.builtin.command: "wwctl node delete {{ node }} --yes"
-      register: del
-      changed_when: "'deleted' in del.stdout"
-      failed_when: del.rc != 0 and 'not found' not in del.stderr
+      # Not "del": that is a Python keyword, and ansible-lint's newer var-naming
+      # rule rejects it -- but the reason to avoid it is that {{ del.stdout }} is
+      # unreadable next to the jinja that evaluates it.
+      register: ww_delete
+      changed_when: "'deleted' in ww_delete.stdout"
+      failed_when: ww_delete.rc != 0 and 'not found' not in ww_delete.stderr
 
     - name: Rebuild overlays
       ansible.builtin.command: wwctl overlay build
