@@ -139,3 +139,6 @@ scrape_configs:
 
 rule_files:
   - /etc/prometheus/iw-gpu-recording-rules.yml
+  # Denoise MCP endpoint: written by the textfile-collector probe, alerted on
+  # there rather than in a dashboard nobody watches.
+  - /etc/prometheus/denoise-mcp-alerts.yml

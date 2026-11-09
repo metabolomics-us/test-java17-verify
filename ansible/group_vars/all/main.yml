@@ -218,6 +218,19 @@ mikrotik_snmp_targets:
   # inventory collector (which jumps through MAIN). To add SNMP interface metrics, put a
   # static route on the head: 10.10.22.0/24 via 192.168.5.1, then re-add it here.
 
+# ---- Denoise MCP endpoint monitoring (roles/monitoring/tasks/denoise_mcp_probe.yml) ----
+# The endpoint has no /health route and exposes no /metrics: a GET 404s, and a GET
+# with the MCP Accept header opens an SSE stream that never closes. The probe POSTs
+# the two calls that do answer -- tools/list and tools/call service_info -- and
+# writes node_exporter textfile metrics. Leave the fingerprint pin empty to report
+# the running build without alerting on every release; set it to catch a different
+# build serving this hostname.
+denoise_mcp_probe_url: "https://denoise.mcp.metabolomics.us/mcp"
+denoise_mcp_probe_expected_tools: [clean_spectrum, clean_batch, explain_ion, service_info]
+denoise_mcp_probe_expected_fingerprint: ""
+denoise_mcp_probe_interval: "5min"
+denoise_mcp_probe_timeout: 10
+
 # --- MikroTik monitoring secrets (inline-encrypted) ---
 vault_snmp_community: !vault |
           $ANSIBLE_VAULT;1.1;AES256
