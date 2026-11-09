@@ -103,3 +103,17 @@ work; the bench files belong to the InferWeave bench deploy. `mcp.conf` carries 
 (OpenViking :8090); the earlier repo fragment routing `/` to the viking-portal (:8091) was NOT adopted, so
 decide whether the portal should front the site before changing it. The leftover backup
 `mcp.conf.3321340.2026-10-22@15:33:30~` on the host is inert and was left in place.
+
+### flasheic-mcp.conf (2026-11-09)
+
+`flasheic-mcp.conf` went live on whiteale for `flasheic.mcp.metabolomics.us` (TLS terminus, 60 r/m per client,
+proxy to the `flasheic-mcp` container on `127.0.0.1:8181`). It was written on the host by that service's own
+deploy step, so it was live-only: with purge on, a `--tags nginx` converge would have deleted it and taken the
+public MCP endpoint offline. Captured verbatim, `sha256 dc85131cf1f735f68bae68d53b2f788a272212726b0f1de83aa51692c6e1d808`,
+matching the host byte for byte; repo == live again, so a converge is a no-op. It includes the shipped
+`conf.d/tls-common.inc` and needs no vault secret, but it does need its own Let's Encrypt certificate, and this
+repo has no certificate role -- renew that name wherever the other whiteale names are renewed, or the vhost
+starts failing at cert expiry. Check with
+`ssh whiteale 'cd /etc/nginx/conf.d && sha256sum *.conf *.inc | sort -k2'` against
+`sha256sum ansible/roles/nginx/files/conf.d/* | sort -k2`, and keep the two lists the same set before turning
+purge on against a new host.
