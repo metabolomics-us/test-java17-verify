@@ -66,7 +66,14 @@ certbot_dns_certs:
 # as root). The unprivileged certbot cannot do that, so renewal would fail
 # silently until expiry. Each must have a vhost serving
 # /.well-known/acme-challenge/ from {{ certbot_webroot }}.
+# flasheic.mcp was issued out of band (DNS-01 by hand) and its lineage now
+# renews with authenticator=webroot against {{ certbot_webroot }}, which
+# flasheic-mcp.conf serves on :80. It is listed so this role reads that
+# authenticator every converge and would move the lineage off standalone if it
+# ever regresses; do not add it to certbot_dns_certs -- the Route53 user has no
+# say over _acme-challenge.flasheic.mcp.metabolomics.us.
 certbot_webroot_lineages:
+  - flasheic.mcp.metabolomics.us
   - grafana.metabolomics.us
   - masswiki.mcp.metabolomics.us
   - mcp.metabolomics.us

@@ -111,9 +111,17 @@ proxy to the `flasheic-mcp` container on `127.0.0.1:8181`). It was written on th
 deploy step, so it was live-only: with purge on, a `--tags nginx` converge would have deleted it and taken the
 public MCP endpoint offline. Captured verbatim, `sha256 dc85131cf1f735f68bae68d53b2f788a272212726b0f1de83aa51692c6e1d808`,
 matching the host byte for byte; repo == live again, so a converge is a no-op. It includes the shipped
-`conf.d/tls-common.inc` and needs no vault secret, but it does need its own Let's Encrypt certificate, and this
-repo has no certificate role -- renew that name wherever the other whiteale names are renewed, or the vhost
-starts failing at cert expiry. Check with
+`conf.d/tls-common.inc` and needs no vault secret.
+
+Its certificate is the `certbot` role's business, not a gap: the lineage renews with `authenticator = webroot`
+against `/var/lib/letsencrypt`, which this vhost serves at `/.well-known/acme-challenge/` on `:80`, the renewal
+deploy hook touches `/var/lib/certbot/reload/nginx.stamp`, and the root `certbot-nginx-reload.path` unit answers
+that stamp with `nginx -t` then a reload. Rehearsal on 2026-11-09
+(`sudo -u certbot /usr/local/sbin/certbot-apptainer renew --cert-name flasheic.mcp.metabolomics.us --dry-run`)
+reported all simulated renewals succeeded. What WAS missing was inventory -- the lineage appeared in neither
+`certbot_dns_certs` nor `certbot_webroot_lineages`, so no converge ever looked at it. It is listed in
+`certbot_webroot_lineages` now; keep it out of `certbot_dns_certs`, because the Route53 key is scoped to
+`_acme-challenge.{flasheic,flasheic-onprem,mcp,ci,denoise}` and cannot answer for this name. Check with
 `ssh whiteale 'cd /etc/nginx/conf.d && sha256sum *.conf *.inc | sort -k2'` against
 `sha256sum ansible/roles/nginx/files/conf.d/* | sort -k2`, and keep the two lists the same set before turning
 purge on against a new host.
