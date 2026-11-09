@@ -18,6 +18,19 @@ nginx_packages: [nginx]
 # it on before that would have deleted four production vhosts.
 nginx_conf_d_purge: true
 
+# Names (basenames only) of live conf.d files this role does not ship that
+# purge is allowed to delete. Empty by default, and the default matters:
+#
+# On 2026-11-08 the head's converge tree (/root/cluster) was found to be 39
+# files behind origin/main -- no conf.d/denoise-mcp.conf, no conf.d/denoise.conf,
+# no denoise_deploy role. Purge asked what that tree does not ship answers "ten
+# live vhosts": denoise, denoise-mcp, flasheic-mcp, s3, artifacts, peakaboo,
+# inferweave-benchmark, llm-mirror and both bench-*-zones. Converging from a
+# stale checkout is an ordinary thing to do; taking down ten sites should not be
+# the consequence. So roles/nginx/files/conf-d-purge-plan.py reports those files
+# and the role refuses, listing them, until someone names them here one by one.
+nginx_conf_d_purge_allow: []
+
 # Bearer token hive's Prometheus presents on /hive-remote-write (grafana vhost).
 # The same value goes in $L/monitoring/secrets/remote-write-token on hive.
 nginx_hive_remote_write_token: "{{ vault_hive_remote_write_token | default('') }}"
