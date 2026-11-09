@@ -69,6 +69,21 @@ echo "$gout" | grep -q "^commit=$want$" \
   && echo "  ok: reports the real HEAD over .cluster-rev" || { echo "  FAIL: git HEAD not preferred"; fail=1; }
 echo "$gout" | grep -q '^origin=git$' \
   && echo "  ok: names the provenance source as git" || { echo "  FAIL: origin not 'git'"; fail=1; }
+
+# The production shape after a handoff: an rsync delivery copies .git along, so the tree has history
+# AND a stamp. History answers "which commit"; only the stamp answers "how did it arrive", so
+# origin=git must not be reported as mode=git.
+printf 'commit=deadbeefcafe\nbranch=main\nmode=rsync\ndelivered=2026-11-01T00:00:00Z\nsource=workstation\n' \
+  > "$git_tree/.cluster-rev"
+g2out=$(bash "$P" "$git_tree")
+echo "$g2out" | grep -q "^commit=$want$" \
+  && echo "  ok: git HEAD still wins over a stale stamp" || { echo "  FAIL: stale stamp beat git HEAD"; fail=1; }
+echo "$g2out" | grep -q '^origin=git$' \
+  && echo "  ok: origin stays git when both sources exist" || { echo "  FAIL: origin lost when stamped"; fail=1; }
+echo "$g2out" | grep -q '^mode=rsync$' \
+  && echo "  ok: mode read from the stamp, not inferred from origin" || { echo "  FAIL: mode inferred as git"; fail=1; }
+echo "$g2out" | grep -q '^source=workstation$' \
+  && echo "  ok: delivering host read from the stamp" || { echo "  FAIL: delivery source dropped"; fail=1; }
 rm -rf "$stamp_tree" "$none_tree" "$git_tree"
 
 ( cd "$ROOT/ansible" && ansible-playbook playbooks/bootstrap-head.yml --syntax-check >/dev/null 2>&1 ) \
