@@ -27,6 +27,13 @@
     mode: "0644"
   notify: Restart prometheus
 
+- name: Denoise MCP alert rules
+  ansible.builtin.copy:
+    src: denoise-mcp-alerts.yml
+    dest: /etc/prometheus/denoise-mcp-alerts.yml
+    mode: "0644"
+  notify: Restart prometheus
+
 - name: Prometheus scrape config
   ansible.builtin.template:
     src: prometheus.yml.j2

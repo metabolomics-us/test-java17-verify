@@ -1,0 +1,107 @@
+---
+# Denoise MCP probe: POSTs the two JSON-RPC calls that actually answer on
+# denoise.mcp.metabolomics.us (tools/list, tools/call service_info) and writes
+# node_exporter textfile metrics. A timer refreshes them.
+#
+# There is no /health route to scrape and no /metrics endpoint on the service:
+# a GET on the MCP endpoint 404s, and a GET with the right Accept header opens an
+# SSE stream that stays open. Monitoring has to ask the server to do something.
+# See roles/nginx/files/conf.d/denoise-mcp.conf and the impossible-mass-denoise
+# ops/deploy/README.md probe recipe.
+#
+# The endpoint is public and needs no credentials, so no env file and no vault
+# entry: the URL, tool set and optional fingerprint pin are all Ansible variables
+# baked into ExecStart.
+- name: Denoise MCP probe script
+  ansible.builtin.copy:
+    src: denoise-mcp-probe.py
+    dest: /usr/local/bin/denoise-mcp-probe.py
+    mode: "0755"
+
+# Created by roles/common with the textfile dir; repeated here (idempotent) so
+# this file does not depend on common having run first.
+- name: Group for the textfile-collector writers
+  ansible.builtin.group:
+    name: "{{ node_exporter_textfile_group }}"
+    system: true
+
+- name: Denoise MCP probe user
+  ansible.builtin.user:
+    name: denoise-mcp-probe
+    system: true
+    shell: /sbin/nologin
+    home: /nonexistent
+    create_home: false
+    groups: ["{{ node_exporter_textfile_group }}"]
+    append: true
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# Sticky textfile dir (roles/common): the writer must own the file it replaces.
+- name: Look for an existing denoise_mcp.prom
+  ansible.builtin.stat:
+    path: "{{ node_exporter_textfile_dir }}/denoise_mcp.prom"
+  register: denoise_prom_stat
+
+- name: Hand denoise_mcp.prom to its writer
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}/denoise_mcp.prom"
+    owner: denoise-mcp-probe
+    group: "{{ node_exporter_textfile_group }}"
+    mode: "0644"
+  when: denoise_prom_stat.stat.exists
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Drop a stale root-owned temp file the new user could not replace
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}/denoise_mcp.prom.tmp"
+    state: absent
+
+- name: Denoise MCP probe oneshot service
+  # ExecStart must stay one line; systemd's own backslash continuation would inject
+  # unwanted leading whitespace into the value (same trap noted in tasks/prometheus.yml).
+  # yamllint disable rule:line-length
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/denoise-mcp-probe.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Probe the Denoise MCP endpoint into node_exporter textfile metrics
+      After=network-online.target
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/bin/python3 /usr/local/bin/denoise-mcp-probe.py --probe --url {{ denoise_mcp_probe_url }} --timeout {{ denoise_mcp_probe_timeout }} --prom {{ node_exporter_textfile_dir }}/denoise_mcp.prom {% for tool in denoise_mcp_probe_expected_tools %}--expect-tool {{ tool }} {% endfor %}{% if denoise_mcp_probe_expected_fingerprint %}--expect-fingerprint {{ denoise_mcp_probe_expected_fingerprint }}{% endif %}
+      User=denoise-mcp-probe
+      Group=denoise-mcp-probe
+      SupplementaryGroups={{ node_exporter_textfile_group }}
+      UMask=0022
+      NoNewPrivileges=yes
+      CapabilityBoundingSet=
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      PrivateDevices=yes
+      RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+      ReadWritePaths={{ node_exporter_textfile_dir }}
+  notify: Reload systemd daemon
+  # yamllint enable rule:line-length
+
+- name: Denoise MCP probe timer (every {{ denoise_mcp_probe_interval }})
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/denoise-mcp-probe.timer
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Refresh Denoise MCP endpoint metrics
+      [Timer]
+      OnBootSec=1min
+      OnUnitActiveSec={{ denoise_mcp_probe_interval }}
+      [Install]
+      WantedBy=timers.target
+  notify: Reload systemd daemon
+
+- name: Enable Denoise MCP probe timer
+  ansible.builtin.systemd:
+    name: denoise-mcp-probe.timer
+    enabled: true
+    state: started
+    daemon_reload: true

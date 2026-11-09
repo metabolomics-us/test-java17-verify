@@ -21,3 +21,8 @@
 - name: Mikrotik_inventory
   ansible.builtin.import_tasks: mikrotik_inventory.yml
   tags: [mikrotik_inventory]
+# The Denoise MCP endpoint has no /health route and no /metrics of its own, so its
+# liveness is measured by POSTing the two JSON-RPC calls that do answer.
+- name: Denoise_mcp_probe
+  ansible.builtin.import_tasks: denoise_mcp_probe.yml
+  tags: [denoise_mcp_probe]

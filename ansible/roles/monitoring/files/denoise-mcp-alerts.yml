@@ -1,0 +1,50 @@
+groups:
+  - name: denoise-mcp
+    interval: 1m
+    rules:
+      # Produced by /usr/local/bin/denoise-mcp-probe.py through node_exporter's
+      # textfile collector (roles/monitoring/tasks/denoise_mcp_probe.yml). The MCP
+      # endpoint has no /health route and exposes no /metrics, so these come from
+      # POSTing tools/list and tools/call service_info -- the two calls that answer.
+      - alert: DenoiseMcpDown
+        expr: denoise_mcp_up == 0
+        for: 10m
+        labels: {severity: critical, service: denoise}
+        annotations:
+          summary: Denoise MCP endpoint is not serving its tools
+          description: >-
+            tools/list has failed, or the endpoint did not answer, for 10m on {{ $labels.instance }}.
+            Re-run the probe by hand to see why: systemctl cat denoise-mcp-probe.service prints the
+            exact ExecStart, journalctl -u denoise-mcp-probe.service shows the last timer runs, and
+            the service behind the hostname is denoise-mcp.service on the node serving it.
+      - alert: DenoiseMcpServiceInfoDown
+        expr: denoise_mcp_service_info_up == 0
+        for: 15m
+        labels: {severity: warning, service: denoise}
+        annotations:
+          summary: Denoise MCP answers tools/list but not service_info
+          description: >-
+            The endpoint still advertises its tools, so it is up, but tools/call service_info has
+            not returned structuredContent for 15m. A tool-level regression rather than an outage;
+            see ops/deploy/smoke.json in impossible-mass-denoise for the response contract.
+      - alert: DenoiseMcpFingerprintUnexpected
+        expr: denoise_mcp_fingerprint_matches == 0
+        for: 30m
+        labels: {severity: warning, service: denoise}
+        annotations:
+          summary: Denoise MCP is serving a build nobody pinned
+          description: >-
+            service_info reports a fingerprint other than denoise_mcp_probe_expected_fingerprint.
+            Either a release moved and the pin was not updated, or something other than the
+            deployed service is answering on this hostname. Only fires when a pin is configured.
+      - alert: DenoiseMcpProbeNotRunning
+        expr: absent(denoise_mcp_up)
+        for: 30m
+        labels: {severity: warning, service: denoise}
+        annotations:
+          summary: No Denoise MCP probe metrics at all
+          description: >-
+            denoise_mcp_* has been absent for 30m, which means the probe timer is not running or
+            node_exporter is not reading the textfile directory -- a dead monitor, which is not the
+            same as a down endpoint and would otherwise go unnoticed.
+            systemctl list-timers denoise-mcp-probe.timer
