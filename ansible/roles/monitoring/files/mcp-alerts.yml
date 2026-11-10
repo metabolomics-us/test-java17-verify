@@ -2,7 +2,7 @@ groups:
   - name: mcp
     rules:
       # Only deployed (and only listed in rule_files) when mcp_job_enabled. The MCP job
-      # has a walltime and no automatic renewal, so a missed weekly rollout shows up
+      # has a walltime and no automatic renewal, so a missed renewal rollout (docs/runbooks/mcp-slurm-deploy.md, "The job") shows up
       # here as every scrape target down at once. The standby slot is normally down,
       # so alert on the SUM over slots, never on a single target.
       - alert: McpDown

@@ -13,7 +13,16 @@
 #   active_slot       slot name currently primary in the upstream
 #   job.<slot>        Slurm job id of that slot's job
 #   sif.<slot>        SIF that slot's job runs
+#   sbatch.<slot>     sha256 of the sbatch script that slot's job was submitted from
 #   previous_sif      SIF the previous active slot ran (rollback.yml uses it)
+#
+# A rollout also RENEWS the job: the job has a walltime (mcp_walltime) and nothing
+# else restarts it. A re-run is therefore a no-op only while ALL of these hold: the
+# active job is RUNNING, runs the requested SIF, answers /healthz, has more than
+# mcp_rollout_min_remaining seconds of walltime left, and was submitted from the
+# sbatch script that is on disk now. Anything else, or -e mcp_rollout_force=true,
+# starts a fresh job in the idle slot (so a schedule shorter than
+# mcp_rollout_min_remaining keeps the job alive indefinitely).
 
 - name: Rollout needs the job enabled and a resolved image
   ansible.builtin.assert:
@@ -31,7 +40,8 @@
   ansible.builtin.command:
     argv: [cat, "{{ mcp_state_dir }}/{{ item }}"]
   loop: [active_slot, previous_sif, "job.{{ mcp_slots[0].name }}", "job.{{ mcp_slots[1].name }}",
-         "sif.{{ mcp_slots[0].name }}", "sif.{{ mcp_slots[1].name }}"]
+         "sif.{{ mcp_slots[0].name }}", "sif.{{ mcp_slots[1].name }}",
+         "sbatch.{{ mcp_slots[0].name }}", "sbatch.{{ mcp_slots[1].name }}"]
   register: mcp_state_raw
   changed_when: false
   failed_when: false
@@ -49,14 +59,35 @@
     mcp_target: >-
       {{ (mcp_slots | rejectattr('name', 'eq', mcp_state['active_slot']) | list | first) }}
 
-- name: State of the active job
+# Only "the job id is no longer known to Slurm" is an expected failure here (it
+# finished and aged out); any other squeue error aborts the rollout.
+- name: State and remaining walltime of the active job
   ansible.builtin.command:
-    argv: [squeue, -h, -j, "{{ mcp_state['job.' ~ mcp_active.name] }}", -o, "%T"]
+    argv: [squeue, -h, -j, "{{ mcp_state['job.' ~ mcp_active.name] }}", -o, "%T %L"]
   register: mcp_active_job
   changed_when: false
-  failed_when: false
+  failed_when: mcp_active_job.rc != 0 and 'Invalid job id' not in mcp_active_job.stderr
   check_mode: false
   when: mcp_active | length > 0 and (mcp_state['job.' ~ mcp_active.name] | length > 0)
+
+# squeue %L is [D-][HH:]MM:SS, or UNLIMITED. Anything else is not a time: -1, which
+# never counts as "enough walltime left", so the job is replaced.
+- name: Parse the active job's state and remaining walltime
+  ansible.builtin.set_fact:
+    mcp_active_state: "{{ (mcp_active_job.stdout | default('') | trim).split()[0:1] | join('') }}"
+    mcp_active_left_raw: "{{ (mcp_active_job.stdout | default('') | trim).split()[1:2] | join('') }}"
+
+- name: Remaining walltime in seconds
+  ansible.builtin.set_fact:
+    mcp_active_left_s: >-
+      {%- set t = mcp_active_left_raw -%}
+      {%- if t == 'UNLIMITED' -%}999999999
+      {%- elif t is match('^([0-9]+-)?([0-9]+:)?[0-9]+:[0-9]+$') -%}
+      {%- set dh = t.split('-') -%}
+      {%- set days = (dh[0] | int) if dh | length == 2 else 0 -%}
+      {%- set hms = ([0, 0, 0] + (dh[-1].split(':') | map('int') | list))[-3:] -%}
+      {{ days * 86400 + hms[0] * 3600 + hms[1] * 60 + hms[2] }}
+      {%- else -%}-1{%- endif -%}
 
 - name: Is the active slot healthy
   ansible.builtin.uri:
@@ -67,17 +98,51 @@
   check_mode: false
   when: mcp_active | length > 0
 
-- name: Nothing to do if the active job already runs this image and is healthy
+# The sbatch scripts as they are on disk now (the converge renders them).
+- name: Checksums of the slot sbatch scripts
+  ansible.builtin.stat:
+    path: "{{ mcp_slurm_dir }}/mcp-{{ item.name }}.sbatch"
+    checksum_algorithm: sha256
+  loop: "{{ mcp_slots }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: mcp_sbatch_stat
+  check_mode: false
+
+- name: Index the sbatch checksums by slot
   ansible.builtin.set_fact:
-    mcp_rollout_noop: >-
-      {{ mcp_active | length > 0
-         and (mcp_active_job.stdout | default('') | trim) == 'RUNNING'
-         and mcp_state['sif.' ~ mcp_active.name] == mcp_rollout_sif
-         and (mcp_active_health.status | default(0)) == 200 }}
+    mcp_sbatch_sum: "{{ dict(mcp_sbatch_stat.results | map(attribute='item.name') | zip(mcp_sbatch_stat.results | map(attribute='stat.checksum') | map('default', ''))) }}"
+
+- name: Why the active job cannot simply be kept
+  ansible.builtin.set_fact:
+    mcp_rollout_reasons: >-
+      {{ ([] if not (mcp_rollout_force | bool) else ['mcp_rollout_force is set'])
+         + ([] if mcp_active | length > 0 else ['no active slot'])
+         + ([] if mcp_active | length == 0 or mcp_active_state == 'RUNNING'
+              else ['active job is ' ~ (mcp_active_state or 'gone')])
+         + ([] if mcp_active | length == 0 or mcp_state['sif.' ~ mcp_active.name] == mcp_rollout_sif
+              else ['image changes from ' ~ mcp_state['sif.' ~ mcp_active.name]])
+         + ([] if mcp_active | length == 0 or (mcp_active_health.status | default(0)) == 200
+              else ['active slot does not answer /healthz'])
+         + ([] if mcp_active | length == 0 or (mcp_active_left_s | int) > (mcp_rollout_min_remaining | int)
+              else ['remaining walltime ' ~ mcp_active_left_s ~ 's is not above ' ~ mcp_rollout_min_remaining ~ 's (the job is renewed)'])
+         + ([] if mcp_active | length == 0 or mcp_state['sbatch.' ~ mcp_active.name] == mcp_sbatch_sum[mcp_active.name]
+              else ['the sbatch script changed since the job was submitted']) }}
+
+- name: Nothing to do only if the active job is running, current, healthy and young enough
+  ansible.builtin.set_fact:
+    mcp_rollout_noop: "{{ mcp_rollout_reasons | length == 0 }}"
+
+- name: Rolling out because
+  ansible.builtin.debug:
+    msg: "{{ mcp_rollout_reasons }}"
+  when: not (mcp_rollout_noop | bool)
 
 - name: Already deployed
   ansible.builtin.debug:
-    msg: "{{ mcp_rollout_sif }} already runs healthy in slot {{ mcp_active.name }}; nothing to do."
+    msg: >-
+      {{ mcp_rollout_sif }} already runs healthy in slot {{ mcp_active.name }} with
+      {{ mcp_active_left_s }}s of walltime left (renewed below {{ mcp_rollout_min_remaining }}s); nothing to do.
   when: mcp_rollout_noop | bool
 
 - name: Plan (check mode)
@@ -215,6 +280,7 @@
       loop:
         - { name: "job.{{ mcp_target.name }}", value: "{{ mcp_new_job.stdout | trim }}" }
         - { name: "sif.{{ mcp_target.name }}", value: "{{ mcp_rollout_sif }}" }
+        - { name: "sbatch.{{ mcp_target.name }}", value: "{{ mcp_sbatch_sum[mcp_target.name] }}" }
         - name: previous_sif
           value: >-
             {{ mcp_state['sif.' ~ mcp_active.name]

@@ -30,7 +30,7 @@ client --443--> nginx (head, kvm-node-12) --/healthz served by nginx itself
 Two fixed **slots** (`mcp_slots`), each pinned to one node and one port. Slots make the
 upstream, the node firewall rule and the Prometheus targets static and known in
 advance. A rollout starts the job in the idle slot, swaps nginx, cancels the old job
-(overlap start, so there is never a gap).
+(overlap start: the new job is healthy before nginx moves).
 
 | Piece | Where |
 |---|---|
@@ -61,6 +61,8 @@ Defaults are in `roles/mcp/defaults/main.yml`; the three shared switches are in
 | `mcp_sif_sha256` | empty | optional pin of the SIF itself (see below) |
 | `mcp_oci_ref` | empty | `pull` mode: `registry/repo@sha256:...` |
 | `mcp_partition`, `mcp_cpus`, `mcp_mem`, `mcp_walltime` | `compute`, `2`, `4G`, `7-00:00:00` | job size; **guessed** |
+| `mcp_rollout_min_remaining` | `259200` | seconds of walltime left below which a rollout renews the job instead of being a no-op |
+| `mcp_rollout_force` | `false` | renew even when the active job would be kept |
 | `mcp_signal_lead` | `120` | seconds before walltime the batch shell gets SIGTERM |
 | `mcp_health_retries` / `mcp_health_delay` | `60` / `5` | health wait (5 min) |
 | `mcp_slurm_account` | empty | `--account`, if the cluster needs one |
@@ -112,14 +114,20 @@ to the server and the script waits for it, within Slurm's KillWait. `--requeue` 
 re-runs after node failure/preemption; a crash (non-zero exit) is **not** retried, so
 watch `up{job="mcp"}`.
 
-Walltime is a week on purpose: **a rollout is required at least weekly** (or on every
-release). Nothing renews the job: when its walltime ends Slurm kills it, and the pair is
-passive, i.e. the standby slot is normally *down* (it only exists during a rollout), so the
-`backup` upstream entry points at nothing and the service is simply gone until someone
-runs `mcp-rollout.yml`. No timer is installed on purpose. The only safety net is the
-Prometheus alert `McpDown` (`sum(up{job="mcp"}) == 0` for 2 m, critical;
-`roles/monitoring/files/mcp-alerts.yml`, installed only while `mcp_job_enabled`). Put a
-weekly rollout on someone's calendar.
+Walltime is a week on purpose, and **nothing renews the job except a rollout**: when the
+walltime ends Slurm kills it, and the pair is passive, i.e. the standby slot is normally
+*down* (it only exists during a rollout), so the service is simply gone until someone runs
+`mcp-rollout.yml`. A rollout is therefore also the renewal: re-running it with the same
+image is a **no-op only while** the active job is `RUNNING`, runs that SIF, answers
+`/healthz`, has more than `mcp_rollout_min_remaining` (default 3 days) of walltime left
+(`squeue -o %L`) **and** was submitted from the sbatch script that is on disk now (its
+sha256 is recorded in `state/sbatch.<slot>`). Otherwise it starts a fresh job in the idle
+slot, so **run `mcp-rollout.yml` at least every 2 days** (cron or calendar; shorter than
+`mcp_rollout_min_remaining`): each run is a cheap no-op until the job is in its last 3 days,
+then it renews it. `-e mcp_rollout_force=true` renews regardless. No timer is installed on
+purpose. The only safety net is the Prometheus alert `McpDown` (`sum(up{job="mcp"}) == 0`
+for 2 m, critical; `roles/monitoring/files/mcp-alerts.yml`, installed only while
+`mcp_job_enabled`).
 
 ## Node firewall
 
@@ -155,8 +163,9 @@ Any failure before step 4 cancels the new job, restores the exact previous
 `upstream.inc.pre-rollout`) and leaves the old job alone. A job that reaches a terminal
 state while the play waits for `RUNNING` fails the rollout at once. A failure *after* the switch does not cancel anything (the new
 job is live); the play says so and the state files must be reconciled by hand
-(`squeue -u mcp`, compare with `active_slot`). Re-running with the same image while the
-active job is RUNNING and healthy is a no-op. `--check` changes nothing.
+(`squeue -u mcp`, compare with `active_slot`). Re-running is a no-op only while the active job is RUNNING, healthy, on the same image,
+has more than `mcp_rollout_min_remaining` walltime left and its sbatch script is unchanged
+(see "The job"); the play prints why it is rolling out otherwise. `--check` changes nothing.
 
 ## Rollback
 
