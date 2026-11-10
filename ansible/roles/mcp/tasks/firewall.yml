@@ -8,7 +8,7 @@
 #
 # Nodes are stateless Warewulf nodes: this is runtime+permanent state on the node
 # and does not survive a reimage or reboot, so every rollout/rollback re-asserts it
-# on the target node before submitting (tasks/rollout.yml); playbooks/mcp.yml does it
+# on the target node before submitting (tasks/rollout-run.yml); playbooks/mcp.yml does it
 # for both nodes
 # (docs/runbooks/mcp-slurm-deploy.md, "Node firewall").
 

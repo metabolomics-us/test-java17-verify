@@ -202,6 +202,13 @@ job is live); the play says so and the state files must be reconciled by hand
 has more than `mcp_rollout_min_remaining` walltime left and its sbatch script is unchanged
 (see "The job"); the play prints why it is rolling out otherwise. `--check` changes nothing.
 
+**One at a time.** A rollout or rollback holds `state/lock` (an atomic `mkdir` with a
+`holder` file) for the whole play and releases it on success and on failure. A second run
+fails at once, naming the holder; it never waits and never takes over. If a run was killed
+(`kill -9`, lost connection) the lock stays: confirm with `squeue -u mcp` and `pgrep -f
+ansible-playbook` that nothing is running, then `sudo -u mcp rm -r <mcp_state_dir>/lock`.
+`--check` takes no lock but fails if one is held.
+
 **Which slot is active** is derived, not trusted from one file. The rollout reads
 `state/active_slot`, the primary (non-`backup`) server in `upstream.inc` and
 `squeue -u mcp`, and refuses to run unless they agree: the state names a slot, nginx's

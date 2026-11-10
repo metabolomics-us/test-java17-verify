@@ -1,6 +1,6 @@
 # {{ ansible_managed }}
 # Included by conf.d/mcp.conf. Rewritten by the mcp rollout/rollback
-# (roles/mcp/tasks/rollout.yml). Lists ONLY slots that have a live job: during an
+# (roles/mcp/tasks/rollout-run.yml). Lists ONLY slots that have a live job: during an
 # overlap the outgoing slot is `backup`, afterwards it is removed, so a cancelled
 # slot's node:port never receives traffic or bearer tokens. Reachable from this host
 # only: the nodes' firewall admits {{ head_ip }} and nothing else.

@@ -1,0 +1,61 @@
+---
+# Rollback = an overlap-start rollout of the SIF the previous active slot ran.
+# The old job was cancelled at the last rollout's end (that is what keeps one job
+# on the nodes), so "restore the previous job" means start it again from the same
+# pinned SIF, health-check it, switch nginx back, cancel the bad one. The previous
+# SIF is still on the shared filesystem and still digest-verified by the sbatch.
+# -e mcp_rollback_sif=<SIF> names an image explicitly instead.
+
+- name: Read the previous and the active SIF
+  ansible.builtin.command:
+    argv: [cat, "{{ mcp_state_dir }}/{{ item }}"]
+  loop: [previous_sif, active_slot]
+  register: mcp_rb_raw
+  changed_when: false
+  failed_when: mcp_rb_raw.rc != 0 and 'No such file' not in mcp_rb_raw.stderr
+  check_mode: false
+
+- name: Active slot's SIF
+  ansible.builtin.command:
+    argv: [cat, "{{ mcp_state_dir }}/sif.{{ mcp_rb_raw.results[1].stdout | trim }}"]
+  register: mcp_rb_active_sif
+  changed_when: false
+  failed_when: mcp_rb_active_sif.rc != 0 and 'No such file' not in mcp_rb_active_sif.stderr
+  check_mode: false
+  when: (mcp_rb_raw.results[1].stdout | trim) | length > 0
+
+- name: Work out the image to go back to
+  ansible.builtin.set_fact:
+    mcp_rb_target: "{{ mcp_rollback_sif | default(mcp_rb_raw.results[0].stdout | trim) }}"
+    mcp_rb_current: "{{ mcp_rb_active_sif.stdout | default('') | trim }}"
+
+- name: There must be a usable image to go back to
+  ansible.builtin.assert:
+    that:
+      - mcp_rb_target is match('^/[^,\\s]+\\.sif$')
+      - mcp_rb_target != mcp_rb_current
+    fail_msg: >-
+      No usable image to go back to: {{ mcp_state_dir }}/previous_sif is missing or
+      empty, or the image equals the one already active ({{ mcp_rb_current | default('none') }}).
+      Name another image with -e mcp_rollback_sif=<absolute path to a SIF, no commas
+      or spaces>.
+    quiet: true
+
+- name: Is the image still there
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: ["{{ mcp_rb_target }}", "{{ mcp_rb_target }}.sha256"]
+  register: mcp_rb_files
+
+- name: The image and its digest sidecar must exist
+  ansible.builtin.assert:
+    that: mcp_rb_files.results | map(attribute='stat.exists') | min
+    fail_msg: >-
+      {{ mcp_rb_target }} or its .sha256 sidecar is gone from the shared filesystem;
+      rebuild it (playbooks/mcp.yml with mcp_source_commit pinned) instead of rolling back.
+    quiet: true
+
+- name: Roll back to the previous image
+  ansible.builtin.include_tasks: rollout-run.yml
+  vars:
+    mcp_rollout_sif: "{{ mcp_rb_target }}"

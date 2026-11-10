@@ -1,7 +1,7 @@
 #!/bin/bash
 # {{ ansible_managed }}
 # MCP server, slot "{{ mcp_slot.name }}" ({{ mcp_slot.node }}:{{ mcp_slot.port }}).
-# Submitted by the mcp rollout (tasks/rollout.yml); never edit on the head.
+# Submitted by the mcp rollout (tasks/rollout-run.yml); never edit on the head.
 #SBATCH --job-name=mcp-{{ mcp_slot.name }}
 #SBATCH --partition={{ mcp_partition }}
 #SBATCH --nodelist={{ mcp_slot.node }}

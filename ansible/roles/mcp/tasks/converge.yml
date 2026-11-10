@@ -1,7 +1,7 @@
 ---
 # Converge the MCP job's static surroundings: account, directories, the secrets
 # file's owner/mode, the image, the per-slot sbatch scripts. It does NOT start,
-# move or stop a job -- that is the rollout (tasks/rollout.yml), run on purpose
+# move or stop a job -- that is the rollout (tasks/rollout-run.yml), run on purpose
 # by playbooks/mcp-rollout.yml. Included from main.yml only when mcp_job_enabled.
 
 - name: mcp group
