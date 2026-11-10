@@ -75,6 +75,12 @@
         group: "{{ mcp_group }}"
         mode: "0600"
 
+    # A .partial left by an interrupted build would make apptainer refuse or reuse it.
+    - name: Remove a stale partial build
+      ansible.builtin.file:
+        path: "{{ mcp_sif }}.partial"
+        state: absent
+
     # Build under a temporary name and publish by rename, so no half-built SIF
     # ever has the name an sbatch will run.
     - name: Build the SIF
@@ -90,12 +96,15 @@
         path: "{{ mcp_sif }}.partial"
         checksum_algorithm: sha256
       register: mcp_built
+      when: not ansible_check_mode
 
+    # Nothing was built in --check, so there is nothing to compare or publish.
     - name: A pinned SIF digest must match
       ansible.builtin.assert:
         that: mcp_sif_sha256 == '' or mcp_built.stat.checksum == mcp_sif_sha256
         fail_msg: "Built SIF is {{ mcp_built.stat.checksum }}, pinned {{ mcp_sif_sha256 }}; not publishing it."
         quiet: true
+      when: not ansible_check_mode
 
     - name: Publish the SIF
       ansible.builtin.command:
@@ -103,6 +112,7 @@
       become: true
       become_user: "{{ mcp_user }}"
       changed_when: true
+      when: not ansible_check_mode
 
     - name: Remove the build tree
       ansible.builtin.file:
@@ -132,11 +142,33 @@
     quiet: true
   when: mcp_sif_final.stat.exists
 
-- name: Record the SIF digest
+# Written ONCE, when absent (force: false), and never re-blessed: a SIF that
+# changed after its sidecar was written must fail, not get a fresh digest. The
+# sidecar, not this run's stat, is what the sbatch trusts.
+- name: Record the SIF digest (only if no sidecar exists)
   ansible.builtin.copy:
     dest: "{{ mcp_sif }}.sha256"
     content: "{{ mcp_sif_final.stat.checksum }}  {{ mcp_sif | basename }}\n"
     owner: "{{ mcp_user }}"
     group: "{{ mcp_group }}"
     mode: "0644"
+    force: false
   when: mcp_sif_final.stat.exists
+
+- name: Read the SIF digest sidecar
+  ansible.builtin.command:
+    argv: [cat, "{{ mcp_sif }}.sha256"]
+  register: mcp_sidecar
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: The SIF must match its recorded digest
+  ansible.builtin.assert:
+    that: (mcp_sidecar.stdout.split() | first | default('')) == mcp_sif_final.stat.checksum
+    fail_msg: >-
+      {{ mcp_sif }} ({{ mcp_sif_final.stat.checksum }}) does not match its sidecar
+      {{ mcp_sif }}.sha256 ({{ mcp_sidecar.stdout | default('') | trim }}). The SIF changed
+      after it was recorded. Investigate; do not delete the sidecar to make this pass.
+    quiet: true
+  when: mcp_sif_final.stat.exists and mcp_sidecar.rc == 0

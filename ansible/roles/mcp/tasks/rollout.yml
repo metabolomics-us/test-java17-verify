@@ -20,16 +20,17 @@
     that:
       - mcp_job_enabled | bool
       - mcp_slots | length == 2
-      - mcp_rollout_sif | length > 0
+      - mcp_rollout_sif is match('^/[^,\\s]+\\.sif$')
     fail_msg: >-
       Set mcp_job_enabled=true and mcp_slots (two entries); mcp_rollout_sif is the
-      SIF to run (the image tasks set it; rollback.yml takes it from state).
+      absolute path of the SIF to run (no commas or spaces; the image tasks set it,
+      rollback.yml takes it from state).
     quiet: true
 
 - name: Read rollout state
   ansible.builtin.command:
     argv: [cat, "{{ mcp_state_dir }}/{{ item }}"]
-  loop: [active_slot, "job.{{ mcp_slots[0].name }}", "job.{{ mcp_slots[1].name }}",
+  loop: [active_slot, previous_sif, "job.{{ mcp_slots[0].name }}", "job.{{ mcp_slots[1].name }}",
          "sif.{{ mcp_slots[0].name }}", "sif.{{ mcp_slots[1].name }}"]
   register: mcp_state_raw
   changed_when: false
@@ -92,12 +93,34 @@
   when: not ansible_check_mode and not (mcp_rollout_noop | bool)
   block:
     # A leftover job in the target slot (an earlier failed rollout) is replaced.
+    # scancel exits 0 when nothing matches; then wait until the slot is really
+    # empty, so the new job cannot land beside a dying one on the same port.
     - name: Cancel anything still in the target slot
       ansible.builtin.command:
         argv: [scancel, --name, "mcp-{{ mcp_target.name }}", --user, "{{ mcp_user }}"]
       become: true
       become_user: "{{ mcp_user }}"
       changed_when: false
+
+    - name: Wait until the target slot has no job
+      ansible.builtin.command:
+        argv: [squeue, -h, --name, "mcp-{{ mcp_target.name }}", --user, "{{ mcp_user }}", -o, "%i"]
+      register: mcp_target_left
+      until: mcp_target_left.stdout | trim == ''
+      retries: 24
+      delay: 5
+      changed_when: false
+
+    # Backup of whatever serves traffic now (the loopback seed on a first
+    # rollout), so a failure can always put it back, active slot or not.
+    - name: Keep the current upstream
+      ansible.builtin.copy:
+        src: /etc/nginx/mcp/upstream.inc
+        dest: /etc/nginx/mcp/upstream.inc.pre-rollout
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0644"
 
     - name: Submit the new job
       ansible.builtin.command:
@@ -108,14 +131,27 @@
       register: mcp_new_job
       changed_when: true
 
+    # A job that ends (bad image, missing key, exit 77/78) leaves the queue or
+    # reaches a terminal state: stop waiting at once instead of timing out.
     - name: Wait for the job to run
       ansible.builtin.command:
         argv: [squeue, -h, -j, "{{ mcp_new_job.stdout | trim }}", -o, "%T"]
       register: mcp_new_state
-      until: mcp_new_state.stdout | trim == 'RUNNING'
+      until: >-
+        (mcp_new_state.stdout | trim) in
+        ['RUNNING', '', 'FAILED', 'CANCELLED', 'TIMEOUT', 'NODE_FAIL', 'COMPLETED', 'BOOT_FAIL', 'OUT_OF_MEMORY', 'DEADLINE']
       retries: "{{ mcp_health_retries }}"
       delay: "{{ mcp_health_delay }}"
       changed_when: false
+
+    - name: The job must be running
+      ansible.builtin.assert:
+        that: mcp_new_state.stdout | trim == 'RUNNING'
+        fail_msg: >-
+          Job {{ mcp_new_job.stdout | trim }} is {{ mcp_new_state.stdout | trim | default('gone', true) }}
+          instead of RUNNING (see the log under {{ mcp_log_dir }}; exit 77 = image digest,
+          78 = secrets file).
+        quiet: true
 
     - name: Wait for /healthz on the new node:port
       ansible.builtin.uri:
@@ -127,6 +163,10 @@
       retries: "{{ mcp_health_retries }}"
       delay: "{{ mcp_health_delay }}"
 
+    # nginx -t is the validator: the include is only meaningful inside the whole
+    # configuration, so a temp-file `validate:` cannot check it. The file is
+    # written, tested, and restored by the rescue below if the test fails; it is
+    # not live until the reload.
     - name: Switch the nginx upstream to the new slot
       ansible.builtin.template:
         src: mcp-upstream.inc.j2
@@ -134,7 +174,6 @@
         owner: root
         group: root
         mode: "0644"
-        backup: true
       vars:
         mcp_upstream_active: "{{ mcp_target.name }}"
       register: mcp_upstream_file
@@ -153,14 +192,8 @@
       ansible.builtin.set_fact:
         mcp_switched: true
 
-    - name: Cancel the old job
-      ansible.builtin.command:
-        argv: [scancel, "{{ mcp_state['job.' ~ mcp_active.name] }}"]
-      become: true
-      become_user: "{{ mcp_user }}"
-      changed_when: true
-      when: mcp_active | length > 0 and (mcp_state['job.' ~ mcp_active.name] | length > 0)
-
+    # State BEFORE the cancel: if the cancel then fails, state already names the
+    # live slot. previous_sif only moves when the image actually changed.
     - name: Record the new state
       ansible.builtin.copy:
         dest: "{{ mcp_state_dir }}/{{ item.name }}"
@@ -171,27 +204,43 @@
       loop:
         - { name: "job.{{ mcp_target.name }}", value: "{{ mcp_new_job.stdout | trim }}" }
         - { name: "sif.{{ mcp_target.name }}", value: "{{ mcp_rollout_sif }}" }
-        - { name: previous_sif, value: "{{ mcp_state['sif.' ~ mcp_active.name] if mcp_active | length > 0 else '' }}" }
+        - name: previous_sif
+          value: >-
+            {{ mcp_state['sif.' ~ mcp_active.name]
+               if (mcp_active | length > 0 and mcp_state['sif.' ~ mcp_active.name] != mcp_rollout_sif)
+               else mcp_state['previous_sif'] }}
         - { name: active_slot, value: "{{ mcp_target.name }}" }
       loop_control:
         label: "{{ item.name }}"
 
+    # Tolerant: the old job may already be gone (finished, or cancelled by hand), and
+    # scancel then exits non-zero. Traffic is already on the new slot either way.
+    - name: Cancel the old job
+      ansible.builtin.command:
+        argv: [scancel, "{{ mcp_state['job.' ~ mcp_active.name] }}"]
+      become: true
+      become_user: "{{ mcp_user }}"
+      register: mcp_old_cancel
+      changed_when: mcp_old_cancel.rc == 0
+      failed_when: false
+      when: mcp_active | length > 0 and (mcp_state['job.' ~ mcp_active.name] | length > 0)
+
   rescue:
-    # Before the switch: put the old upstream back (a no-op if it was never
-    # touched) and drop the new job. After the switch the new job is the live one
-    # and must NOT be cancelled: just fail loudly and let the operator reconcile
-    # (docs/mcp-slurm-deploy.md, "Rollout failed late").
+    # Before the switch: put back the exact upstream that was serving (a no-op if it
+    # was never touched), reload only if that changed it, and drop the new job. After
+    # the switch the new job is live and must NOT be cancelled: fail loudly and let
+    # the operator reconcile (docs/runbooks/mcp-slurm-deploy.md, "Rollout failed late").
     - name: Put the previous upstream back
-      ansible.builtin.template:
-        src: mcp-upstream.inc.j2
+      ansible.builtin.copy:
+        src: /etc/nginx/mcp/upstream.inc.pre-rollout
         dest: /etc/nginx/mcp/upstream.inc
+        remote_src: true
         owner: root
         group: root
         mode: "0644"
-      vars:
-        mcp_upstream_active: "{{ mcp_active.name | default(mcp_target.name) }}"
-      when: mcp_active | length > 0 and not (mcp_switched | default(false))
       register: mcp_upstream_restored
+      failed_when: false
+      when: not (mcp_switched | default(false))
 
     - name: Reload nginx if the upstream was put back
       ansible.builtin.systemd:
@@ -205,6 +254,7 @@
       become: true
       become_user: "{{ mcp_user }}"
       changed_when: true
+      failed_when: false
       when: not (mcp_switched | default(false))
 
     - name: Rollout failed, report which state was left

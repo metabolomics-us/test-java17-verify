@@ -4,7 +4,7 @@
 # prometheus scrapes from -- and rejects everyone else. The zone the node's NIC
 # sits in may be 'trusted' (the compute image's default), where an unlisted port
 # is OPEN, so an explicit lower-priority reject is needed, not just an allow.
-# firewalld evaluates lower priority values first: allow (-10) beats reject (0).
+# Needs firewalld >= 0.9 for rich-rule priorities. firewalld evaluates lower priority values first: allow (-10) beats reject (0).
 #
 # Nodes are stateless Warewulf nodes: this is runtime+permanent state on the node
 # and does not survive a reimage; re-run playbooks/mcp.yml after a node reboot
@@ -17,11 +17,39 @@
   failed_when: mcp_fw_active.stdout | trim != 'running'
   check_mode: false
 
+# The rich rules must go in the zone the fabric NIC is actually in: a rule in a
+# zone no interface is bound to is permanent-but-inert. The NIC is whichever one
+# routes to the head; an interface firewalld has no zone for (empty answer) falls
+# under the default zone.
+- name: Which interface reaches the head
+  ansible.builtin.command: ip -o route get {{ head_ip }}
+  register: mcp_fw_route
+  changed_when: false
+  check_mode: false
+
+- name: Zone of that interface (default zone if unbound)
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      nic="$(echo '{{ mcp_fw_route.stdout }}' | sed -n 's/.* dev \([^ ]*\).*/\1/p')"
+      z="$(firewall-cmd --get-zone-of-interface="$nic" 2>/dev/null)"
+      [ -n "$z" ] || z="$(firewall-cmd --get-default-zone)"
+      echo "$z"
+    executable: /bin/bash
+  register: mcp_fw_zone_raw
+  changed_when: false
+  check_mode: false
+
+- name: Zone for the rules
+  ansible.builtin.set_fact:
+    mcp_fw_zone: "{{ mcp_fw_zone_raw.stdout | trim }}"
+
 - name: Admit the nginx host to the job port
   ansible.posix.firewalld:
     rich_rule: >-
       rule priority="-10" family="ipv4" source address="{{ head_ip }}/32"
       port port="{{ item.port }}" protocol="tcp" accept
+    zone: "{{ mcp_fw_zone }}"
     permanent: true
     immediate: true
     state: enabled
@@ -34,6 +62,7 @@
     rich_rule: >-
       rule priority="0" family="ipv4"
       port port="{{ item.port }}" protocol="tcp" reject
+    zone: "{{ mcp_fw_zone }}"
     permanent: true
     immediate: true
     state: enabled

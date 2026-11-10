@@ -157,3 +157,6 @@ rule_files:
   # timer rates itself as succeeding even when a lineage's authenticator cannot
   # work, which is how a certificate here nearly lapsed silently.
   - /etc/prometheus/cert-expiry-alerts.yml
+{% if mcp_job_enabled | default(false) %}
+  - /etc/prometheus/mcp-alerts.yml
+{% endif %}

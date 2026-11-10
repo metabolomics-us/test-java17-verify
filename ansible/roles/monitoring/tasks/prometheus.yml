@@ -44,6 +44,16 @@
     mode: "0644"
   notify: Restart prometheus
 
+# Static; only when the Slurm job exists. A job with a walltime that nobody renews
+# fails silently otherwise.
+- name: MCP job alert rules
+  ansible.builtin.copy:
+    src: mcp-alerts.yml
+    dest: /etc/prometheus/mcp-alerts.yml
+    mode: "0644"
+  when: mcp_job_enabled | default(false) | bool
+  notify: Restart prometheus
+
 - name: Prometheus scrape config
   ansible.builtin.template:
     src: prometheus.yml.j2

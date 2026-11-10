@@ -9,7 +9,11 @@ Host-side background: [mcp-lc-binbase.md](mcp-lc-binbase.md).
 
 Everything is **off by default** (`mcp_job_enabled: false`): nginx keeps its
 loopback upstream `127.0.0.1:8180` and Prometheus its single target, so merging
-this changes nothing live.
+this changes nothing live. One exception: the nginx role always creates
+`/etc/nginx/mcp`, seeds `upstream.inc` with the loopback upstream (if absent) and
+reloads nginx on that change, even when `mcp_job_enabled` is false; the served behaviour
+is unchanged. Minimum ansible-core for the mcp role: **2.14** (the head's version per
+`requirements.yml`); syntax-checked against 2.14.18 and 2.22.
 
 ## Shape
 
@@ -95,20 +99,34 @@ filesystem is refused, exit 77). After a build you have reviewed, set
 `templates/mcp.sbatch.j2`, one rendered script per slot: `--mem`, `--cpus-per-task`,
 `--time`, `--requeue`, `--nodelist=<slot node>`, `--signal=B:TERM@<lead>`. The script
 runs `apptainer exec --containall --cleanenv --writable-tmpfs` with the env file
-mounted **read-only** at `/run/secrets/mcp.env`, sourced *inside* the container so
+mounted **read-only** at `/run/secrets/mcp.env`, read *inside* the container so
 values never appear on a command line, in the sbatch script or in `scontrol show job`.
-The job refuses to start (exit 78) if a required key has no value. `MCP_LISTEN_ADDR` is
+The file is parsed literally, never evaluated as shell: one `KEY=VALUE` per line, **no
+quoting** (the value is everything after the first `=`, quotes and `$` included),
+`#` comment lines and blank lines allowed, empty values and CRLF line endings rejected.
+A malformed line or a required key with no value stops the job (exit 78). `MCP_LISTEN_ADDR` is
 forced to `0.0.0.0:<slot port>` after the file is sourced; `MCP_BUILD_VERSION` is the
 commit12 of the image. SIGTERM (scancel, preemption, the walltime warning) is forwarded
 to the server and the script waits for it, within Slurm's KillWait. `--requeue` only
 re-runs after node failure/preemption; a crash (non-zero exit) is **not** retried, so
 watch `up{job="mcp"}`.
 
-Walltime is a week on purpose: roll out at least weekly (or on every release).
+Walltime is a week on purpose: **a rollout is required at least weekly** (or on every
+release). Nothing renews the job: when its walltime ends Slurm kills it, and the pair is
+passive, i.e. the standby slot is normally *down* (it only exists during a rollout), so the
+`backup` upstream entry points at nothing and the service is simply gone until someone
+runs `mcp-rollout.yml`. No timer is installed on purpose. The only safety net is the
+Prometheus alert `McpDown` (`sum(up{job="mcp"}) == 0` for 2 m, critical;
+`roles/monitoring/files/mcp-alerts.yml`, installed only while `mcp_job_enabled`). Put a
+weekly rollout on someone's calendar.
 
 ## Node firewall
 
-`tasks/firewall.yml` runs on each slot's node: `rule priority=-10 source head_ip port
+`tasks/firewall.yml` runs on each slot's node. It finds the interface that routes to the
+head (`ip route get <head_ip>`), asks firewalld for that interface's zone
+(`--get-zone-of-interface`, falling back to the default zone if the interface is in none)
+and applies both rules to **that zone**. Rich-rule priorities need firewalld >= 0.9.
+`rule priority=-10 source head_ip port
 <port>/tcp accept` plus `rule priority=0 port <port>/tcp reject`. Both rules are needed:
 the compute zone may be `trusted`, where an unlisted port is open. The head is also
 where Prometheus scrapes from, so one rule covers nginx and metrics. The nodes are
@@ -129,8 +147,12 @@ ansible-playbook playbooks/mcp-rollout.yml -e mcp_source_commit=<40-hex> -e mcp_
 the head** (the only host the firewall admits; nginx's own `/healthz` is static and
 proves nothing about the backend); 4. rewrite the upstream (new = primary, old =
 `backup`), `nginx -t`, **reload** (never restart: long-lived SSE); 5. `scancel` the old
-job and record state. Any failure before step 4 cancels the new job and leaves the old
-job and upstream alone. A failure *after* the switch does not cancel anything (the new
+job and record state (state is written **before** the cancel, and the cancel is
+tolerant, so a job that is already gone never leaves state naming the wrong slot).
+Any failure before step 4 cancels the new job, restores the exact previous
+`upstream.inc` (also on a first rollout with no active slot, from
+`upstream.inc.pre-rollout`) and leaves the old job alone. A job that reaches a terminal
+state while the play waits for `RUNNING` fails the rollout at once. A failure *after* the switch does not cancel anything (the new
 job is live); the play says so and the state files must be reconciled by hand
 (`squeue -u mcp`, compare with `active_slot`). Re-running with the same image while the
 active job is RUNNING and healthy is a no-op. `--check` changes nothing.
@@ -156,6 +178,10 @@ HTTP/1.1 with `Connection ""`. `proxy_next_upstream` retries once on connect
 error/timeout/502/503 (nginx does not replay POSTs). `/healthz` stays answered by nginx.
 A stream cut by a job dying is not resumable by nginx; the client must reconnect (this is
 exactly what step 3 below verifies).
+
+Rollback refuses to run when `previous_sif` (or `mcp_rollback_sif`) is empty, contains a
+comma or a space, equals the image that is already active, or when the SIF or its
+`.sha256` sidecar is missing.
 
 ## Cutover checklist
 
@@ -184,3 +210,23 @@ the same uid on the nodes (the users overlay) and having a Slurm association; `a
 for `git@github.com:metabolomics-us/go-modules.git` being usable by `mcp` (else use `pull` mode);
 the required key names in `mcp_required_env_keys` matching the server's real env (names of
 `MCP_READER_DATABASE_*`, `MCP_OAUTH_*`, `MCP_RESOURCE_URI` are from the design doc; `MCP_SQL_POOL_MAX` from the task).
+
+Added in the review round (also unverified):
+
+- **ansible-core floor**: 2.14 on the head (`meta: end_role` was removed for this reason).
+- **Node NIC zone**: the node's fabric NIC is in one firewalld zone, and firewalld >= 0.9
+  (rich-rule `priority`) is installed on the nodes.
+- **Container build**: `mcp` has subuid/subgid ranges for `--fakeroot`; the builder stage
+  can reach the Go module proxy and any private modules (network or a vendored copy);
+  apptainer is installed on the head and on the slot nodes.
+- **Runtime**: binding a file over `/run/secrets` works with `--containall --writable-tmpfs`;
+  the server shuts down gracefully on SIGTERM and the trap forwards it under apptainer.
+- **Name resolution**: nginx on the head resolves the slot node names to the nodes' fabric
+  addresses (and the firewall's `head_ip` is the address the nodes see the head as).
+- **Accounts and filesystem**: `become_user: mcp` works although its shell is `nologin`;
+  `/opt/ohpc/pub` permissions let the `mcp` account create `mcp_root`; `scancel` of an
+  already finished job exits non-zero (the rollout tolerates it).
+
+**NOT run**: the `apptainer build`, `sbatch`, `nginx -t` and firewalld paths were never
+executed (none of the tools exist where this was prepared). Only syntax-check, lint,
+template rendering, `shellcheck` and local tests of the env loader were run.
