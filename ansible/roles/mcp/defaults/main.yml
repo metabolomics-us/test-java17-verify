@@ -28,6 +28,13 @@ mcp_env_file: "{{ mcp_root }}/secrets/mcp.env"
 # Names that must be present (non-empty) in mcp_env_file. The job refuses to
 # start without them, so a half-filled file fails loudly instead of serving.
 mcp_required_env_keys:
+  # Principal database (db.ConnectEnv in go-assistant-mcp/cmd/server): auth,
+  # settings and audit run here, so the server cannot start without them.
+  - LCB_DATABASE_HOST
+  - LCB_DATABASE_PORT
+  - LCB_DATABASE_DATABASE
+  - LCB_DATABASE_USER
+  - LCB_DATABASE_PASSWORD
   - MCP_READER_DATABASE_HOST
   - MCP_READER_DATABASE_PORT
   - MCP_READER_DATABASE_USER
