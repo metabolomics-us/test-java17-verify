@@ -7,8 +7,10 @@
 # Needs firewalld >= 0.9 for rich-rule priorities. firewalld evaluates lower priority values first: allow (-10) beats reject (0).
 #
 # Nodes are stateless Warewulf nodes: this is runtime+permanent state on the node
-# and does not survive a reimage; re-run playbooks/mcp.yml after a node reboot
-# (docs/mcp-slurm-deploy.md, "Node firewall").
+# and does not survive a reimage or reboot, so every rollout/rollback re-asserts it
+# on the target node before submitting (tasks/rollout.yml); playbooks/mcp.yml does it
+# for both nodes
+# (docs/runbooks/mcp-slurm-deploy.md, "Node firewall").
 
 - name: firewalld is running on this node
   ansible.builtin.command: firewall-cmd --state
@@ -44,28 +46,66 @@
   ansible.builtin.set_fact:
     mcp_fw_zone: "{{ mcp_fw_zone_raw.stdout | trim }}"
 
-- name: Admit the nginx host to the job port
-  ansible.posix.firewalld:
-    rich_rule: >-
-      rule priority="-10" family="ipv4" source address="{{ head_ip }}/32"
-      port port="{{ item.port }}" protocol="tcp" accept
-    zone: "{{ mcp_fw_zone }}"
-    permanent: true
-    immediate: true
-    state: enabled
-  loop: "{{ mcp_slots | selectattr('node', 'eq', inventory_hostname) | list }}"
-  loop_control:
-    label: "{{ item.name }}:{{ item.port }}"
+# Which node's slots these rules are for: the host this runs on (playbooks/mcp.yml,
+# play mcp_nodes), or, when the rollout runs it delegated to the target node,
+# mcp_fw_node. firewall-cmd --query-rich-rule needs the rule string exactly as the
+# apply uses it, so both read this list.
+- name: Rules this node needs
+  ansible.builtin.set_fact:
+    mcp_fw_rules_json: >-
+      {%- set out = [] -%}
+      {%- for s in mcp_slots if s.node == (mcp_fw_node | default(inventory_hostname)) -%}
+      {%- set _ = out.append('rule priority="-10" family="ipv4" source address="' ~ head_ip ~ '/32" port port="' ~ s.port ~ '" protocol="tcp" accept') -%}
+      {%- set _ = out.append('rule priority="0" family="ipv4" port port="' ~ s.port ~ '" protocol="tcp" reject') -%}
+      {%- endfor -%}
+      {{ out | to_json }}
 
-- name: Reject everyone else on the job port
+- name: Rules as a list
+  ansible.builtin.set_fact:
+    mcp_fw_rules: "{{ mcp_fw_rules_json | from_json }}"
+
+- name: This node must host a slot
+  ansible.builtin.assert:
+    that: mcp_fw_rules | length > 0
+    fail_msg: "{{ mcp_fw_node | default(inventory_hostname) }} is not the node of any mcp slot."
+    quiet: true
+
+# Idempotent: adds a missing rule (runtime and permanent), leaves a present one.
+- name: Apply the nginx-host accept and the reject-everyone-else rules
   ansible.posix.firewalld:
-    rich_rule: >-
-      rule priority="0" family="ipv4"
-      port port="{{ item.port }}" protocol="tcp" reject
+    rich_rule: "{{ item }}"
     zone: "{{ mcp_fw_zone }}"
     permanent: true
     immediate: true
     state: enabled
-  loop: "{{ mcp_slots | selectattr('node', 'eq', inventory_hostname) | list }}"
-  loop_control:
-    label: "{{ item.name }}:{{ item.port }}"
+  loop: "{{ mcp_fw_rules }}"
+
+# Do not trust the apply: ask the running firewalld. rc 0 = present, 1 = absent;
+# anything else (a rule string firewalld cannot parse, firewalld down) fails the play.
+- name: Query the rules from the running firewall
+  ansible.builtin.command:
+    argv: [firewall-cmd, --zone, "{{ mcp_fw_zone }}", --query-rich-rule, "{{ item }}"]
+  loop: "{{ mcp_fw_rules }}"
+  register: mcp_fw_live
+  changed_when: false
+  failed_when: mcp_fw_live.rc not in [0, 1]
+  check_mode: false
+
+- name: Rules still missing
+  ansible.builtin.set_fact:
+    mcp_fw_missing: "{{ mcp_fw_live.results | rejectattr('rc', 'eq', 0) | map(attribute='item') | list }}"
+
+- name: Rules that a real run would add (check mode)
+  ansible.builtin.debug:
+    msg: "Missing on {{ mcp_fw_node | default(inventory_hostname) }}, zone {{ mcp_fw_zone }}: {{ mcp_fw_missing }}"
+  when: ansible_check_mode and mcp_fw_missing | length > 0
+
+- name: The firewall rules must be confirmed live
+  ansible.builtin.assert:
+    that: mcp_fw_missing | length == 0
+    fail_msg: >-
+      firewalld on {{ mcp_fw_node | default(inventory_hostname) }} (zone {{ mcp_fw_zone }}) does not
+      report these rich rules after applying them, so the slot port is not restricted
+      to {{ head_ip }}: {{ mcp_fw_missing }}
+    quiet: true
+  when: not ansible_check_mode

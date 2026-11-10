@@ -1,5 +1,6 @@
 ---
 # Overlap-start rollout, run on the head (playbooks/mcp-rollout.yml):
+#   0. ensure the target node's firewall rules (query, apply if missing, confirm)
 #   1. start the job in the IDLE slot from mcp_rollout_sif (default: mcp_sif)
 #   2. wait for /healthz on that node:port, asked from this host (the only host
 #      nginx, and the firewall, will accept), and require it to report the version
@@ -190,6 +191,27 @@
       {{ mcp_rollout_sif }} already runs healthy in slot {{ mcp_active.name }} with
       {{ mcp_active_left_s }}s of walltime left (renewed below {{ mcp_rollout_min_remaining }}s); nothing to do.
   when: mcp_rollout_noop | bool
+
+# Stateless nodes lose their firewall rules on reboot, and a job started on a node
+# without them would answer to every host on the fabric. Query, apply if missing,
+# and fail unless firewalld confirms both rules, BEFORE anything is submitted.
+- name: Put the target node in a group
+  ansible.builtin.add_host:
+    name: "{{ mcp_target.node }}"
+    groups: mcp_nodes
+    ansible_host: "{{ (cluster_nodes | selectattr('name', 'eq', mcp_target.node) | first).ip }}"
+    ansible_user: root
+  changed_when: false
+  when: not (mcp_rollout_noop | bool)
+
+- name: Ensure the target node's firewall before submitting
+  ansible.builtin.include_tasks:
+    file: firewall.yml
+    apply:
+      delegate_to: "{{ mcp_target.node }}"
+  vars:
+    mcp_fw_node: "{{ mcp_target.node }}"
+  when: not (mcp_rollout_noop | bool)
 
 - name: Plan (check mode)
   ansible.builtin.debug:

@@ -156,8 +156,13 @@ and applies both rules to **that zone**. Rich-rule priorities need firewalld >= 
 <port>/tcp accept` plus `rule priority=0 port <port>/tcp reject`. Both rules are needed:
 the compute zone may be `trusted`, where an unlisted port is open. The head is also
 where Prometheus scrapes from, so one rule covers nginx and metrics. The nodes are
-stateless Warewulf nodes, so this does not survive a reimage: re-run
-`playbooks/mcp.yml` after one (follow-up: bake it into the node overlay).
+stateless Warewulf nodes, so the rules do not survive a reboot or reimage. Therefore
+**every rollout and rollback re-asserts them on the target node before `sbatch`**
+(step 0): the rules are applied (idempotent), then read back with
+`firewall-cmd --zone <z> --query-rich-rule '<rule>'`, and the play fails unless firewalld
+confirms both. (`--check` prints the rules that are missing.) `playbooks/mcp.yml` does the
+same for both slot nodes. A *running* job whose node rebooted is gone with the node
+anyway; the next rollout restores both. Follow-up: bake the rules into the node overlay.
 
 ## Rollout
 
@@ -168,7 +173,7 @@ ansible-playbook playbooks/mcp-rollout.yml --check --diff    # prints the plan, 
 ansible-playbook playbooks/mcp-rollout.yml -e mcp_source_commit=<40-hex> -e mcp_builder_digest=... -e mcp_runtime_digest=...
 ```
 
-1. converge the role (image, scripts); 2. `sbatch` in the idle slot with `MCP_SIF`;
+0. ensure the target node's firewall (below); 1. converge the role (image, scripts); 2. `sbatch` in the idle slot with `MCP_SIF`;
 3. wait for state `RUNNING` then `GET http://<node>:<port>/healthz` = 200 **and** the
 reported `version` equal to the image's commit12, asked **from the head** (the only
 host the firewall admits; nginx's `/nginx-healthz` proves nothing about the backend);
