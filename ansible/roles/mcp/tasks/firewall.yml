@@ -1,0 +1,42 @@
+---
+# Runs ON a job node (play "mcp_nodes" in playbooks/mcp.yml). Restricts each slot
+# port pinned to this node to the nginx host (head_ip) -- which is also the host
+# prometheus scrapes from -- and rejects everyone else. The zone the node's NIC
+# sits in may be 'trusted' (the compute image's default), where an unlisted port
+# is OPEN, so an explicit lower-priority reject is needed, not just an allow.
+# firewalld evaluates lower priority values first: allow (-10) beats reject (0).
+#
+# Nodes are stateless Warewulf nodes: this is runtime+permanent state on the node
+# and does not survive a reimage; re-run playbooks/mcp.yml after a node reboot
+# (docs/mcp-slurm-deploy.md, "Node firewall").
+
+- name: firewalld is running on this node
+  ansible.builtin.command: firewall-cmd --state
+  register: mcp_fw_active
+  changed_when: false
+  failed_when: mcp_fw_active.stdout | trim != 'running'
+  check_mode: false
+
+- name: Admit the nginx host to the job port
+  ansible.posix.firewalld:
+    rich_rule: >-
+      rule priority="-10" family="ipv4" source address="{{ head_ip }}/32"
+      port port="{{ item.port }}" protocol="tcp" accept
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ mcp_slots | selectattr('node', 'eq', inventory_hostname) | list }}"
+  loop_control:
+    label: "{{ item.name }}:{{ item.port }}"
+
+- name: Reject everyone else on the job port
+  ansible.posix.firewalld:
+    rich_rule: >-
+      rule priority="0" family="ipv4"
+      port port="{{ item.port }}" protocol="tcp" reject
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ mcp_slots | selectattr('node', 'eq', inventory_hostname) | list }}"
+  loop_control:
+    label: "{{ item.name }}:{{ item.port }}"

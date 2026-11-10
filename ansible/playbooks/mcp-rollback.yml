@@ -1,0 +1,15 @@
+---
+# Restore the previous MCP job and upstream (roles/mcp/tasks/rollback.yml): start
+# the SIF the previous slot ran, health-check it, switch nginx back, cancel the bad
+# job. -e mcp_rollback_sif=<SIF> names an image explicitly.
+#
+#   cd ansible && ansible-playbook playbooks/mcp-rollback.yml --check --diff
+#   cd ansible && ansible-playbook playbooks/mcp-rollback.yml
+- name: MCP rollback
+  hosts: head
+  tags: [mcp]
+  tasks:
+    - name: Roll back
+      ansible.builtin.include_role:
+        name: mcp
+        tasks_from: rollback.yml

@@ -28,6 +28,10 @@
     # unprivileged certbot user, never root. After nginx because its reload
     # unit reloads nginx; it issues nothing new, so no vhost waits on it.
     - { role: certbot, tags: [certbot, web] }
+    # The MCP gateway as a Slurm job in Apptainer (off until mcp_job_enabled):
+    # account, image, sbatch scripts. After nginx, which owns the vhost and seeds
+    # the upstream this role later rewrites. Rollouts are separate playbooks.
+    - { role: mcp, tags: [mcp] }
     # The oauth2-proxy BINARY, before the two roles that ship a proxy
     # service and assert it exists. Nothing installed it until now: it was
     # placed by hand in 2024 and a rebuild could not reproduce it.

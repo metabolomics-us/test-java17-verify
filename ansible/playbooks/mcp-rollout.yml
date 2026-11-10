@@ -1,0 +1,22 @@
+---
+# Overlap-start rollout of the MCP job (see roles/mcp/tasks/rollout.yml):
+# start the idle slot, wait for /healthz, switch the nginx upstream, cancel the old.
+#
+#   cd ansible && ansible-playbook playbooks/mcp-rollout.yml --check --diff
+#   cd ansible && ansible-playbook playbooks/mcp-rollout.yml -e mcp_source_commit=<40-hex>
+#
+# USER-RUN against production (docs/mcp-slurm-deploy.md, cutover checklist).
+- name: MCP rollout
+  hosts: head
+  tags: [mcp]
+  tasks:
+    - name: Converge the role (image, sbatch scripts) first
+      ansible.builtin.include_role:
+        name: mcp
+
+    - name: Roll out
+      ansible.builtin.include_role:
+        name: mcp
+        tasks_from: rollout.yml
+      vars:
+        mcp_rollout_sif: "{{ mcp_sif | default('') }}"

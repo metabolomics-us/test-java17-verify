@@ -90,8 +90,19 @@ scrape_configs:
   # and errors -- see the go-assistant-mcp telemetry work (2026-09-21).
   - job_name: mcp
     static_configs:
+{% if mcp_scrape_legacy | default(true) %}
       - targets: ['127.0.0.1:8180']
         labels: {instance: 'mcp.metabolomics.us', service: 'mcp-standalone'}
+{% endif %}
+{% if mcp_job_enabled | default(false) %}
+      # The Slurm job slots (roles/mcp). Only the active slot answers; the other
+      # reads up==0, so alert on the sum over slot, not per slot. Reachable
+      # because the job nodes' firewall admits this host (head_ip).
+{% for s in mcp_slots %}
+      - targets: ['{{ s.node }}:{{ s.port }}']
+        labels: {instance: 'mcp.metabolomics.us', service: 'mcp-slurm', slot: '{{ s.name }}'}
+{% endfor %}
+{% endif %}
   # hive is no longer scraped from here: its Prometheus pushes via remote_write
   # to /hive-remote-write (see roles/monitoring/files/hive/remote_write.yml).
 

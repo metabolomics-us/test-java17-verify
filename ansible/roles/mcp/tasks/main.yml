@@ -1,0 +1,112 @@
+---
+# Converge the MCP job's static surroundings: account, directories, the secrets
+# file's owner/mode, the image, the per-slot sbatch scripts. It does NOT start,
+# move or stop a job -- that is the rollout (tasks/rollout.yml), run on purpose
+# by playbooks/mcp-rollout.yml. Off by default (mcp_job_enabled).
+
+- name: MCP job is off; nothing to converge
+  ansible.builtin.meta: end_role
+  when: not (mcp_job_enabled | bool)
+
+- name: Look for the secrets file
+  ansible.builtin.stat:
+    path: "{{ mcp_env_file }}"
+  register: mcp_env_stat
+
+- name: Refuse to converge without the secrets file
+  ansible.builtin.assert:
+    that: mcp_env_stat.stat.exists
+    fail_msg: >-
+      {{ mcp_env_file }} is missing. It is placed by hand (it holds the reader
+      DB password, the resolver key, ...); this role only enforces its owner and
+      mode and bind-mounts it read-only. Required key names are
+      mcp_required_env_keys. Do not rotate-by-copy from the old host's snapshot.
+    quiet: true
+
+- name: mcp group
+  ansible.builtin.group:
+    name: "{{ mcp_group }}"
+    system: true
+
+# The job nodes need the same account (uid) to read the SIF and the env file; the
+# cluster users overlay carries it (see the docs' assumptions).
+- name: mcp system account (no login)
+  ansible.builtin.user:
+    name: "{{ mcp_user }}"
+    group: "{{ mcp_group }}"
+    system: true
+    home: "{{ mcp_home }}"
+    create_home: false
+    shell: /sbin/nologin
+    comment: "mcp (Slurm job, Apptainer, unprivileged)"
+  register: mcp_account
+
+# In --check the account is only predicted, so nothing may be chowned to it yet.
+- name: Decide whether the account can be named yet
+  ansible.builtin.set_fact:
+    mcp_account_ready: "{{ not (ansible_check_mode and mcp_account is changed) }}"
+
+- name: Directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ mcp_user }}"
+    group: "{{ mcp_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ mcp_home }}", mode: "0700" }
+    - { path: "{{ mcp_root }}", mode: "0755" }
+    - { path: "{{ mcp_image_dir }}", mode: "0755" }
+    - { path: "{{ mcp_slurm_dir }}", mode: "0750" }
+    - { path: "{{ mcp_log_dir }}", mode: "0750" }
+    - { path: "{{ mcp_state_dir }}", mode: "0750" }
+    - { path: "{{ mcp_build_root }}", mode: "0700" }
+    - { path: "{{ mcp_env_file | dirname }}", mode: "0700" }
+  loop_control:
+    label: "{{ item.path }}"
+  when: mcp_account_ready | bool
+
+- name: Secrets file stays 0600 and owned by the service
+  ansible.builtin.file:
+    path: "{{ mcp_env_file }}"
+    state: file
+    owner: "{{ mcp_user }}"
+    group: "{{ mcp_group }}"
+    mode: "0600"
+  when: mcp_account_ready | bool
+
+# Names only. grep -c on KEY=, never the values, and no_log keeps even that out
+# of the output; the failure message lists names, not content.
+- name: Check the secrets file carries every required key name
+  ansible.builtin.command:
+    argv: [grep, -c, -E, "^(export[[:space:]]+)?{{ item }}=.+", "{{ mcp_env_file }}"]
+  loop: "{{ mcp_required_env_keys }}"
+  register: mcp_env_keys
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Refuse a secrets file with missing keys
+  ansible.builtin.assert:
+    that: mcp_env_keys.results | selectattr('rc', 'ne', 0) | list | length == 0
+    fail_msg: >-
+      {{ mcp_env_file }} lacks a value for:
+      {{ mcp_env_keys.results | selectattr('rc', 'ne', 0) | map(attribute='item') | join(', ') }}
+    quiet: true
+
+- name: Image
+  ansible.builtin.include_tasks: image.yml
+
+- name: Per-slot sbatch scripts
+  ansible.builtin.template:
+    src: mcp.sbatch.j2
+    dest: "{{ mcp_slurm_dir }}/mcp-{{ mcp_slot.name }}.sbatch"
+    owner: "{{ mcp_user }}"
+    group: "{{ mcp_group }}"
+    mode: "0750"
+  loop: "{{ mcp_slots }}"
+  loop_control:
+    loop_var: mcp_slot
+    label: "{{ mcp_slot.name }} ({{ mcp_slot.node }}:{{ mcp_slot.port }})"
+  when: mcp_account_ready | bool

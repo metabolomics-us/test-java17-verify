@@ -1,0 +1,39 @@
+---
+# Converge the MCP job's surroundings (account, directories, image, sbatch
+# scripts, nginx upstream seed) and the job nodes' firewall. Starts NO job:
+#
+#   cd ansible && ansible-playbook playbooks/mcp.yml --check --diff
+#   cd ansible && ansible-playbook playbooks/mcp.yml
+#
+# Off until mcp_job_enabled is true (group_vars/all/main.yml). The rollout and the
+# rollback are separate on purpose: mcp-rollout.yml, mcp-rollback.yml.
+- name: MCP job surroundings on the head
+  hosts: head
+  tags: [mcp]
+  roles:
+    - { role: mcp, tags: [mcp] }
+  post_tasks:
+    # The job nodes are not in hosts.ini (Warewulf nodes); reach them by the
+    # fabric address recorded in cluster_nodes.
+    - name: Put the slot nodes in a group
+      ansible.builtin.add_host:
+        name: "{{ item.node }}"
+        groups: mcp_nodes
+        ansible_host: "{{ (cluster_nodes | selectattr('name', 'eq', item.node) | first).ip }}"
+        ansible_user: root
+      loop: "{{ mcp_slots }}"
+      loop_control:
+        label: "{{ item.node }}"
+      changed_when: false
+      when: mcp_job_enabled | bool
+      tags: [mcp]
+
+- name: MCP job nodes (only the nginx host may reach the port)
+  hosts: mcp_nodes
+  gather_facts: false
+  tags: [mcp, mcp_firewall]
+  tasks:
+    - name: Node firewall
+      ansible.builtin.include_role:
+        name: mcp
+        tasks_from: firewall.yml

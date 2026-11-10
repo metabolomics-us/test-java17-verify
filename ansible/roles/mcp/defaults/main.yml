@@ -1,0 +1,84 @@
+---
+# mcp: the LC-BinBase / central MCP gateway (go-assistant-mcp cmd/server) as a
+# Slurm job in an Apptainer container, behind the head's nginx. See
+# docs/mcp-slurm-deploy.md. The Slurm slot layout (mcp_slots), the master switch
+# (mcp_job_enabled) and the scrape switch live in group_vars/all/main.yml because
+# nginx and monitoring read them too.
+#
+# Nothing here is observed; every size, path and partition is a first choice to
+# be confirmed against the live cluster (see "Assumptions" in the docs).
+
+mcp_user: mcp
+mcp_group: mcp
+mcp_home: /var/lib/mcp
+
+# Shared filesystem (BeeGFS, visible on the head AND the job nodes). The SIF,
+# the sbatch scripts, logs and rollout state all live under it.
+mcp_root: /opt/ohpc/pub/mcp
+mcp_image_dir: "{{ mcp_root }}/images"
+mcp_slurm_dir: "{{ mcp_root }}/slurm"
+mcp_log_dir: "{{ mcp_root }}/logs"
+mcp_state_dir: "{{ mcp_root }}/state"
+mcp_build_root: "{{ mcp_root }}/build"
+
+# Placed out of band, like openviking's: this role enforces owner and mode and
+# asserts the file exists and carries the required KEY NAMES; it never reads or
+# prints a value, and never writes one. It is bind-mounted read-only into the job.
+mcp_env_file: "{{ mcp_root }}/secrets/mcp.env"
+# Names that must be present (non-empty) in mcp_env_file. The job refuses to
+# start without them, so a half-filled file fails loudly instead of serving.
+mcp_required_env_keys:
+  - MCP_READER_DATABASE_HOST
+  - MCP_READER_DATABASE_PORT
+  - MCP_READER_DATABASE_USER
+  - MCP_READER_DATABASE_PASSWORD
+  - MCP_READER_DATABASE_DATABASE
+  - MCP_READER_DATABASE_SSLMODE
+  - MCP_SQL_POOL_MAX
+  - MCP_OAUTH_ISSUER
+  - MCP_OAUTH_JWKS_URL
+  - MCP_OAUTH_CLIENT_IDS
+  - MCP_RESOURCE_URI
+
+# ---- the image ---------------------------------------------------------------
+# "build": clone mcp_source_repo fresh, check out mcp_source_commit, assert it is
+# reachable from origin/main, build the SIF from templates/mcp.def.j2.
+# "pull": apptainer pull mcp_oci_ref, which must be pinned by @sha256.
+mcp_image_mode: build
+mcp_source_repo: git@github.com:metabolomics-us/go-modules.git
+# Full 40-hex commit on origin/main. Required; there is deliberately no default,
+# so no deploy ever resolves a moving ref.
+mcp_source_commit: ""
+mcp_source_branch: main
+# Module path of the server inside the repo.
+mcp_source_package: ./go-assistant-mcp/cmd/server
+# The server needs cgo (pganalyze pg_query_go), so: a glibc Go image WITH gcc,
+# and a runtime base of the SAME distro/libc. Never alpine, never CGO_ENABLED=0.
+# Both pinned by digest (docker image inspect / skopeo inspect); required.
+# The tag is documentation (the digest is what is pulled): golang:1.26.3-bookworm
+# (go.work says go 1.26.3) and debian:bookworm-slim.
+mcp_builder_repo: golang
+mcp_builder_digest: ""
+mcp_runtime_repo: debian
+mcp_runtime_digest: ""
+# Optional: pin the built SIF itself. Builds are not bit-reproducible, so leave
+# it empty on the first build (the role records the SIF's sha256 in a sidecar and
+# every sbatch verifies it) and set it once the digest has been reviewed.
+mcp_sif_sha256: ""
+mcp_build_args: "--fakeroot"
+# image_mode: pull
+mcp_oci_ref: ""
+
+# ---- the job -----------------------------------------------------------------
+mcp_partition: compute
+mcp_cpus: 2
+mcp_mem: 4G
+# compute allows 30 days; a week bounds how stale a job can get and forces the
+# overlap rollout to be exercised. The job gets SIGTERM mcp_signal_lead before it.
+mcp_walltime: "7-00:00:00"
+mcp_signal_lead: 120
+mcp_listen_host: 0.0.0.0
+mcp_health_retries: 60
+mcp_health_delay: 5
+# slurm account/qos, if the cluster requires one for the mcp user.
+mcp_slurm_account: ""

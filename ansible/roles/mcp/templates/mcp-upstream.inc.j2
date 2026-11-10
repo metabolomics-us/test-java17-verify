@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+# Included by conf.d/mcp.conf. Rewritten by the mcp rollout/rollback
+# (roles/mcp/tasks/rollout.yml); the standby slot is `backup`, so nginx only
+# falls back to it if the active job stops answering. Reachable from this host
+# only: the nodes' firewall admits {{ head_ip }} and nothing else.
+upstream mcp_backend {
+{% for s in mcp_slots %}
+    server {{ s.node }}:{{ s.port }} max_fails=3 fail_timeout=10s{{ '' if s.name == mcp_upstream_active else ' backup' }};
+{% endfor %}
+    keepalive 16;
+}

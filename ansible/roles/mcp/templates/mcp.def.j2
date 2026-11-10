@@ -1,0 +1,43 @@
+# {{ ansible_managed }}
+# Two-stage Apptainer build of the MCP server.
+#
+# The server REQUIRES cgo (pganalyze pg_query_go backs sqlguard/sqlengine), so the
+# builder is a glibc Go image that ships gcc, and the runtime base is the same
+# Debian release so the dynamic libc matches. Do not switch either to alpine/musl
+# or build with CGO_ENABLED=0: the build breaks or the sql tier silently vanishes.
+#
+# Build (run by tasks/image.yml, shown here so it can be run by hand):
+#   apptainer build {{ mcp_build_args }} mcp-<commit12>.sif mcp.def
+# with the source tree checked out at {{ mcp_source_commit }} in ./src.
+
+Bootstrap: docker
+From: {{ mcp_builder_repo }}@{{ mcp_builder_digest }}
+Stage: build
+
+%files
+    src /src
+
+%post
+    cd /src
+    export CGO_ENABLED=1 GOFLAGS=-trimpath
+    go build -ldflags="-s -w" -o /mcp-standalone {{ mcp_source_package }}
+
+Bootstrap: docker
+From: {{ mcp_runtime_repo }}@{{ mcp_runtime_digest }}
+Stage: final
+
+%files from build
+    /mcp-standalone /usr/local/bin/mcp-standalone
+
+%post
+    apt-get update
+    apt-get install -y --no-install-recommends ca-certificates
+    rm -rf /var/lib/apt/lists/*
+    chmod 0755 /usr/local/bin/mcp-standalone
+
+%labels
+    org.opencontainers.image.source {{ mcp_source_repo }}
+    org.opencontainers.image.revision {{ mcp_source_commit }}
+
+%help
+    LC-BinBase MCP server. Run via the sbatch wrapper; secrets are bind-mounted.

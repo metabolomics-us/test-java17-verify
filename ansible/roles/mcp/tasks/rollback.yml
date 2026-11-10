@@ -1,0 +1,28 @@
+---
+# Rollback = an overlap-start rollout of the SIF the previous active slot ran.
+# The old job was cancelled at the last rollout's end (that is what keeps one job
+# on the nodes), so "restore the previous job" means start it again from the same
+# pinned SIF, health-check it, switch nginx back, cancel the bad one. The previous
+# SIF is still on the shared filesystem and still digest-verified by the sbatch.
+# -e mcp_rollback_sif=<SIF> names an image explicitly instead.
+
+- name: Read the previous SIF
+  ansible.builtin.command:
+    argv: [cat, "{{ mcp_state_dir }}/previous_sif"]
+  register: mcp_previous_sif
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: There must be a previous image to go back to
+  ansible.builtin.assert:
+    that: (mcp_rollback_sif | default(mcp_previous_sif.stdout | default('') | trim)) | length > 0
+    fail_msg: >-
+      {{ mcp_state_dir }}/previous_sif is missing or empty: no earlier rollout is
+      recorded. Name the image with -e mcp_rollback_sif=<path to a SIF>.
+    quiet: true
+
+- name: Roll back to the previous image
+  ansible.builtin.include_tasks: rollout.yml
+  vars:
+    mcp_rollout_sif: "{{ mcp_rollback_sif | default(mcp_previous_sif.stdout | trim) }}"

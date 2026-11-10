@@ -17,6 +17,8 @@ and the head node the service runs on. This runbook spans both.
 > design; after the rebuild, deploy **fresh from a clean build** — never restore
 > from the old host's snapshots (see [Incident response](#incident-response)).
 
+> **Slurm-job hosting:** the replacement deployment (Slurm job in Apptainer behind nginx, Ansible-owned) is described in [mcp-slurm-deploy.md](mcp-slurm-deploy.md). It is off until the cutover there is done; this runbook describes the current systemd unit until then.
+
 ## What it is, and where it runs
 
 - **Not the Lambda.** `serverless.yml` maps stage `prod` to

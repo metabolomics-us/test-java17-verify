@@ -1,0 +1,186 @@
+# MCP server as a Slurm job (Apptainer, behind nginx)
+
+Deploys the LC-BinBase / central MCP server (`go-modules/go-assistant-mcp/cmd/server`)
+as a Slurm job in an Apptainer container, fronted by the head's nginx, entirely from
+Ansible (`roles/mcp`). It **replaces** the systemd `--user` unit and
+`go-modules/scripts/deploy_mcp_standalone.sh`, which stay untouched and the unit
+stays stopped-but-intact until the cutover has proven itself (see the checklist).
+Host-side background: [mcp-lc-binbase.md](mcp-lc-binbase.md).
+
+Everything is **off by default** (`mcp_job_enabled: false`): nginx keeps its
+loopback upstream `127.0.0.1:8180` and Prometheus its single target, so merging
+this changes nothing live.
+
+## Shape
+
+```
+client --443--> nginx (head, kvm-node-12) --/healthz served by nginx itself
+                  |  upstream mcp_backend (/etc/nginx/mcp/upstream.inc)
+                  |    server <node-a>:8181 max_fails=3 fail_timeout=10s          (primary)
+                  |    server <node-b>:8182 max_fails=3 fail_timeout=10s backup   (standby)
+                  v
+          Slurm job mcp-<slot> on that node: apptainer exec mcp-<commit12>.sif
+          (env file bind-mounted read-only, listens 0.0.0.0:<slot port>)
+```
+
+Two fixed **slots** (`mcp_slots`), each pinned to one node and one port. Slots make the
+upstream, the node firewall rule and the Prometheus targets static and known in
+advance. A rollout starts the job in the idle slot, swaps nginx, cancels the old job
+(overlap start, so there is never a gap).
+
+| Piece | Where |
+|---|---|
+| role | `ansible/roles/mcp` (account, dirs, secrets check, image, per-slot sbatch scripts); rollout/rollback/firewall are `tasks_from` entry points |
+| playbooks | `playbooks/mcp.yml` (converge + node firewall, starts no job), `mcp-rollout.yml`, `mcp-rollback.yml` |
+| nginx | `roles/nginx/files/conf.d/mcp.conf` includes `/etc/nginx/mcp/upstream.inc`; the nginx role seeds it with the loopback unit (`force: false`, so converges never undo a rollout); the mcp role rewrites it |
+| monitoring | `roles/monitoring/templates/prometheus.yml.j2`, job `mcp`: legacy `127.0.0.1:8180` (while `mcp_scrape_legacy`) plus each slot `node:port` with a `slot` label |
+| state | `<mcp_root>/state/{active_slot,job.<slot>,sif.<slot>,previous_sif}` |
+
+## Variables
+
+Defaults are in `roles/mcp/defaults/main.yml`; the three shared switches are in
+`group_vars/all/main.yml` because nginx and monitoring read them too.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `mcp_job_enabled` | `false` | master switch (role, scrape targets) |
+| `mcp_slots` | `a: kvm-node-3:8181`, `b: kvm-node-4:8182` | the pair; **guessed**, confirm |
+| `mcp_scrape_legacy` | `true` | keep scraping the systemd unit until it is retired |
+| `mcp_root` | `/opt/ohpc/pub/mcp` | shared (BeeGFS) root: images, slurm, logs, state, secrets, build |
+| `mcp_env_file` | `<root>/secrets/mcp.env` | placed by hand, bind-mounted read-only; never written or read by Ansible |
+| `mcp_required_env_keys` | `MCP_READER_DATABASE_{HOST,PORT,USER,PASSWORD,DATABASE,SSLMODE}`, `MCP_SQL_POOL_MAX`, `MCP_OAUTH_{ISSUER,JWKS_URL,CLIENT_IDS}`, `MCP_RESOURCE_URI` | key **names** that must have a value; checked by Ansible (names only) and by the job at start |
+| `mcp_image_mode` | `build` | `build` from go-modules, or `pull` an OCI ref |
+| `mcp_source_repo` / `mcp_source_branch` | `git@github.com:metabolomics-us/go-modules.git` / `main` | |
+| `mcp_source_commit` | *(none, required)* | 40-hex commit; must be an ancestor of `origin/main` |
+| `mcp_builder_repo` / `mcp_builder_digest` | `golang` / *(required)* | glibc Go with gcc, e.g. tag `1.26.3-bookworm` |
+| `mcp_runtime_repo` / `mcp_runtime_digest` | `debian` / *(required)* | **same distro release as the builder** (`bookworm-slim`) so libc matches |
+| `mcp_sif_sha256` | empty | optional pin of the SIF itself (see below) |
+| `mcp_oci_ref` | empty | `pull` mode: `registry/repo@sha256:...` |
+| `mcp_partition`, `mcp_cpus`, `mcp_mem`, `mcp_walltime` | `compute`, `2`, `4G`, `7-00:00:00` | job size; **guessed** |
+| `mcp_signal_lead` | `120` | seconds before walltime the batch shell gets SIGTERM |
+| `mcp_health_retries` / `mcp_health_delay` | `60` / `5` | health wait (5 min) |
+| `mcp_slurm_account` | empty | `--account`, if the cluster needs one |
+
+Digests: `skopeo inspect --format '{{.Digest}}' docker://golang:1.26.3-bookworm` (and
+`docker://debian:bookworm-slim`), reviewed by a human; never a floating tag.
+
+## Image
+
+The server **requires cgo** (pganalyze `pg_query_go`, used by sqlguard/sqlengine). So
+`templates/mcp.def.j2` is a two-stage build: a glibc Go image *with gcc* (`CGO_ENABLED=1`)
+and a runtime on the **same Debian release**. Do not use alpine or `CGO_ENABLED=0`
+(the old `Dockerfile.mcp` and `deploy_mcp_standalone.sh` do; they are retired only
+after cutover and are not changed here).
+
+`tasks/image.yml` does: fresh `git clone` into `<root>/build/work` (never a reused tree),
+assert `mcp_source_commit` is an ancestor of `origin/main`, check it out detached,
+render the def, build to `mcp-<commit12>.sif.partial`, rename into place (so a half
+build is never runnable), remove the tree. Equivalent by hand, as the `mcp` user:
+
+```sh
+git clone --no-checkout git@github.com:metabolomics-us/go-modules.git work/src
+git -C work/src merge-base --is-ancestor <commit> origin/main
+git -C work/src checkout --detach <commit>
+apptainer build --fakeroot mcp-<commit12>.sif mcp.def     # def rendered from the template
+```
+
+Pinning: the commit and both base-image digests are pinned. Apptainer builds are not
+bit-reproducible, so the SIF digest is **recorded** in `mcp-<commit12>.sif.sha256` on
+first build and **re-verified by every sbatch** (a SIF swapped on the shared
+filesystem is refused, exit 77). After a build you have reviewed, set
+`mcp_sif_sha256` to pin it; a later build or an altered file then fails the converge.
+
+## The job
+
+`templates/mcp.sbatch.j2`, one rendered script per slot: `--mem`, `--cpus-per-task`,
+`--time`, `--requeue`, `--nodelist=<slot node>`, `--signal=B:TERM@<lead>`. The script
+runs `apptainer exec --containall --cleanenv --writable-tmpfs` with the env file
+mounted **read-only** at `/run/secrets/mcp.env`, sourced *inside* the container so
+values never appear on a command line, in the sbatch script or in `scontrol show job`.
+The job refuses to start (exit 78) if a required key has no value. `MCP_LISTEN_ADDR` is
+forced to `0.0.0.0:<slot port>` after the file is sourced; `MCP_BUILD_VERSION` is the
+commit12 of the image. SIGTERM (scancel, preemption, the walltime warning) is forwarded
+to the server and the script waits for it, within Slurm's KillWait. `--requeue` only
+re-runs after node failure/preemption; a crash (non-zero exit) is **not** retried, so
+watch `up{job="mcp"}`.
+
+Walltime is a week on purpose: roll out at least weekly (or on every release).
+
+## Node firewall
+
+`tasks/firewall.yml` runs on each slot's node: `rule priority=-10 source head_ip port
+<port>/tcp accept` plus `rule priority=0 port <port>/tcp reject`. Both rules are needed:
+the compute zone may be `trusted`, where an unlisted port is open. The head is also
+where Prometheus scrapes from, so one rule covers nginx and metrics. The nodes are
+stateless Warewulf nodes, so this does not survive a reimage: re-run
+`playbooks/mcp.yml` after one (follow-up: bake it into the node overlay).
+
+## Rollout
+
+```sh
+cd ansible
+ansible-playbook playbooks/mcp.yml --check --diff            # surroundings + firewall
+ansible-playbook playbooks/mcp-rollout.yml --check --diff    # prints the plan, submits nothing
+ansible-playbook playbooks/mcp-rollout.yml -e mcp_source_commit=<40-hex> -e mcp_builder_digest=... -e mcp_runtime_digest=...
+```
+
+1. converge the role (image, scripts); 2. `sbatch` in the idle slot with `MCP_SIF`;
+3. wait for state `RUNNING` then `GET http://<node>:<port>/healthz` = 200, asked **from
+the head** (the only host the firewall admits; nginx's own `/healthz` is static and
+proves nothing about the backend); 4. rewrite the upstream (new = primary, old =
+`backup`), `nginx -t`, **reload** (never restart: long-lived SSE); 5. `scancel` the old
+job and record state. Any failure before step 4 cancels the new job and leaves the old
+job and upstream alone. A failure *after* the switch does not cancel anything (the new
+job is live); the play says so and the state files must be reconciled by hand
+(`squeue -u mcp`, compare with `active_slot`). Re-running with the same image while the
+active job is RUNNING and healthy is a no-op. `--check` changes nothing.
+
+## Rollback
+
+```sh
+ansible-playbook playbooks/mcp-rollback.yml                      # previous image
+ansible-playbook playbooks/mcp-rollback.yml -e mcp_rollback_sif=<path to a SIF>
+```
+
+The old job was cancelled at the end of the last rollout, so rollback is a rollout of
+`state/previous_sif`: start it in the idle slot, health-check, switch the upstream back,
+cancel the bad job. The SIF is still on disk and still digest-verified. Rolling back
+twice swaps between the two images. To abandon the Slurm job entirely, see the
+checklist's last item.
+
+## SSE and nginx
+
+`/mcp` holds a server-to-client SSE stream with 15 s keepalives: `proxy_buffering off`,
+`proxy_cache off`, `gzip off`, `proxy_read_timeout`/`send_timeout 3600s`,
+HTTP/1.1 with `Connection ""`. `proxy_next_upstream` retries once on connect
+error/timeout/502/503 (nginx does not replay POSTs). `/healthz` stays answered by nginx.
+A stream cut by a job dying is not resumable by nginx; the client must reconnect (this is
+exactly what step 3 below verifies).
+
+## Cutover checklist
+
+Steps marked **USER-RUN** are not performed by tooling and need the user present.
+
+1. Review: `playbooks/mcp.yml --check --diff` and `mcp-rollout.yml --check --diff` on the head show the expected plan. (Done statically in the task report: syntax-check, ansible-lint, template rendering.)
+2. **USER-RUN, staging (`test-mcp`)**: set up the slots/secrets for the test stage, converge, roll out, then:
+   - the smoke script from plan Task 0.3: `MCP_ACCESS_TOKEN=... go-assistant-mcp/scripts/smoke_client.sh https://<test host>` exits 0 (healthz 200, `tools/list` >= 1 tool);
+   - kill the job mid-SSE: hold an SSE GET open (`curl -N -H 'Authorization: Bearer ...' -H 'Accept: text/event-stream' .../mcp`), `scancel` the active job, confirm the stream ends and the **client reconnects** to the standby/new job (Review Focus 5);
+   - rollback drill: roll out a second image, `mcp-rollback.yml`, confirm the previous image and upstream are back and `/healthz` is 200.
+3. **USER-RUN, production cutover, user present**: confirm the secrets file is complete and **rotated** (nothing restored from the pre-rebuild host); `mcp-rollout.yml` with `mcp_job_enabled=true`; the first rollout's upstream swap replaces the loopback seed, so clients move from the systemd unit to the job at the reload. Immediately stop (do not delete) the old `mcp-standalone` user unit.
+4. **USER-RUN, soak**: keep the old unit **stopped but intact** (binary, snapshots, env) for rollback until a day of clean `mcp_tool_calls_total` growth on the job targets (`increase(mcp_tool_calls_total{service="mcp-slurm"}[1h]) > 0` and no error spike). Then set `mcp_scrape_legacy: false`.
+5. Retire `go-modules/scripts/deploy_mcp_standalone.sh` and `Dockerfile.mcp` (separate change, after the soak) and record the cutover date in `mcp-lc-binbase.md`.
+
+Emergency return to the systemd unit: start the user unit, put the seed upstream back
+(`cp` the nginx role's `mcp-upstream-seed.inc` to `/etc/nginx/mcp/upstream.inc`, `nginx -t`, reload), `scancel -u mcp`.
+
+## Assumptions to confirm before a real converge
+
+Everything below was chosen without access to the cluster and is **unverified**:
+slot nodes `kvm-node-3`/`kvm-node-4` and ports `8181`/`8182` (free? on the compute partition
+and not drained?); partition `compute`; `2` CPU / `4G` / 7 days; `/opt/ohpc/pub/mcp` as a
+BeeGFS path writable by the head and readable by the nodes; the `mcp` account existing with
+the same uid on the nodes (the users overlay) and having a Slurm association; `apptainer build
+--fakeroot` being permitted for that account; firewalld running on the nodes; the deploy key
+for `git@github.com:metabolomics-us/go-modules.git` being usable by `mcp` (else use `pull` mode);
+the required key names in `mcp_required_env_keys` matching the server's real env (names of
+`MCP_READER_DATABASE_*`, `MCP_OAUTH_*`, `MCP_RESOURCE_URI` are from the design doc; `MCP_SQL_POOL_MAX` from the task).
