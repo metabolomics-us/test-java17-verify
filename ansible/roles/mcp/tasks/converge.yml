@@ -91,8 +91,20 @@
       {{ mcp_env_keys.results | selectattr('rc', 'ne', 0) | map(attribute='item') | join(', ') }}
     quiet: true
 
+# Without pins there is no SIF to name, but everything else (account, dirs, sbatch
+# scripts) still converges, so site.yml is safe with mcp_job_enabled=true and no
+# -e pins. The image and its full pin assert are image.yml's; the rollout playbook
+# requires the pins itself (mcp_image_pinned).
 - name: Image
   ansible.builtin.include_tasks: image.yml
+  when: mcp_image_pinned | bool
+
+- name: Image not converged, no pins given
+  ansible.builtin.debug:
+    msg: >-
+      mcp_source_commit (build) / mcp_oci_ref (pull) is empty: the image was NOT built or
+      verified this run. Normal for site.yml; playbooks/mcp-rollout.yml requires the pins.
+  when: not (mcp_image_pinned | bool)
 
 - name: Per-slot sbatch scripts
   ansible.builtin.template:

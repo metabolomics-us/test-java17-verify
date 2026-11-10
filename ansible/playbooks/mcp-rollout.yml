@@ -5,11 +5,24 @@
 #   cd ansible && ansible-playbook playbooks/mcp-rollout.yml --check --diff
 #   cd ansible && ansible-playbook playbooks/mcp-rollout.yml -e mcp_source_commit=<40-hex>
 #
-# USER-RUN against production (docs/mcp-slurm-deploy.md, cutover checklist).
+# USER-RUN against production (docs/runbooks/mcp-slurm-deploy.md, cutover checklist).
 - name: MCP rollout
   hosts: head
   tags: [mcp]
   tasks:
+    # The converge (site.yml) skips the image when no pins are given; a rollout cannot.
+    - name: A rollout needs the image pins
+      ansible.builtin.assert:
+        that:
+          - mcp_job_enabled | bool
+          - mcp_image_pinned | bool
+        fail_msg: >-
+          Pass mcp_job_enabled=true (or commit it, see the cutover checklist) and the image
+          pins: -e mcp_source_commit=<40-hex> -e mcp_builder_digest=sha256:... -e
+          mcp_runtime_digest=sha256:... (build), or -e mcp_oci_ref=<repo>@sha256:... with
+          -e mcp_image_mode=pull. Without them there is no image to start.
+        quiet: true
+
     - name: Converge the role (image, sbatch scripts) first
       ansible.builtin.include_role:
         name: mcp

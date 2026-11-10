@@ -50,7 +50,7 @@ Defaults are in `roles/mcp/defaults/main.yml`; the three shared switches are in
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `mcp_job_enabled` | `false` | master switch (role, scrape targets) |
+| `mcp_job_enabled` | `false` | master switch (role, scrape targets, alerts); **commit it as `true`, with the image pins, at the cutover** (below) |
 | `mcp_slots` | `a: kvm-node-3:8181`, `b: kvm-node-4:8182` | the pair; **guessed**, confirm |
 | `mcp_scrape_legacy` | `true` | keep scraping the systemd unit until it is retired |
 | `mcp_root` | `/opt/ohpc/pub/mcp` | shared (BeeGFS) root: images, slurm, logs, state, secrets, build |
@@ -131,7 +131,7 @@ sha256 is recorded in `state/sbatch.<slot>`). Otherwise it starts a fresh job in
 slot, so **run `mcp-rollout.yml` at least every 2 days** (cron or calendar; shorter than
 `mcp_rollout_min_remaining`): each run is a cheap no-op until the job is in its last 3 days,
 then it renews it. `-e mcp_rollout_force=true` renews regardless. No timer is installed on
-purpose. The only safety net is the Prometheus alert `McpDown` (`sum(up{job="mcp"}) == 0`
+purpose. The only safety net is the Prometheus alert `McpDown` (`sum(up{job="mcp",service="mcp-slurm"}) == 0`
 for 2 m, critical; `roles/monitoring/files/mcp-alerts.yml`, installed only while
 `mcp_job_enabled`).
 
@@ -168,6 +168,13 @@ same for both slot nodes. A *running* job whose node rebooted is gone with the n
 anyway; the next rollout restores both. Follow-up: bake the rules into the node overlay.
 
 ## Rollout
+
+`site.yml` is safe with `mcp_job_enabled: true` and **no** pins: the converge then skips
+the image (it prints that it did) and still converges the account, directories, secrets
+checks and sbatch scripts; the pin assert (`mcp_image_pinned`) is in
+`playbooks/mcp-rollout.yml`, which refuses to start without the pins. With the switch
+`false` site.yml skips the role entirely and the monitoring role renders only the legacy
+target (it asserts at least one target exists).
 
 ```sh
 cd ansible
@@ -230,7 +237,7 @@ Steps marked **USER-RUN** are not performed by tooling and need the user present
    - the smoke script from plan Task 0.3: `MCP_ACCESS_TOKEN=... go-assistant-mcp/scripts/smoke_client.sh https://<test host>` exits 0 (healthz 200, `tools/list` >= 1 tool);
    - kill the job mid-SSE: hold an SSE GET open (`curl -N -H 'Authorization: Bearer ...' -H 'Accept: text/event-stream' .../mcp`), `scancel` the active job, confirm the stream ends and the **client reconnects** to the standby/new job (Review Focus 5);
    - rollback drill: roll out a second image, `mcp-rollback.yml`, confirm the previous image and upstream are back and `/healthz` is 200.
-3. **USER-RUN, production cutover, user present**: confirm the secrets file is complete and **rotated** (nothing restored from the pre-rebuild host); `mcp-rollout.yml` with `mcp_job_enabled=true`; the first rollout's upstream swap replaces the loopback seed, so clients move from the systemd unit to the job at the reload. Immediately stop (do not delete) the old `mcp-standalone` user unit.
+3. **USER-RUN, production cutover, user present**: confirm the secrets file is complete and **rotated** (nothing restored from the pre-rebuild host); `mcp-rollout.yml` with `-e mcp_job_enabled=true` and the image pins (the playbook refuses to run without them); the first rollout's upstream swap replaces the loopback seed, so clients move from the systemd unit to the job at the reload. Immediately stop (do not delete) the old `mcp-standalone` user unit. **Then commit `mcp_job_enabled: true` and the pins (`mcp_source_commit`, `mcp_builder_digest`, `mcp_runtime_digest`, or `mcp_oci_ref`) to `group_vars/all/main.yml`** (reviewed PR). Until you do, the next `site.yml` converges with the switch off: the role is skipped, the `mcp` scrape targets for the slots and `McpDown` are removed while nginx still fronts the job.
 4. **USER-RUN, soak**: keep the old unit **stopped but intact** (binary, snapshots, env) for rollback until a day of clean `mcp_tool_calls_total` growth on the job targets (`increase(mcp_tool_calls_total{service="mcp-slurm"}[1h]) > 0` and no error spike). Then set `mcp_scrape_legacy: false`.
 5. Retire `go-modules/scripts/deploy_mcp_standalone.sh` and `Dockerfile.mcp` (separate change, after the soak) and record the cutover date in `mcp-lc-binbase.md`.
 

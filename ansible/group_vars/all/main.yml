@@ -265,10 +265,14 @@ vault_mikrotik_monitor_password: !vault |
           3639343164656538660a626633356338643739313431313036353535653433336233636236666337
           64316537363037613437386236656238666463626338326239616131656265653934
 
-# --- MCP gateway as a Slurm job (roles/mcp, docs/mcp-slurm-deploy.md) ---
+# --- MCP gateway as a Slurm job (roles/mcp, docs/runbooks/mcp-slurm-deploy.md) ---
 # Master switch. Off, the role converges nothing, nginx keeps its loopback
 # upstream (127.0.0.1:8180, the systemd unit) and prometheus scrapes only that.
-# Flip it only at the user-run production cutover.
+# Flip it only at the user-run production cutover, and at the cutover COMMIT the
+# flip (true) and the image pins (mcp_source_commit, mcp_builder_digest,
+# mcp_runtime_digest, ...) here or in group_vars: a rollout run with only
+# `-e mcp_job_enabled=true` leaves nginx on the job while the next site.yml, without
+# the -e, would stop converging the role and drop the job's scrape targets and alerts.
 mcp_job_enabled: false
 # Two fixed slots, each pinned to one node and one port, so the nginx upstream,
 # the node firewall rule and the prometheus targets are all static and known

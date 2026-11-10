@@ -59,6 +59,11 @@ mcp_source_commit: ""
 mcp_source_branch: main
 # Module path of the server inside the repo.
 mcp_source_package: ./go-assistant-mcp/cmd/server
+# True when the image inputs needed to name a SIF are set. site.yml converges the
+# role with only mcp_job_enabled flipped (the pins are rollout-time inputs), so the
+# converge skips the image while this is false; playbooks/mcp-rollout.yml refuses to
+# run unless it is true.
+mcp_image_pinned: "{{ (mcp_image_mode == 'build' and mcp_source_commit | length > 0) or (mcp_image_mode == 'pull' and mcp_oci_ref | length > 0) }}"
 # The server needs cgo (pganalyze pg_query_go), so: a glibc Go image WITH gcc,
 # and a runtime base of the SAME distro/libc. Never alpine, never CGO_ENABLED=0.
 # Both pinned by digest (docker image inspect / skopeo inspect); required.

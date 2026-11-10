@@ -90,7 +90,7 @@ scrape_configs:
   # and errors -- see the go-assistant-mcp telemetry work (2026-09-21).
   - job_name: mcp
     static_configs:
-{% if mcp_scrape_legacy | default(true) %}
+{% if mcp_scrape_legacy | default(true) | bool %}
       - targets: ['127.0.0.1:8180']
         labels: {instance: 'mcp.metabolomics.us', service: 'mcp-standalone'}
 {% endif %}

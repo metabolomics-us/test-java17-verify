@@ -54,6 +54,16 @@
   when: mcp_job_enabled | default(false) | bool
   notify: Restart prometheus
 
+# The mcp job needs at least one target: the legacy unit and/or the Slurm slots.
+- name: The mcp scrape job must have a target
+  ansible.builtin.assert:
+    that: (mcp_scrape_legacy | default(true) | bool) or (mcp_job_enabled | default(false) | bool)
+    fail_msg: >-
+      mcp_scrape_legacy is false while mcp_job_enabled is false: the mcp scrape job
+      would have no targets. Turn the legacy scrape off only together with
+      mcp_job_enabled=true (docs/runbooks/mcp-slurm-deploy.md, cutover checklist).
+    quiet: true
+
 - name: Prometheus scrape config
   ansible.builtin.template:
     src: prometheus.yml.j2
