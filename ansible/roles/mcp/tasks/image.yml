@@ -160,8 +160,8 @@
     argv: [cat, "{{ mcp_sif }}.sha256"]
   register: mcp_sidecar
   changed_when: false
-  failed_when: false
   check_mode: false
+  when: mcp_sif_final.stat.exists
 
 - name: The SIF must match its recorded digest
   ansible.builtin.assert:
@@ -171,4 +171,4 @@
       {{ mcp_sif }}.sha256 ({{ mcp_sidecar.stdout | default('') | trim }}). The SIF changed
       after it was recorded. Investigate; do not delete the sidecar to make this pass.
     quiet: true
-  when: mcp_sif_final.stat.exists and mcp_sidecar.rc == 0
+  when: mcp_sif_final.stat.exists
