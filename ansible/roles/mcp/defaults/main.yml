@@ -20,6 +20,8 @@ mcp_slurm_dir: "{{ mcp_root }}/slurm"
 mcp_log_dir: "{{ mcp_root }}/logs"
 mcp_state_dir: "{{ mcp_root }}/state"
 mcp_build_root: "{{ mcp_root }}/build"
+# The nginx include the rollout rewrites (conf.d/mcp.conf includes it).
+mcp_upstream_inc: /etc/nginx/mcp/upstream.inc
 
 # Placed out of band, like openviking's: this role enforces owner and mode and
 # asserts the file exists and carries the required KEY NAMES; it never reads or

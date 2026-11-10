@@ -231,13 +231,13 @@
     # when this run took its own.
     - name: Drop any stale upstream backup
       ansible.builtin.file:
-        path: /etc/nginx/mcp/upstream.inc.pre-rollout
+        path: "{{ mcp_upstream_inc }}.pre-rollout"
         state: absent
 
     - name: Keep the current upstream
       ansible.builtin.copy:
-        src: /etc/nginx/mcp/upstream.inc
-        dest: /etc/nginx/mcp/upstream.inc.pre-rollout
+        src: "{{ mcp_upstream_inc }}"
+        dest: "{{ mcp_upstream_inc }}.pre-rollout"
         remote_src: true
         owner: root
         group: root
@@ -334,7 +334,7 @@
     - name: Switch the nginx upstream to the new slot
       ansible.builtin.template:
         src: mcp-upstream.inc.j2
-        dest: /etc/nginx/mcp/upstream.inc
+        dest: "{{ mcp_upstream_inc }}"
         owner: root
         group: root
         mode: "0644"
@@ -403,7 +403,7 @@
     - name: Drop the cancelled slot from the upstream
       ansible.builtin.template:
         src: mcp-upstream.inc.j2
-        dest: /etc/nginx/mcp/upstream.inc
+        dest: "{{ mcp_upstream_inc }}"
         owner: root
         group: root
         mode: "0644"
@@ -427,22 +427,27 @@
     # was never touched), reload only if that changed it, and drop the new job. After
     # the switch the new job is live and must NOT be cancelled: fail loudly and let
     # the operator reconcile (docs/runbooks/mcp-slurm-deploy.md, "Rollout failed late").
+    # Each cleanup step is attempted even if an earlier one failed (a failed restore
+    # must not leave the new job running), and every failure is named in the final
+    # message below; nothing here is swallowed silently.
     - name: Put the previous upstream back
       ansible.builtin.copy:
-        src: /etc/nginx/mcp/upstream.inc.pre-rollout
-        dest: /etc/nginx/mcp/upstream.inc
+        src: "{{ mcp_upstream_inc }}.pre-rollout"
+        dest: "{{ mcp_upstream_inc }}"
         remote_src: true
         owner: root
         group: root
         mode: "0644"
       register: mcp_upstream_restored
-      failed_when: false
+      ignore_errors: true  # reported by "Rollout failed" below
       when: not (mcp_switched | default(false)) and (mcp_upstream_saved | default(false))
 
     - name: Reload nginx if the upstream was put back
       ansible.builtin.systemd:
         name: nginx
         state: reloaded
+      register: mcp_restore_reload
+      ignore_errors: true  # reported by "Rollout failed" below
       when: mcp_upstream_restored is changed
 
     - name: Cancel the new job
@@ -450,16 +455,36 @@
         argv: [scancel, --name, "mcp-{{ mcp_target.name }}", --user, "{{ mcp_user }}"]
       become: true
       become_user: "{{ mcp_user }}"
+      register: mcp_new_cancel
       changed_when: true
-      failed_when: false
+      ignore_errors: true  # reported by "Rollout failed" below
       when: not (mcp_switched | default(false))
 
     - name: Rollout failed, report which state was left
       ansible.builtin.fail:
         msg: >-
-          Rollout of {{ mcp_rollout_sif }} to slot {{ mcp_target.name }} failed
+          Rollout of {{ mcp_rollout_sif }} to slot {{ mcp_target.name }} failed in task
+          "{{ ansible_failed_task.name | default('?') }}"
           {{ 'AFTER the nginx switch; the new job is live, reconcile state by hand'
-             if mcp_switched | default(false) else 'and was undone' }}.
+             if mcp_switched | default(false) else 'before the nginx switch' }}.
+          {% if mcp_upstream_restored is failed -%}
+          upstream.inc NOT restored, names a dead slot: {{ mcp_upstream_inc }} still lists
+          the new slot but its job was not kept. Restore it by hand from
+          {{ mcp_upstream_inc }}.pre-rollout, run nginx -t and reload nginx
+          ({{ mcp_upstream_restored.msg | default('') }}).
+          {%- endif %}
+          {% if mcp_restore_reload is failed -%}
+          nginx did NOT reload after the upstream was put back; it still serves the new
+          upstream until it reloads ({{ mcp_restore_reload.msg | default('') }}).
+          {%- endif %}
+          {% if mcp_new_cancel is failed -%}
+          The new job in slot {{ mcp_target.name }} was NOT cancelled (scancel failed:
+          {{ mcp_new_cancel.stderr | default(mcp_new_cancel.msg | default('')) }}); cancel
+          it by hand: scancel --name mcp-{{ mcp_target.name }} --user {{ mcp_user }}.
+          {%- endif %}
+          {% if not (mcp_switched | default(false)) and mcp_upstream_restored is not failed and mcp_restore_reload is not failed and mcp_new_cancel is not failed -%}
+          The previous upstream and the old job were left as they were.
+          {%- endif %}
           Job logs: {{ mcp_log_dir }}/mcp-{{ mcp_target.name }}-*.log
 
 - name: WARNING, rolled out WITHOUT slot protection
