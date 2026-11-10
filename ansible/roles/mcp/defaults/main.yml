@@ -97,3 +97,17 @@ mcp_health_retries: 60
 mcp_health_delay: 5
 # slurm account/qos, if the cluster requires one for the mcp user.
 mcp_slurm_account: ""
+# ---- slot protection ----------------------------------------------------------
+# The slots run on SHARED compute nodes and their ports are not reserved: another
+# user's job on a slot's node could hold the port and be handed OAuth bearer tokens
+# by nginx. Close that with ONE of these (both are optional so a first converge on
+# the guessed setup still works; the rollout then prints a WARNING that the slots
+# are unprotected, and fails if mcp_require_slot_protection is true):
+#   mcp_slurm_reservation: a Slurm reservation covering both slot nodes that the
+#     mcp account may use (scontrol create reservation ... users=mcp nodes=...).
+#   mcp_slurm_exclusive: sbatch --exclusive (the job gets its node to itself).
+# Non-Slurm processes (ssh sessions) are not stopped by either.
+mcp_slurm_reservation: ""
+mcp_slurm_exclusive: false
+# true: refuse to roll out unless a reservation or exclusive is configured.
+mcp_require_slot_protection: false

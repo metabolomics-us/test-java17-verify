@@ -2,9 +2,12 @@
 # Overlap-start rollout, run on the head (playbooks/mcp-rollout.yml):
 #   1. start the job in the IDLE slot from mcp_rollout_sif (default: mcp_sif)
 #   2. wait for /healthz on that node:port, asked from this host (the only host
-#      nginx, and the firewall, will accept)
+#      nginx, and the firewall, will accept), and require it to report the version
+#      this image was built as (MCP_BUILD_VERSION = the commit12 in the SIF name)
 #   3. rewrite the upstream (new slot primary, old slot backup), nginx -t, reload
-#   4. scancel the old job and record the new state
+#   4. scancel the old job, record the new state, and rewrite the upstream once more
+#      so it lists ONLY the live slot (a backup entry for a cancelled slot would let
+#      anyone who grabs that node:port receive bearer tokens)
 # A failure before step 3 cancels the new job and leaves nginx and the old job
 # untouched. Re-running with nothing to change is a no-op. In --check nothing is
 # submitted, cancelled or reloaded; the plan is printed instead.
@@ -35,6 +38,43 @@
       absolute path of the SIF to run (no commas or spaces; the image tasks set it,
       rollback.yml takes it from state).
     quiet: true
+
+# What /healthz must report: the sbatch sets MCP_BUILD_VERSION to the SIF's
+# basename without the mcp- prefix and .sif suffix.
+- name: Version the new job must report
+  ansible.builtin.set_fact:
+    mcp_rollout_version: "{{ mcp_rollout_sif | basename | regex_replace('[.]sif$', '') | regex_replace('^mcp-', '') }}"
+
+# The slots run on shared compute nodes. Without a reservation or exclusive nodes,
+# another user's job can sit on a slot's port, and nginx (primary or backup) would
+# forward OAuth bearer tokens to it. The /healthz version check below is identity
+# CHECKING, not authentication (the version is public): it catches an accidental
+# squatter, a reservation or --exclusive is what excludes a hostile one.
+- name: Slot protection is configured
+  ansible.builtin.set_fact:
+    mcp_slots_protected: "{{ (mcp_slurm_reservation | length > 0) or (mcp_slurm_exclusive | bool) }}"
+
+- name: Refuse unprotected slots when protection is required
+  ansible.builtin.assert:
+    that: mcp_slots_protected | bool or not (mcp_require_slot_protection | bool)
+    fail_msg: >-
+      mcp_require_slot_protection is set but neither mcp_slurm_reservation nor
+      mcp_slurm_exclusive is: the slot ports on shared compute nodes are open to
+      squatting by other users' jobs. Create a reservation for the {{ mcp_user }}
+      account on the slot nodes (scontrol create reservation) and set
+      mcp_slurm_reservation, or set mcp_slurm_exclusive=true.
+    quiet: true
+
+- name: WARNING, the slots are NOT protected against port squatting
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: neither mcp_slurm_reservation nor mcp_slurm_exclusive is set. The MCP
+      job shares {{ mcp_slots | map(attribute='node') | join(', ') }} with other users;
+      a job of theirs holding port {{ mcp_slots | map(attribute='port') | join(' or ') }}
+      could receive OAuth bearer tokens through nginx. The version check only catches
+      accidents. Set mcp_slurm_reservation (or mcp_slurm_exclusive) before real use
+      (docs/runbooks/mcp-slurm-deploy.md, "Slot protection").
+  when: not (mcp_slots_protected | bool)
 
 - name: Read rollout state
   ansible.builtin.command:
@@ -89,10 +129,13 @@
       {{ days * 86400 + hms[0] * 3600 + hms[1] * 60 + hms[2] }}
       {%- else -%}-1{%- endif -%}
 
+# Healthy means 200 AND the version of the image this slot is recorded as running.
+# A failed probe is reported in "Rolling out because", not swallowed.
 - name: Is the active slot healthy
   ansible.builtin.uri:
     url: "http://{{ mcp_active.node }}:{{ mcp_active.port }}/healthz"
     timeout: 5
+    return_content: true
   register: mcp_active_health
   failed_when: false
   check_mode: false
@@ -122,8 +165,11 @@
               else ['active job is ' ~ (mcp_active_state or 'gone')])
          + ([] if mcp_active | length == 0 or mcp_state['sif.' ~ mcp_active.name] == mcp_rollout_sif
               else ['image changes from ' ~ mcp_state['sif.' ~ mcp_active.name]])
-         + ([] if mcp_active | length == 0 or (mcp_active_health.status | default(0)) == 200
-              else ['active slot does not answer /healthz'])
+         + ([] if mcp_active | length == 0
+                 or ((mcp_active_health.status | default(0)) == 200
+                     and (mcp_active_health.json | default({})).version | default('') == (mcp_state['sif.' ~ mcp_active.name] | basename | regex_replace('[.]sif$', '') | regex_replace('^mcp-', '')))
+              else ['active slot does not answer /healthz with its own version (status '
+                    ~ (mcp_active_health.status | default('none')) ~ ')'])
          + ([] if mcp_active | length == 0 or (mcp_active_left_s | int) > (mcp_rollout_min_remaining | int)
               else ['remaining walltime ' ~ mcp_active_left_s ~ 's is not above ' ~ mcp_rollout_min_remaining ~ 's (the job is renewed)'])
          + ([] if mcp_active | length == 0 or mcp_state['sbatch.' ~ mcp_active.name] == mcp_sbatch_sum[mcp_active.name]
@@ -229,15 +275,35 @@
           78 = secrets file).
         quiet: true
 
-    - name: Wait for /healthz on the new node:port
+    # Identity: 200 is not enough, the answer must carry the version this image was
+    # started as. The server does not echo a per-job nonce (/healthz returns only
+    # status and version), so this cannot tell our job from a squatter that copies
+    # the version; see "Slot protection" in the runbook.
+    - name: Wait for /healthz on the new node:port to report this image's version
       ansible.builtin.uri:
         url: "http://{{ mcp_target.node }}:{{ mcp_target.port }}/healthz"
         timeout: 5
-        status_code: 200
+        return_content: true
       register: mcp_new_health
-      until: mcp_new_health.status == 200
+      failed_when: false
+      until: >-
+        mcp_new_health.status | default(0) == 200
+        and (mcp_new_health.json | default({})).version | default('') == mcp_rollout_version
       retries: "{{ mcp_health_retries }}"
       delay: "{{ mcp_health_delay }}"
+
+    - name: The new slot must answer as this image
+      ansible.builtin.assert:
+        that:
+          - mcp_new_health.status | default(0) == 200
+          - (mcp_new_health.json | default({})).version | default('') == mcp_rollout_version
+        fail_msg: >-
+          {{ mcp_target.node }}:{{ mcp_target.port }}/healthz answered status
+          {{ mcp_new_health.status | default('none') }} with version
+          '{{ (mcp_new_health.json | default({})).version | default('') }}', expected 200
+          with '{{ mcp_rollout_version }}'. A different version here means something other
+          than the job just started holds the port.
+        quiet: true
 
     # nginx -t is the validator: the include is only meaningful inside the whole
     # configuration, so a temp-file `validate:` cannot check it. The file is
@@ -252,6 +318,7 @@
         mode: "0644"
       vars:
         mcp_upstream_active: "{{ mcp_target.name }}"
+        mcp_upstream_slots: "{{ [mcp_target] + ([mcp_active] if mcp_active | length > 0 else []) }}"
       register: mcp_upstream_file
 
     - name: Validate nginx before reloading it
@@ -290,17 +357,48 @@
       loop_control:
         label: "{{ item.name }}"
 
-    # Tolerant: the old job may already be gone (finished, or cancelled by hand), and
-    # scancel then exits non-zero. Traffic is already on the new slot either way.
+    # The old job may legitimately be gone already (finished, or cancelled by hand):
+    # ask squeue first and cancel only a job that is still there. A scancel that then
+    # fails is a real failure and stops the play (state already names the live slot).
+    - name: Is the old job still in the queue
+      ansible.builtin.command:
+        argv: [squeue, -h, -j, "{{ mcp_state['job.' ~ mcp_active.name] }}", -o, "%T"]
+      register: mcp_old_job
+      changed_when: false
+      failed_when: mcp_old_job.rc != 0 and 'Invalid job id' not in mcp_old_job.stderr
+      when: mcp_active | length > 0 and (mcp_state['job.' ~ mcp_active.name] | length > 0)
+
     - name: Cancel the old job
       ansible.builtin.command:
         argv: [scancel, "{{ mcp_state['job.' ~ mcp_active.name] }}"]
       become: true
       become_user: "{{ mcp_user }}"
-      register: mcp_old_cancel
-      changed_when: mcp_old_cancel.rc == 0
-      failed_when: false
-      when: mcp_active | length > 0 and (mcp_state['job.' ~ mcp_active.name] | length > 0)
+      changed_when: true
+      when: mcp_old_job.stdout | default('') | trim | length > 0
+
+    # Only the live slot stays in the upstream: a `backup` entry for the cancelled
+    # slot would route requests (and bearer tokens) to whoever takes that port.
+    - name: Drop the cancelled slot from the upstream
+      ansible.builtin.template:
+        src: mcp-upstream.inc.j2
+        dest: /etc/nginx/mcp/upstream.inc
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        mcp_upstream_active: "{{ mcp_target.name }}"
+        mcp_upstream_slots: "{{ [mcp_target] }}"
+      register: mcp_upstream_final
+
+    - name: Validate nginx before the final reload
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Reload nginx with only the live slot
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+      when: mcp_upstream_final is changed
 
   rescue:
     # Before the switch: put back the exact upstream that was serving (a no-op if it
@@ -341,3 +439,11 @@
           {{ 'AFTER the nginx switch; the new job is live, reconcile state by hand'
              if mcp_switched | default(false) else 'and was undone' }}.
           Job logs: {{ mcp_log_dir }}/mcp-{{ mcp_target.name }}-*.log
+
+- name: WARNING, rolled out WITHOUT slot protection
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: slot {{ mcp_target.name }} is live on {{ mcp_target.node }}:{{ mcp_target.port }} with no
+      reservation and no --exclusive; a squatter on a slot port could receive bearer
+      tokens. See "Slot protection" in docs/runbooks/mcp-slurm-deploy.md.
+  when: not ansible_check_mode and not (mcp_rollout_noop | bool) and not (mcp_slots_protected | bool)

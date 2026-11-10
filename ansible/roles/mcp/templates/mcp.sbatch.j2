@@ -19,6 +19,12 @@
 {% if mcp_slurm_account | length > 0 %}
 #SBATCH --account={{ mcp_slurm_account }}
 {% endif %}
+{% if mcp_slurm_reservation | length > 0 %}
+#SBATCH --reservation={{ mcp_slurm_reservation }}
+{% endif %}
+{% if mcp_slurm_exclusive | bool %}
+#SBATCH --exclusive
+{% endif %}
 
 set -uo pipefail
 

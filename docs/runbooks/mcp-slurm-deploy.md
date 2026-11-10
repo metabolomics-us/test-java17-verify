@@ -21,7 +21,7 @@ is unchanged. Minimum ansible-core for the mcp role: **2.14** (the head's versio
 client --443--> nginx (head, kvm-node-12) --/healthz served by nginx itself
                   |  upstream mcp_backend (/etc/nginx/mcp/upstream.inc)
                   |    server <node-a>:8181 max_fails=3 fail_timeout=10s          (primary)
-                  |    server <node-b>:8182 max_fails=3 fail_timeout=10s backup   (standby)
+                  |    server <node-b>:8182 max_fails=3 fail_timeout=10s backup   (only DURING a rollout)
                   v
           Slurm job mcp-<slot> on that node: apptainer exec mcp-<commit12>.sif
           (env file bind-mounted read-only, listens 0.0.0.0:<slot port>)
@@ -66,6 +66,9 @@ Defaults are in `roles/mcp/defaults/main.yml`; the three shared switches are in
 | `mcp_signal_lead` | `120` | seconds before walltime the batch shell gets SIGTERM |
 | `mcp_health_retries` / `mcp_health_delay` | `60` / `5` | health wait (5 min) |
 | `mcp_slurm_account` | empty | `--account`, if the cluster needs one |
+| `mcp_slurm_reservation` | empty | `--reservation=<name>`: a reservation for the `mcp` account on the slot nodes (see "Slot protection") |
+| `mcp_slurm_exclusive` | `false` | `--exclusive` |
+| `mcp_require_slot_protection` | `false` | `true`: the rollout fails unless a reservation or `--exclusive` is set |
 
 Digests: `skopeo inspect --format '{{.Digest}}' docker://golang:1.26.3-bookworm` (and
 `docker://debian:bookworm-slim`), reviewed by a human; never a floating tag.
@@ -129,6 +132,20 @@ purpose. The only safety net is the Prometheus alert `McpDown` (`sum(up{job="mcp
 for 2 m, critical; `roles/monitoring/files/mcp-alerts.yml`, installed only while
 `mcp_job_enabled`).
 
+## Slot protection
+
+The slots run on shared compute nodes and the ports are not reserved. Another user's job
+on a slot's node could bind that port and nginx (as primary, or as `backup` while a
+rollout overlaps) would forward OAuth bearer tokens to it. The version check at rollout
+and in the no-op test only catches an accidental squatter: `/healthz` returns just
+`{"status","version"}` and the version is public, so there is **no per-job nonce** (the
+server would have to echo one). What actually closes the hole is a Slurm reservation for
+the `mcp` account on both slot nodes (`mcp_slurm_reservation`) or `--exclusive`
+(`mcp_slurm_exclusive`); neither stops non-Slurm processes (ssh sessions). Both are
+optional so the guessed first setup still works, but while neither is set every rollout
+prints `WARNING ... NOT protected` (twice), and `mcp_require_slot_protection: true` turns it
+into a failure. Set one of them, then require it, before the cutover.
+
 ## Node firewall
 
 `tasks/firewall.yml` runs on each slot's node. It finds the interface that routes to the
@@ -152,12 +169,15 @@ ansible-playbook playbooks/mcp-rollout.yml -e mcp_source_commit=<40-hex> -e mcp_
 ```
 
 1. converge the role (image, scripts); 2. `sbatch` in the idle slot with `MCP_SIF`;
-3. wait for state `RUNNING` then `GET http://<node>:<port>/healthz` = 200, asked **from
-the head** (the only host the firewall admits; nginx's own `/healthz` is static and
-proves nothing about the backend); 4. rewrite the upstream (new = primary, old =
-`backup`), `nginx -t`, **reload** (never restart: long-lived SSE); 5. `scancel` the old
-job and record state (state is written **before** the cancel, and the cancel is
-tolerant, so a job that is already gone never leaves state naming the wrong slot).
+3. wait for state `RUNNING` then `GET http://<node>:<port>/healthz` = 200 **and** the
+reported `version` equal to the image's commit12, asked **from the head** (the only
+host the firewall admits; nginx's `/nginx-healthz` proves nothing about the backend);
+4. rewrite the upstream (new = primary, old = `backup`), `nginx -t`, **reload** (never
+restart: long-lived SSE); 5. record state (**before** the cancel, so a failed cancel
+never leaves state naming the wrong slot), `scancel` the old job if squeue still shows it
+(a cancel that then fails fails the play), and rewrite the upstream once more so it
+lists **only the live slot** (a `backup` line for a cancelled slot would hand requests
+and bearer tokens to whoever takes that port), `nginx -t`, reload.
 Any failure before step 4 cancels the new job, restores the exact previous
 `upstream.inc` (also on a first rollout with no active slot, from
 `upstream.inc.pre-rollout`) and leaves the old job alone. A job that reaches a terminal
