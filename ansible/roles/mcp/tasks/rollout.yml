@@ -92,6 +92,28 @@
 - name: Overlap start
   when: not ansible_check_mode and not (mcp_rollout_noop | bool)
   block:
+    # Backup of whatever serves traffic now (the loopback seed on a first rollout),
+    # taken FIRST so a failure can always put it back, active slot or not. A stale
+    # backup from an earlier run is removed up front and the restore only happens
+    # when this run took its own.
+    - name: Drop any stale upstream backup
+      ansible.builtin.file:
+        path: /etc/nginx/mcp/upstream.inc.pre-rollout
+        state: absent
+
+    - name: Keep the current upstream
+      ansible.builtin.copy:
+        src: /etc/nginx/mcp/upstream.inc
+        dest: /etc/nginx/mcp/upstream.inc.pre-rollout
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Upstream backup taken in this run
+      ansible.builtin.set_fact:
+        mcp_upstream_saved: true
+
     # A leftover job in the target slot (an earlier failed rollout) is replaced.
     # scancel exits 0 when nothing matches; then wait until the slot is really
     # empty, so the new job cannot land beside a dying one on the same port.
@@ -110,17 +132,6 @@
       retries: 24
       delay: 5
       changed_when: false
-
-    # Backup of whatever serves traffic now (the loopback seed on a first
-    # rollout), so a failure can always put it back, active slot or not.
-    - name: Keep the current upstream
-      ansible.builtin.copy:
-        src: /etc/nginx/mcp/upstream.inc
-        dest: /etc/nginx/mcp/upstream.inc.pre-rollout
-        remote_src: true
-        owner: root
-        group: root
-        mode: "0644"
 
     - name: Submit the new job
       ansible.builtin.command:
@@ -240,7 +251,7 @@
         mode: "0644"
       register: mcp_upstream_restored
       failed_when: false
-      when: not (mcp_switched | default(false))
+      when: not (mcp_switched | default(false)) and (mcp_upstream_saved | default(false))
 
     - name: Reload nginx if the upstream was put back
       ansible.builtin.systemd:

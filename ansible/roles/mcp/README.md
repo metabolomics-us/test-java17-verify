@@ -16,4 +16,5 @@ Read literally inside the container, never evaluated by a shell:
 - no quoting: the value is everything after the first `=` (quotes, `$`, spaces included);
 - blank lines and lines starting with `#` are ignored;
 - empty values and CRLF line endings are rejected (the job exits 78);
+- `PATH`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, `BASH_ENV`, `ENV` and `IFS` may not be set (exit 78);
 - every name in `mcp_required_env_keys` must be present with a value.

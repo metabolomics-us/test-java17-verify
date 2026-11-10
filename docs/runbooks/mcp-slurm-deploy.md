@@ -103,7 +103,8 @@ mounted **read-only** at `/run/secrets/mcp.env`, read *inside* the container so
 values never appear on a command line, in the sbatch script or in `scontrol show job`.
 The file is parsed literally, never evaluated as shell: one `KEY=VALUE` per line, **no
 quoting** (the value is everything after the first `=`, quotes and `$` included),
-`#` comment lines and blank lines allowed, empty values and CRLF line endings rejected.
+`#` comment lines and blank lines allowed, empty values, CRLF line endings and the variables `PATH`, `LD_PRELOAD`,
+`LD_LIBRARY_PATH`, `BASH_ENV`, `ENV`, `IFS` rejected.
 A malformed line or a required key with no value stops the job (exit 78). `MCP_LISTEN_ADDR` is
 forced to `0.0.0.0:<slot port>` after the file is sourced; `MCP_BUILD_VERSION` is the
 commit12 of the image. SIGTERM (scancel, preemption, the walltime warning) is forwarded

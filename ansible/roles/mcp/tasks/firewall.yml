@@ -19,7 +19,7 @@
 
 # The rich rules must go in the zone the fabric NIC is actually in: a rule in a
 # zone no interface is bound to is permanent-but-inert. The NIC is whichever one
-# routes to the head; an interface firewalld has no zone for (empty answer) falls
+# routes to the head; an interface firewalld has no zone for (empty or "no zone") falls
 # under the default zone.
 - name: Which interface reaches the head
   ansible.builtin.command: ip -o route get {{ head_ip }}
@@ -33,7 +33,7 @@
       set -o pipefail
       nic="$(echo '{{ mcp_fw_route.stdout }}' | sed -n 's/.* dev \([^ ]*\).*/\1/p')"
       z="$(firewall-cmd --get-zone-of-interface="$nic" 2>/dev/null)"
-      [ -n "$z" ] || z="$(firewall-cmd --get-default-zone)"
+      case "$z" in ""|"no zone") z="$(firewall-cmd --get-default-zone)";; esac
       echo "$z"
     executable: /bin/bash
   register: mcp_fw_zone_raw
