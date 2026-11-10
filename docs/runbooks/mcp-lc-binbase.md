@@ -76,6 +76,10 @@ Key behaviors to know:
   401 (the SSE stream requires auth), so a health probe on `/mcp` would always
   "fail" and auto-roll-back every deploy. `/healthz` is served ahead of the
   authenticated route and returns `200 {"status","version"}` with no credentials.
+  The script probes `https://mcp.metabolomics.us/healthz`, which nginx **proxies to the
+  backend** (`mcp.conf`), so a dead or disabled backend gives 502 and the script rolls
+  back, as intended. (`/nginx-healthz` answers 200 from nginx alone and must not be used
+  as a deploy gate.)
 - **The version is stamped into the binary** (`main-<sha>-<date>`, `-dirty` if the
   tree has uncommitted changes). Deploy from a clean tree so the stamp matches what
   actually runs; `/healthz` reports `MCP_BUILD_VERSION` (env wins if set, else the
@@ -108,7 +112,8 @@ The keys the server reads (see `go-assistant-mcp/cmd/server/main.go`):
 ### Health + version
 
 ```bash
-curl -s https://mcp.metabolomics.us/healthz     # -> {"status":"ok","version":"main-<sha>-<date>"}
+curl -s https://mcp.metabolomics.us/healthz     # -> {"status":"ok","version":"main-<sha>-<date>"}; 502 when the backend is down
+curl -s https://mcp.metabolomics.us/nginx-healthz  # nginx only: {"status":"ok","source":"nginx"}
 ```
 
 ### Logs (on whiteale)
@@ -236,8 +241,9 @@ rotated values.
 
 - **Bounded concurrency + context timeouts on DB `Acquire`** in `go-assistant-mcp` —
   the design gap that lets one stuck op wedge the whole server (see "The host wedges").
-- **`/healthz` served directly by nginx** (not proxied to the backend) so the health
-  check survives a wedged backend.
+- ~~`/healthz` served directly by nginx~~ — decided against: `/healthz` is **proxied** to the
+  backend (a static 200 hid a dead job from the deploy script); the nginx-only probe is
+  `/nginx-healthz` (`mcp.conf`).
 - **Alerting** — the `mcp` scrape job feeds dashboards only; no Alertmanager channel
   yet (cluster-wide gap, see [monitoring.md](monitoring.md)).
 - **Live re-run of the job-visibility acceptance case** against `carrot-prod` once the

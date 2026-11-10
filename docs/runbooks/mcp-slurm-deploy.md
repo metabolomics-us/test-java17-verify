@@ -8,17 +8,20 @@ stays stopped-but-intact until the cutover has proven itself (see the checklist)
 Host-side background: [mcp-lc-binbase.md](mcp-lc-binbase.md).
 
 Everything is **off by default** (`mcp_job_enabled: false`): nginx keeps its
-loopback upstream `127.0.0.1:8180` and Prometheus its single target, so merging
-this changes nothing live. One exception: the nginx role always creates
-`/etc/nginx/mcp`, seeds `upstream.inc` with the loopback upstream (if absent) and
-reloads nginx on that change, even when `mcp_job_enabled` is false; the served behaviour
-is unchanged. Minimum ansible-core for the mcp role: **2.14** (the head's version per
+loopback upstream `127.0.0.1:8180` and Prometheus its single target. Merging does,
+however, change two things on the live head, even with the job disabled: the nginx role
+creates `/etc/nginx/mcp`, seeds `upstream.inc` with the loopback upstream (if absent) and
+reloads nginx; and `mcp.conf` is replaced (upstream moved into the include, the
+`proxy_next_upstream` retry, `proxy_cache off`/`gzip off`, and `/healthz` proxied with
+short timeouts plus a new static `/nginx-healthz`). With the loopback seed the served
+behaviour is the same as before: `/healthz` reaches the systemd unit, as it did when the
+vhost proxied everything. Minimum ansible-core for the mcp role: **2.14** (the head's version per
 `requirements.yml`); syntax-checked against 2.14.18 and 2.22.
 
 ## Shape
 
 ```
-client --443--> nginx (head, kvm-node-12) --/healthz served by nginx itself
+client --443--> nginx (head, kvm-node-12) --/healthz proxied to the backend; /nginx-healthz static
                   |  upstream mcp_backend (/etc/nginx/mcp/upstream.inc)
                   |    server <node-a>:8181 max_fails=3 fail_timeout=10s          (primary)
                   |    server <node-b>:8182 max_fails=3 fail_timeout=10s backup   (only DURING a rollout)
@@ -176,7 +179,7 @@ ansible-playbook playbooks/mcp-rollout.yml -e mcp_source_commit=<40-hex> -e mcp_
 0. ensure the target node's firewall (below); 1. converge the role (image, scripts); 2. `sbatch` in the idle slot with `MCP_SIF`;
 3. wait for state `RUNNING` then `GET http://<node>:<port>/healthz` = 200 **and** the
 reported `version` equal to the image's commit12, asked **from the head** (the only
-host the firewall admits; nginx's `/nginx-healthz` proves nothing about the backend);
+host the firewall admits; nginx's `/nginx-healthz` is static and proves nothing about the backend; `/healthz` through nginx is proxied);
 4. rewrite the upstream (new = primary, old = `backup`), `nginx -t`, **reload** (never
 restart: long-lived SSE); 5. record state (**before** the cancel, so a failed cancel
 never leaves state naming the wrong slot), `scancel` the old job if squeue still shows it
@@ -210,7 +213,7 @@ checklist's last item.
 `/mcp` holds a server-to-client SSE stream with 15 s keepalives: `proxy_buffering off`,
 `proxy_cache off`, `gzip off`, `proxy_read_timeout`/`send_timeout 3600s`,
 HTTP/1.1 with `Connection ""`. `proxy_next_upstream` retries once on connect
-error/timeout/502/503 (nginx does not replay POSTs). `/healthz` stays answered by nginx.
+error/timeout/502/503 (nginx does not replay POSTs). `/healthz` is proxied to the backend (short timeouts; 502 while no job answers); `/nginx-healthz` is the static nginx-only probe.
 A stream cut by a job dying is not resumable by nginx; the client must reconnect (this is
 exactly what step 3 below verifies).
 
