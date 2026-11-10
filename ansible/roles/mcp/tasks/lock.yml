@@ -13,7 +13,8 @@
   register: mcp_lock_stat
   check_mode: false
 
-- name: Take the rollout lock  # noqa deprecated-command-syntax no-free-form (mkdir is the atomic lock; file/state=directory is idempotent and would not fail on a held lock)
+# mkdir is the atomic lock: file/state=directory is idempotent and would not fail on a held lock.
+- name: Take the rollout lock  # noqa deprecated-command-syntax no-free-form
   ansible.builtin.command:
     argv: [mkdir, "{{ mcp_state_dir }}/lock"]
   become: true
