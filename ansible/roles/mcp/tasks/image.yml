@@ -45,14 +45,14 @@
         mode: "0700"
       loop: [absent, directory]
 
-    - name: Clone origin
+    - name: Clone origin  # noqa command-instead-of-module
       ansible.builtin.command:
         argv: [git, clone, --quiet, --no-checkout, "{{ mcp_source_repo }}", "{{ mcp_build_root }}/work/src"]
       become: true
       become_user: "{{ mcp_user }}"
       changed_when: true
 
-    - name: The pinned commit must be on origin/{{ mcp_source_branch }}
+    - name: The pinned commit must be on origin/{{ mcp_source_branch }}  # noqa command-instead-of-module
       ansible.builtin.command:
         argv: [git, -C, "{{ mcp_build_root }}/work/src", merge-base, --is-ancestor,
                "{{ mcp_source_commit }}", "origin/{{ mcp_source_branch }}"]
@@ -60,7 +60,7 @@
       become_user: "{{ mcp_user }}"
       changed_when: false
 
-    - name: Check out the pinned commit
+    - name: Check out the pinned commit  # noqa command-instead-of-module
       ansible.builtin.command:
         argv: [git, -C, "{{ mcp_build_root }}/work/src", checkout, --quiet, --detach, "{{ mcp_source_commit }}"]
       become: true
