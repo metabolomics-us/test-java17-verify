@@ -12,7 +12,7 @@
   loop: [previous_sif, active_slot]
   register: mcp_rb_raw
   changed_when: false
-  failed_when: false
+  failed_when: mcp_rb_raw.rc != 0 and 'No such file' not in mcp_rb_raw.stderr
   check_mode: false
 
 - name: Active slot's SIF
@@ -20,7 +20,7 @@
     argv: [cat, "{{ mcp_state_dir }}/sif.{{ mcp_rb_raw.results[1].stdout | trim }}"]
   register: mcp_rb_active_sif
   changed_when: false
-  failed_when: false
+  failed_when: mcp_rb_active_sif.rc != 0 and 'No such file' not in mcp_rb_active_sif.stderr
   check_mode: false
   when: (mcp_rb_raw.results[1].stdout | trim) | length > 0
 

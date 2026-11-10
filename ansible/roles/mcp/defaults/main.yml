@@ -98,6 +98,11 @@ mcp_walltime: "7-00:00:00"
 mcp_rollout_min_remaining: 259200
 # true: roll out even when the active job would be kept (-e mcp_rollout_force=true).
 mcp_rollout_force: false
+# The rollout derives the active slot from state + the nginx upstream + squeue and
+# refuses when they disagree or the state is missing. Override: "none" = first
+# rollout (nothing runs yet, empty queue), or a slot name = that slot serves, trust
+# it (recovery after lost state). Empty = derive and verify.
+mcp_rollout_active_override: ""
 mcp_signal_lead: 120
 mcp_listen_host: 0.0.0.0
 mcp_health_retries: 60

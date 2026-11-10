@@ -19,6 +19,10 @@
 #   sif.<slot>        SIF that slot's job runs
 #   sbatch.<slot>     sha256 of the sbatch script that slot's job was submitted from
 #   previous_sif      SIF the previous active slot ran (rollback.yml uses it)
+# The active slot is derived from state AND the nginx upstream (primary server) AND
+# squeue; if they disagree, or the state is missing, the rollout refuses to run.
+# -e mcp_rollout_active_override=none (first rollout) or =<slot> (recovery) names the
+# truth explicitly.
 #
 # A rollout also RENEWS the job: the job has a walltime (mcp_walltime) and nothing
 # else restarts it. A re-run is therefore a no-op only while ALL of these hold: the
@@ -77,6 +81,8 @@
       (docs/runbooks/mcp-slurm-deploy.md, "Slot protection").
   when: not (mcp_slots_protected | bool)
 
+# A missing file reads as empty (state not written yet); any other failure to read
+# it (permissions, I/O) aborts the rollout.
 - name: Read rollout state
   ansible.builtin.command:
     argv: [cat, "{{ mcp_state_dir }}/{{ item }}"]
@@ -85,20 +91,105 @@
          "sbatch.{{ mcp_slots[0].name }}", "sbatch.{{ mcp_slots[1].name }}"]
   register: mcp_state_raw
   changed_when: false
-  failed_when: false
+  failed_when: mcp_state_raw.rc != 0 and 'No such file' not in mcp_state_raw.stderr
   check_mode: false
 
-- name: Work out the current and the target slot
+- name: Index the rollout state
   ansible.builtin.set_fact:
     mcp_state: "{{ dict(mcp_state_raw.results | map(attribute='item') | zip(mcp_state_raw.results | map(attribute='stdout') | map('trim'))) }}"
+
+# The active slot is not taken from the state files alone: the nginx upstream (which
+# slot is primary) and the queue (which jobs exist) must agree with them, or the
+# target would be computed from a stale file and the rollout could cancel or replace
+# the wrong job.
+- name: Read the nginx upstream
+  ansible.builtin.slurp:
+    src: "{{ mcp_upstream_inc }}"
+  register: mcp_upstream_raw
+
+- name: Jobs of the service account in the queue
+  ansible.builtin.command:
+    argv: [squeue, -h, -u, "{{ mcp_user }}", -o, "%i %j"]
+  register: mcp_queue
+  changed_when: false
+  check_mode: false
+
+- name: Servers in the upstream and mcp-<slot> jobs in the queue
+  ansible.builtin.set_fact:
+    mcp_upstream_servers: >-
+      {{ (mcp_upstream_raw.content | b64decode).splitlines()
+         | select('match', '^\s*server\s') | reject('search', '\sbackup\s*;') | map('trim') | list }}
+    mcp_queue_json: >-
+      {%- set d = {} -%}
+      {%- for l in mcp_queue.stdout_lines -%}
+      {%- set f = l.split() -%}
+      {%- if f | length >= 2 and f[1].startswith('mcp-') -%}{%- set _ = d.update({f[1][4:]: f[0]}) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ d | to_json }}
+
+- name: Which slot nginx sends traffic to
+  ansible.builtin.set_fact:
+    mcp_queue_jobs: "{{ mcp_queue_json | from_json }}"
+    mcp_upstream_primary: >-
+      {%- set hp = mcp_upstream_servers[0].split()[1] | replace(';', '') if mcp_upstream_servers | length == 1 else 'ambiguous' -%}
+      {%- set ns = namespace(r='unknown:' ~ hp) -%}
+      {%- for s in mcp_slots if (s.node ~ ':' ~ s.port) == hp -%}{%- set ns.r = s.name -%}{%- endfor -%}
+      {%- if hp == '127.0.0.1:8180' -%}{%- set ns.r = 'seed' -%}{%- endif -%}
+      {{ ns.r }}
+
+- name: The active-slot override is valid
+  ansible.builtin.assert:
+    that: mcp_rollout_active_override in (['', 'none'] + (mcp_slots | map(attribute='name') | list))
+    fail_msg: "mcp_rollout_active_override must be empty, 'none' or a slot name ({{ mcp_slots | map(attribute='name') | join(', ') }})."
+    quiet: true
+
+- name: State, nginx and Slurm must agree on the active slot
+  ansible.builtin.assert:
+    that:
+      - mcp_state['active_slot'] in (mcp_slots | map(attribute='name') | list)
+      - mcp_upstream_primary == mcp_state['active_slot']
+      - mcp_queue_jobs[mcp_state['active_slot']] | default(mcp_state['job.' ~ mcp_state['active_slot']]) == mcp_state['job.' ~ mcp_state['active_slot']]
+    fail_msg: >-
+      Refusing to roll out from a stale or inconsistent state. {{ mcp_state_dir }}/active_slot
+      is '{{ mcp_state['active_slot'] }}' (empty = no state), nginx's primary upstream is
+      '{{ mcp_upstream_primary }}' (seed = the loopback systemd unit), the queue holds
+      {{ mcp_queue_jobs }}, and the recorded job of the active slot is
+      '{{ mcp_state['job.' ~ mcp_state['active_slot']] | default('') }}'. First rollout (no job
+      yet, upstream still the seed): add -e mcp_rollout_active_override=none. Recovery
+      (state lost or wrong, you know which slot really serves): -e
+      mcp_rollout_active_override=<slot>. Check squeue -u {{ mcp_user }} and {{ mcp_upstream_inc }} first.
+    quiet: true
+  when: mcp_rollout_active_override == ''
+
+- name: Override 'none' needs an empty queue
+  ansible.builtin.assert:
+    that: mcp_queue_jobs | length == 0
+    fail_msg: >-
+      mcp_rollout_active_override=none, but the queue already holds {{ mcp_queue_jobs }}
+      (slot: job id). Cancel them or name the slot that serves with
+      mcp_rollout_active_override=<slot>.
+    quiet: true
+  when: mcp_rollout_active_override == 'none'
+
+- name: Active slot
+  ansible.builtin.set_fact:
+    mcp_active_name: >-
+      {{ '' if mcp_rollout_active_override == 'none'
+         else (mcp_rollout_active_override if mcp_rollout_active_override | length > 0 else mcp_state['active_slot']) }}
+
+# An overridden slot has no trusted job id in the state: take the queue's.
+- name: Job id of an overridden active slot
+  ansible.builtin.set_fact:
+    mcp_state: "{{ mcp_state | combine({'job.' ~ mcp_active_name: mcp_queue_jobs[mcp_active_name] | default('')}) }}"
+  when: mcp_rollout_active_override not in ['', 'none']
 
 - name: Slots
   ansible.builtin.set_fact:
     mcp_active: >-
-      {{ (mcp_slots | selectattr('name', 'eq', mcp_state['active_slot']) | list | first)
-         if (mcp_state['active_slot'] | length > 0) else {} }}
+      {{ (mcp_slots | selectattr('name', 'eq', mcp_active_name) | list | first)
+         if (mcp_active_name | length > 0) else {} }}
     mcp_target: >-
-      {{ (mcp_slots | rejectattr('name', 'eq', mcp_state['active_slot']) | list | first) }}
+      {{ (mcp_slots | rejectattr('name', 'eq', mcp_active_name) | list | first) }}
 
 # Only "the job id is no longer known to Slurm" is an expected failure here (it
 # finished and aged out); any other squeue error aborts the rollout.
@@ -373,7 +464,8 @@
         - name: previous_sif
           value: >-
             {{ mcp_state['sif.' ~ mcp_active.name]
-               if (mcp_active | length > 0 and mcp_state['sif.' ~ mcp_active.name] != mcp_rollout_sif)
+               if (mcp_active | length > 0 and mcp_state['sif.' ~ mcp_active.name] | length > 0
+                   and mcp_state['sif.' ~ mcp_active.name] != mcp_rollout_sif)
                else mcp_state['previous_sif'] }}
         - { name: active_slot, value: "{{ mcp_target.name }}" }
       loop_control:

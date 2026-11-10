@@ -202,6 +202,21 @@ job is live); the play says so and the state files must be reconciled by hand
 has more than `mcp_rollout_min_remaining` walltime left and its sbatch script is unchanged
 (see "The job"); the play prints why it is rolling out otherwise. `--check` changes nothing.
 
+**Which slot is active** is derived, not trusted from one file. The rollout reads
+`state/active_slot`, the primary (non-`backup`) server in `upstream.inc` and
+`squeue -u mcp`, and refuses to run unless they agree: the state names a slot, nginx's
+primary is that slot, and a queued `mcp-<slot>` job carries the id in `state/job.<slot>`.
+A dead active job is allowed (walltime expiry is the recovery case). Missing state,
+or any disagreement, fails with the values it saw. Two explicit overrides exist:
+
+- `-e mcp_rollout_active_override=none`: first rollout. Requires that no `mcp-*` job is queued
+  (upstream still the loopback seed).
+- `-e mcp_rollout_active_override=<slot>`: recovery after lost or wrong state; you assert
+  that slot serves, and its job id is taken from `squeue`.
+
+A state file that exists but cannot be read (permissions, I/O) also fails the play; only
+"No such file" reads as empty.
+
 ## Rollback
 
 ```sh
