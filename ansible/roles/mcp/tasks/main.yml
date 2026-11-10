@@ -1,0 +1,7 @@
+---
+# Off by default (mcp_job_enabled). include_tasks + when rather than
+# `meta: end_role`, which needs ansible-core >= 2.18; this role needs only 2.14
+# (the head's version, see requirements.yml and README.md).
+- name: Converge the MCP job's surroundings
+  ansible.builtin.include_tasks: converge.yml
+  when: mcp_job_enabled | bool

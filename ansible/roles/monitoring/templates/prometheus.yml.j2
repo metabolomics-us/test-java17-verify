@@ -90,8 +90,19 @@ scrape_configs:
   # and errors -- see the go-assistant-mcp telemetry work (2026-09-21).
   - job_name: mcp
     static_configs:
-      - targets: ['127.0.0.1:8080']
+{% if mcp_scrape_legacy | default(true) | bool %}
+      - targets: ['127.0.0.1:8180']
         labels: {instance: 'mcp.metabolomics.us', service: 'mcp-standalone'}
+{% endif %}
+{% if mcp_job_enabled | default(false) | bool %}
+      # The Slurm job slots (roles/mcp). Only the active slot answers; the other
+      # reads up==0, so alert on the sum over slot, not per slot. Reachable
+      # because the job nodes' firewall admits this host (head_ip).
+{% for s in mcp_slots %}
+      - targets: ['{{ s.node }}:{{ s.port }}']
+        labels: {instance: 'mcp.metabolomics.us', service: 'mcp-slurm', slot: '{{ s.name }}'}
+{% endfor %}
+{% endif %}
   # hive is no longer scraped from here: its Prometheus pushes via remote_write
   # to /hive-remote-write (see roles/monitoring/files/hive/remote_write.yml).
 
@@ -146,3 +157,6 @@ rule_files:
   # timer rates itself as succeeding even when a lineage's authenticator cannot
   # work, which is how a certificate here nearly lapsed silently.
   - /etc/prometheus/cert-expiry-alerts.yml
+{% if mcp_job_enabled | default(false) | bool %}
+  - /etc/prometheus/mcp-alerts.yml
+{% endif %}

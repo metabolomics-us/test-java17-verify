@@ -1,0 +1,96 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# MCP server, slot "{{ mcp_slot.name }}" ({{ mcp_slot.node }}:{{ mcp_slot.port }}).
+# Submitted by the mcp rollout (tasks/rollout-run.yml); never edit on the head.
+#SBATCH --job-name=mcp-{{ mcp_slot.name }}
+#SBATCH --partition={{ mcp_partition }}
+#SBATCH --nodelist={{ mcp_slot.node }}
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task={{ mcp_cpus }}
+#SBATCH --mem={{ mcp_mem }}
+#SBATCH --time={{ mcp_walltime }}
+#SBATCH --requeue
+# Warn the batch shell (B:) before the walltime so it can drain instead of being
+# killed; scancel and preemption deliver SIGTERM on their own.
+#SBATCH --signal=B:TERM@{{ mcp_signal_lead }}
+#SBATCH --open-mode=append
+#SBATCH --output={{ mcp_log_dir }}/mcp-{{ mcp_slot.name }}-%j.log
+{% if mcp_slurm_account | length > 0 %}
+#SBATCH --account={{ mcp_slurm_account }}
+{% endif %}
+{% if mcp_slurm_reservation | length > 0 %}
+#SBATCH --reservation={{ mcp_slurm_reservation }}
+{% endif %}
+{% if mcp_slurm_exclusive | bool %}
+#SBATCH --exclusive
+{% endif %}
+
+set -uo pipefail
+
+SIF="${MCP_SIF:?MCP_SIF must be exported by the submitter}"
+ENV_FILE="{{ mcp_env_file }}"
+PORT="{{ mcp_slot.port }}"
+# mcp-<commit12>.sif -> the commit that built it; reported as MCP_BUILD_VERSION.
+VERSION="$(basename "$SIF" .sif)"; VERSION="${VERSION#mcp-}"
+
+# A tampered or half-written image is refused before it is run.
+want="$(cut -d' ' -f1 "${SIF}.sha256")"
+have="$(sha256sum "${SIF}" | cut -d' ' -f1)"
+if [ -z "$want" ] || [ "$want" != "$have" ]; then
+    echo "mcp: ${SIF} does not match its recorded sha256; refusing to run" >&2
+    exit 77
+fi
+
+# The secrets file is mounted read-only at a fixed path and loaded INSIDE the
+# container, so its values exist only in the server process: they are not on this
+# command line, not in the sbatch script, not in `scontrol show job`. The file is
+# parsed, never sourced or evaluated: every non-blank, non-# line must be
+# KEY=VALUE with KEY = [A-Za-z_][A-Za-z0-9_]* and a NON-EMPTY VALUE, which is
+# everything after the first "=" taken literally (no quoting, no expansion, no
+# trailing-comment handling). Anything else aborts the job (exit 78) naming the
+# line NUMBER only, never its content. Required keys are checked the same way.
+# shellcheck disable=SC2016  # expanded inside the container, on purpose
+inner='set -eu
+n=0
+cr="$(printf "\r")"
+while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n+1))
+    case "$line" in ""|"#"*) continue ;; esac
+    if [[ $line =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.+)$ ]] && [[ $line != *"$cr"* ]]; then
+        case "${BASH_REMATCH[1]}" in
+            PATH|LD_PRELOAD|LD_LIBRARY_PATH|BASH_ENV|ENV|IFS)
+                echo "mcp: secrets file line $n sets a reserved variable" >&2
+                exit 78 ;;
+        esac
+        export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
+    else
+        echo "mcp: secrets file line $n is not KEY=VALUE with a non-empty value" >&2
+        exit 78
+    fi
+done < /run/secrets/mcp.env
+for k in {{ mcp_required_env_keys | join(" ") }}; do
+    v="${!k:-}"
+    [ -n "$v" ] || { echo "mcp: $k missing from the secrets file" >&2; exit 78; }
+done
+exec env MCP_LISTEN_ADDR="{{ mcp_listen_host }}:${MCP_PORT}" MCP_BUILD_VERSION="${MCP_BUILD_VERSION}" /usr/local/bin/mcp-standalone'
+
+# Graceful stop: forward SIGTERM (scancel, preemption, the walltime warning) and
+# wait for the server to drain; Slurm's KillWait is the hard limit after that. The trap
+# is set BEFORE the container starts so a TERM during startup is not lost (exit 143
+# if there is no child yet).
+child=""
+trap 'echo "mcp: SIGTERM, stopping"; rc=143; if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null; wait "$child"; rc=$?; fi; exit "$rc"' TERM INT
+
+apptainer exec \
+    --containall --cleanenv --writable-tmpfs \
+    --bind "${ENV_FILE}:/run/secrets/mcp.env:ro" \
+    --env "MCP_PORT=${PORT}" \
+    --env "MCP_BUILD_VERSION=${VERSION}" \
+    "$SIF" /bin/bash -c "$inner" &
+child=$!
+
+wait "$child"
+rc=$?
+echo "mcp: server exited rc=${rc}"
+exit "$rc"

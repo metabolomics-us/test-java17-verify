@@ -1,0 +1,26 @@
+---
+# Entry point of a rollout (and, via rollback.yml, of a rollback): hold
+# mcp_state_dir/lock for the whole run (lock.yml), then run mcp_run_file (default
+# rollout-run.yml, which documents the rollout itself). The lock is released whether the
+# run succeeded or failed, and only if this run took it; a failure is never swallowed,
+# the release only follows it.
+
+- name: This run does not own the lock yet
+  ansible.builtin.set_fact:
+    mcp_lock_owned: false
+
+- name: Run under the lock
+  block:
+    - name: Take the rollout lock
+      ansible.builtin.include_tasks: lock.yml
+
+    - name: Run
+      ansible.builtin.include_tasks: "{{ mcp_run_file | default('rollout-run.yml') }}"
+  always:
+    - name: Release the rollout lock
+      ansible.builtin.file:
+        path: "{{ mcp_state_dir }}/lock"
+        state: absent
+      become: true
+      become_user: "{{ mcp_user }}"
+      when: mcp_lock_owned | bool

@@ -1,0 +1,174 @@
+---
+# The SIF, from a pinned commit of go-modules' origin/main (build) or a pinned
+# OCI digest (pull). Idempotent: the versioned SIF is only built when absent, and
+# its sha256 is recorded in a sidecar that every sbatch re-verifies.
+
+- name: Refuse to build without commit and base-image digests
+  ansible.builtin.assert:
+    that:
+      - mcp_image_mode in ['build', 'pull']
+      - mcp_image_mode == 'pull' or (mcp_source_commit | regex_search('^[0-9a-f]{40}$')) is not none
+      - mcp_image_mode == 'pull' or (mcp_builder_digest | regex_search('^sha256:[0-9a-f]{64}$')) is not none
+      - mcp_image_mode == 'pull' or (mcp_runtime_digest | regex_search('^sha256:[0-9a-f]{64}$')) is not none
+      - mcp_image_mode == 'build' or (mcp_oci_ref | regex_search('@sha256:[0-9a-f]{64}$')) is not none
+      - mcp_sif_sha256 == '' or (mcp_sif_sha256 | regex_search('^[0-9a-f]{64}$')) is not none
+    fail_msg: >-
+      Pin everything: mcp_source_commit (40 hex, on origin/{{ mcp_source_branch }}),
+      mcp_builder_digest and mcp_runtime_digest (sha256:...), or for
+      mcp_image_mode=pull an mcp_oci_ref ending in @sha256:.... No floating tags.
+    quiet: true
+
+# Pull mode names the file by the digest; build mode by the commit.
+- name: Decide the SIF path
+  ansible.builtin.set_fact:
+    mcp_sif: >-
+      {{ mcp_image_dir }}/mcp-{{
+        mcp_source_commit[:12] if mcp_image_mode == 'build'
+        else (mcp_oci_ref | regex_search('sha256:([0-9a-f]{12})', '\1') | first)
+      }}.sif
+
+- name: Is the SIF already there
+  ansible.builtin.stat:
+    path: "{{ mcp_sif }}"
+  register: mcp_sif_stat
+
+- name: Build the SIF from a fresh clone of origin/{{ mcp_source_branch }}
+  when: mcp_image_mode == 'build' and not mcp_sif_stat.stat.exists
+  block:
+    # Fresh every time: a reused tree is how a dirty or older checkout gets built.
+    - name: Empty build directory
+      ansible.builtin.file:
+        path: "{{ mcp_build_root }}/work"
+        state: "{{ item }}"
+        owner: "{{ mcp_user }}"
+        group: "{{ mcp_group }}"
+        mode: "0700"
+      loop: [absent, directory]
+
+    - name: Clone origin  # noqa command-instead-of-module
+      ansible.builtin.command:
+        argv: [git, clone, --quiet, --no-checkout, "{{ mcp_source_repo }}", "{{ mcp_build_root }}/work/src"]
+      become: true
+      become_user: "{{ mcp_user }}"
+      changed_when: true
+
+    - name: The pinned commit must be on origin/{{ mcp_source_branch }}  # noqa command-instead-of-module
+      ansible.builtin.command:
+        argv: [git, -C, "{{ mcp_build_root }}/work/src", merge-base, --is-ancestor,
+               "{{ mcp_source_commit }}", "origin/{{ mcp_source_branch }}"]
+      become: true
+      become_user: "{{ mcp_user }}"
+      changed_when: false
+
+    - name: Check out the pinned commit  # noqa command-instead-of-module
+      ansible.builtin.command:
+        argv: [git, -C, "{{ mcp_build_root }}/work/src", checkout, --quiet, --detach, "{{ mcp_source_commit }}"]
+      become: true
+      become_user: "{{ mcp_user }}"
+      changed_when: true
+
+    - name: Apptainer definition
+      ansible.builtin.template:
+        src: mcp.def.j2
+        dest: "{{ mcp_build_root }}/work/mcp.def"
+        owner: "{{ mcp_user }}"
+        group: "{{ mcp_group }}"
+        mode: "0600"
+
+    # A .partial left by an interrupted build would make apptainer refuse or reuse it.
+    - name: Remove a stale partial build
+      ansible.builtin.file:
+        path: "{{ mcp_sif }}.partial"
+        state: absent
+
+    # Build under a temporary name and publish by rename, so no half-built SIF
+    # ever has the name an sbatch will run.
+    - name: Build the SIF
+      ansible.builtin.command:
+        cmd: "apptainer build {{ mcp_build_args }} {{ mcp_sif }}.partial mcp.def"
+        chdir: "{{ mcp_build_root }}/work"
+      become: true
+      become_user: "{{ mcp_user }}"
+      changed_when: true
+
+    - name: Digest of the built SIF
+      ansible.builtin.stat:
+        path: "{{ mcp_sif }}.partial"
+        checksum_algorithm: sha256
+      register: mcp_built
+      when: not ansible_check_mode
+
+    # Nothing was built in --check, so there is nothing to compare or publish.
+    - name: A pinned SIF digest must match
+      ansible.builtin.assert:
+        that: mcp_sif_sha256 == '' or mcp_built.stat.checksum == mcp_sif_sha256
+        fail_msg: "Built SIF is {{ mcp_built.stat.checksum }}, pinned {{ mcp_sif_sha256 }}; not publishing it."
+        quiet: true
+      when: not ansible_check_mode
+
+    - name: Publish the SIF
+      ansible.builtin.command:
+        argv: [mv, "{{ mcp_sif }}.partial", "{{ mcp_sif }}"]
+      become: true
+      become_user: "{{ mcp_user }}"
+      changed_when: true
+      when: not ansible_check_mode
+
+    - name: Remove the build tree
+      ansible.builtin.file:
+        path: "{{ mcp_build_root }}/work"
+        state: absent
+
+- name: Pull the pinned image
+  ansible.builtin.command:
+    argv: [apptainer, pull, "{{ mcp_sif }}", "docker://{{ mcp_oci_ref }}"]
+    creates: "{{ mcp_sif }}"
+  become: true
+  become_user: "{{ mcp_user }}"
+  when: mcp_image_mode == 'pull'
+
+# Recorded once per SIF and re-verified by every sbatch (templates/mcp.sbatch.j2),
+# so a SIF swapped on the shared filesystem after deploy is refused.
+- name: Digest of the SIF
+  ansible.builtin.stat:
+    path: "{{ mcp_sif }}"
+    checksum_algorithm: sha256
+  register: mcp_sif_final
+
+- name: A pinned SIF digest must match the SIF in place
+  ansible.builtin.assert:
+    that: mcp_sif_sha256 == '' or mcp_sif_final.stat.checksum == mcp_sif_sha256
+    fail_msg: "{{ mcp_sif }} is {{ mcp_sif_final.stat.checksum | default('absent') }}, pinned {{ mcp_sif_sha256 }}."
+    quiet: true
+  when: mcp_sif_final.stat.exists
+
+# Written ONCE, when absent (force: false), and never re-blessed: a SIF that
+# changed after its sidecar was written must fail, not get a fresh digest. The
+# sidecar, not this run's stat, is what the sbatch trusts.
+- name: Record the SIF digest (only if no sidecar exists)
+  ansible.builtin.copy:
+    dest: "{{ mcp_sif }}.sha256"
+    content: "{{ mcp_sif_final.stat.checksum }}  {{ mcp_sif | basename }}\n"
+    owner: "{{ mcp_user }}"
+    group: "{{ mcp_group }}"
+    mode: "0644"
+    force: false
+  when: mcp_sif_final.stat.exists
+
+- name: Read the SIF digest sidecar
+  ansible.builtin.command:
+    argv: [cat, "{{ mcp_sif }}.sha256"]
+  register: mcp_sidecar
+  changed_when: false
+  check_mode: false
+  when: mcp_sif_final.stat.exists
+
+- name: The SIF must match its recorded digest
+  ansible.builtin.assert:
+    that: (mcp_sidecar.stdout.split() | first | default('')) == mcp_sif_final.stat.checksum
+    fail_msg: >-
+      {{ mcp_sif }} ({{ mcp_sif_final.stat.checksum }}) does not match its sidecar
+      {{ mcp_sif }}.sha256 ({{ mcp_sidecar.stdout | default('') | trim }}). The SIF changed
+      after it was recorded. Investigate; do not delete the sidecar to make this pass.
+    quiet: true
+  when: mcp_sif_final.stat.exists
