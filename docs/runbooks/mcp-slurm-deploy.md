@@ -54,8 +54,8 @@ Defaults are in `roles/mcp/defaults/main.yml`; the three shared switches are in
 | `mcp_slots` | `a: kvm-node-3:8181`, `b: kvm-node-4:8182` | the pair; **guessed**, confirm |
 | `mcp_scrape_legacy` | `true` | keep scraping the systemd unit until it is retired |
 | `mcp_root` | `/opt/ohpc/pub/mcp` | shared (BeeGFS) root: images, slurm, logs, state, secrets, build |
-| `mcp_env_file` | `<root>/secrets/mcp.env` | placed by hand, bind-mounted read-only; never written or read by Ansible |
-| `mcp_required_env_keys` | `MCP_READER_DATABASE_{HOST,PORT,USER,PASSWORD,DATABASE,SSLMODE}`, `MCP_SQL_POOL_MAX`, `MCP_OAUTH_{ISSUER,JWKS_URL,CLIENT_IDS}`, `MCP_RESOURCE_URI` | key **names** that must have a value; checked by Ansible (names only) and by the job at start |
+| `mcp_env_file` | `<root>/secrets/mcp.env` | placed by hand, bind-mounted read-only; never written by Ansible, which only checks key names and line shapes (never prints a value) |
+| `mcp_required_env_keys` | `LCB_DATABASE_{HOST,PORT,DATABASE,USER,PASSWORD}`, `MCP_READER_DATABASE_{HOST,PORT,USER,PASSWORD,DATABASE,SSLMODE}`, `MCP_SQL_POOL_MAX`, `MCP_OAUTH_{ISSUER,JWKS_URL,CLIENT_IDS}`, `MCP_RESOURCE_URI` | key **names** that must have a value; checked by Ansible (names and line numbers only, same rules as the job's loader: CRLF, empty values, non-`KEY=VALUE` lines, reserved names) and by the job at start |
 | `mcp_image_mode` | `build` | `build` from go-modules, or `pull` an OCI ref |
 | `mcp_source_repo` / `mcp_source_branch` | `git@github.com:metabolomics-us/go-modules.git` / `main` | |
 | `mcp_source_commit` | *(none, required)* | 40-hex commit; must be an ancestor of `origin/main` |
@@ -114,7 +114,7 @@ quoting** (the value is everything after the first `=`, quotes and `$` included)
 `#` comment lines and blank lines allowed, empty values, CRLF line endings and the variables `PATH`, `LD_PRELOAD`,
 `LD_LIBRARY_PATH`, `BASH_ENV`, `ENV`, `IFS` rejected.
 A malformed line or a required key with no value stops the job (exit 78). `MCP_LISTEN_ADDR` is
-forced to `0.0.0.0:<slot port>` after the file is sourced; `MCP_BUILD_VERSION` is the
+forced to `0.0.0.0:<slot port>` after the file is parsed; `MCP_BUILD_VERSION` is the
 commit12 of the image. SIGTERM (scancel, preemption, the walltime warning) is forwarded
 to the server and the script waits for it, within Slurm's KillWait. `--requeue` only
 re-runs after node failure/preemption; a crash (non-zero exit) is **not** retried, so
@@ -254,7 +254,7 @@ comma or a space, equals the image that is already active, or when the SIF or it
 
 Steps marked **USER-RUN** are not performed by tooling and need the user present.
 
-1. Review: `playbooks/mcp.yml --check --diff` and `mcp-rollout.yml --check --diff` on the head show the expected plan. (Done statically in the task report: syntax-check, ansible-lint, template rendering.)
+1. Review: `playbooks/mcp.yml --check --diff` and `mcp-rollout.yml --check --diff` on the head show the expected plan. Static checks already run on this branch: `--syntax-check`, `ansible-lint`, `shellcheck` on the rendered sbatch; none of it replaces the on-head `--check`.
 2. **USER-RUN, staging (`test-mcp`)**: set up the slots/secrets for the test stage, converge, roll out, then:
    - the smoke script from plan Task 0.3: `MCP_ACCESS_TOKEN=... go-assistant-mcp/scripts/smoke_client.sh https://<test host>` exits 0 (healthz 200, `tools/list` >= 1 tool);
    - kill the job mid-SSE: hold an SSE GET open (`curl -N -H 'Authorization: Bearer ...' -H 'Accept: text/event-stream' .../mcp`), `scancel` the active job, confirm the stream ends and the **client reconnects** to the standby/new job (Review Focus 5);

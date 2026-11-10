@@ -71,24 +71,42 @@
     mode: "0600"
   when: mcp_account_ready | bool
 
-# Plain KEY=VALUE lines only (the format the job's loader accepts). Names only. grep -c on KEY=, never the values, and no_log keeps even that out
-# of the output; the failure message lists names, not content.
-- name: Check the secrets file carries every required key name
+# Mirrors the job's loader (templates/mcp.sbatch.j2): every non-blank, non-# line must
+# be KEY=VALUE with a non-empty value and no CR, KEY must not be a reserved variable,
+# and every required key must be present. The output is line NUMBERS and key NAMES
+# only, never a value; no_log keeps the task's own output out of the log, and the
+# assert below reports the names.
+- name: Check the secrets file the way the job will parse it
   ansible.builtin.command:
-    argv: [grep, -c, -E, "^{{ item }}=.+", "{{ mcp_env_file }}"]
-  loop: "{{ mcp_required_env_keys }}"
-  register: mcp_env_keys
+    argv:
+      - awk
+      - -v
+      - "req={{ mcp_required_env_keys | join(' ') }}"
+      - |
+        BEGIN { n = split(req, r, " ") }
+        $0 == "" || substr($0, 1, 1) == "#" { next }
+        $0 ~ /\r/ || $0 !~ /^[A-Za-z_][A-Za-z0-9_]*=.+$/ { print "BADLINE " NR; next }
+        {
+          k = substr($0, 1, index($0, "=") - 1)
+          if (k ~ /^(PATH|LD_PRELOAD|LD_LIBRARY_PATH|BASH_ENV|ENV|IFS)$/) { print "RESERVED " NR; next }
+          seen[k] = 1
+        }
+        END { for (i = 1; i <= n; i++) if (!(r[i] in seen)) print "MISSING " r[i] }
+      - "{{ mcp_env_file }}"
+  register: mcp_env_check
   changed_when: false
-  failed_when: false
   check_mode: false
   no_log: true
 
-- name: Refuse a secrets file with missing keys
+- name: Refuse a secrets file the job would reject
   ansible.builtin.assert:
-    that: mcp_env_keys.results | selectattr('rc', 'ne', 0) | list | length == 0
+    that: mcp_env_check.stdout_lines | length == 0
     fail_msg: >-
-      {{ mcp_env_file }} lacks a value for:
-      {{ mcp_env_keys.results | selectattr('rc', 'ne', 0) | map(attribute='item') | join(', ') }}
+      {{ mcp_env_file }} would be rejected by the job (exit 78). Findings (line numbers
+      and key names only, never values): {{ mcp_env_check.stdout_lines | join('; ') }}.
+      BADLINE = not KEY=VALUE with a non-empty value, or CRLF; RESERVED = sets PATH,
+      LD_PRELOAD, LD_LIBRARY_PATH, BASH_ENV, ENV or IFS; MISSING = required key
+      (mcp_required_env_keys) absent.
     quiet: true
 
 # Without pins there is no SIF to name, but everything else (account, dirs, sbatch

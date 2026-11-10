@@ -75,6 +75,13 @@ for k in {{ mcp_required_env_keys | join(" ") }}; do
 done
 exec env MCP_LISTEN_ADDR="{{ mcp_listen_host }}:${MCP_PORT}" MCP_BUILD_VERSION="${MCP_BUILD_VERSION}" /usr/local/bin/mcp-standalone'
 
+# Graceful stop: forward SIGTERM (scancel, preemption, the walltime warning) and
+# wait for the server to drain; Slurm's KillWait is the hard limit after that. The trap
+# is set BEFORE the container starts so a TERM during startup is not lost (exit 143
+# if there is no child yet).
+child=""
+trap 'echo "mcp: SIGTERM, stopping"; rc=143; if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null; wait "$child"; rc=$?; fi; exit "$rc"' TERM INT
+
 apptainer exec \
     --containall --cleanenv --writable-tmpfs \
     --bind "${ENV_FILE}:/run/secrets/mcp.env:ro" \
@@ -83,9 +90,6 @@ apptainer exec \
     "$SIF" /bin/bash -c "$inner" &
 child=$!
 
-# Graceful stop: forward SIGTERM (scancel, preemption, the walltime warning) and
-# wait for the server to drain; Slurm's KillWait is the hard limit after that.
-trap 'echo "mcp: SIGTERM, stopping"; kill -TERM "$child" 2>/dev/null; wait "$child"; exit $?' TERM INT
 wait "$child"
 rc=$?
 echo "mcp: server exited rc=${rc}"
