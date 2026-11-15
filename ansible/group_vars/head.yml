@@ -18,6 +18,9 @@ woodpecker_oauth2_cookie_secret: "{{ vault_woodpecker_oauth2_cookie_secret }}"
 woodpecker_runtime: apptainer
 woodpecker_database_driver: postgres
 woodpecker_database_datasource: "{{ vault_woodpecker_database_dsn }}"
+# Keep more connections warm than the role default (4): a UI page fans out a dozen API
+# calls at once, and every connection opened beyond the idle pool pays a fresh dial.
+woodpecker_database_idle_connections: 10
 
 # Pipelines that need a Docker daemon run on this host's Docker agent.
 woodpecker_local_agent: true

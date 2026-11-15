@@ -3,3 +3,6 @@
 {% for n in cluster_nodes %}
 {{ n.ip }}  {{ n.name }}
 {% endfor %}
+{% for h in static_hosts %}
+{{ h.ip }}  {{ h.names | join(' ') }}
+{% endfor %}
