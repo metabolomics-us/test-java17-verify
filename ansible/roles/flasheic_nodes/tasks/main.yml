@@ -1,26 +1,4 @@
 ---
-# FLASHEIC_NODE_ID=%H in the unit is the node's hostname, and the telemetry
-# collector keys its store on it, so the hostname must be the inventory name
-# exactly (not an FQDN). Checked first, over root's ssh, before anything changes.
-- name: Read each node's hostname over root ssh
-  ansible.builtin.command: "ssh -o BatchMode=yes -o ConnectTimeout=10 {{ item }} hostname"
-  register: flasheic_node_hostname
-  changed_when: false
-  check_mode: false
-  loop: "{{ flasheic_nodes }}"
-
-- name: Refuse a node whose hostname is not its inventory name
-  ansible.builtin.assert:
-    that: item.stdout | trim == item.item
-    fail_msg: >-
-      {{ item.item }} reports hostname '{{ item.stdout | trim }}'. The unit sets
-      FLASHEIC_NODE_ID=%H, so the two would disagree and telemetry would
-      attribute (or collide) the wrong node. Fix the hostname or use per-node overlays.
-    quiet: true
-  loop: "{{ flasheic_node_hostname.results }}"
-  loop_control:
-    label: "{{ item.item }}"
-
 - name: Is the flasheic overlay defined
   ansible.builtin.command: wwctl overlay list
   register: flasheic_overlay_list
@@ -138,21 +116,60 @@
       {{ flasheic_nodes | join(',') }}, then re-drain them.
   when: flasheic_attach.changed or flasheic_overlay_created is changed
 
+# FLASHEIC_NODE_ID=%H in the unit is the node's hostname, and the telemetry
+# collector keys its store on it, so the hostname must be the inventory name
+# exactly (not an FQDN). Needs the host keys trusted above. A node that is down
+# is skipped with a warning: the overlay covers it at its next boot.
+- name: Read each node's hostname over root ssh
+  ansible.builtin.command: "ssh -o BatchMode=yes -o ConnectTimeout=10 {{ item }} hostname"
+  register: flasheic_node_hostname
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  loop: "{{ flasheic_nodes }}"
+
+- name: Warn about unreachable nodes (they get the unit from the overlay at next boot)
+  ansible.builtin.debug:
+    msg: "{{ item.item }} is unreachable over ssh (rc={{ item.rc }}); skipped, the overlay covers its next boot."
+  when: item.rc != 0
+  loop: "{{ flasheic_node_hostname.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Refuse a reachable node whose hostname is not its inventory name
+  ansible.builtin.assert:
+    that: item.stdout | trim == item.item
+    fail_msg: >-
+      {{ item.item }} reports hostname '{{ item.stdout | trim }}'. The unit sets
+      FLASHEIC_NODE_ID=%H, so the two would disagree and telemetry would
+      attribute (or collide) the wrong node. Fix the hostname or use per-node overlays.
+    quiet: true
+  when: item.rc == 0
+  loop: "{{ flasheic_node_hostname.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
 # The overlay only reaches a node when it boots. Put the new unit on the RUNNING
 # nodes as well so no reboot is needed: write it and daemon-reload, one node at a
-# time, with NO restart (a restart is the next deploy roll's job, which keeps the
-# nodes' rolling order). Compared by sha256, so it is idempotent; the remote
-# read is check-safe and the push is skipped in check mode.
-- name: Unit currently on each running node
+# time, with NO restart here (the roll handler in flasheic_telemetry does that,
+# under the deploy lock). Compared by sha256, so it is idempotent; the remote
+# read is check-safe and the push is skipped in check mode. The push takes the
+# same lock as a deploy run, so it never lands mid-roll.
+- name: Unit currently on each reachable node
   ansible.builtin.command: "ssh -o BatchMode=yes -o ConnectTimeout=10 {{ item }} 'sha256sum /etc/systemd/system/flasheic.service 2>/dev/null || true'"
   register: flasheic_node_unit
   changed_when: false
+  failed_when: false
   check_mode: false
-  loop: "{{ flasheic_nodes }}"
+  loop: "{{ (flasheic_node_hostname.results | selectattr('rc', 'equalto', 0) | map(attribute='item') | list) }}"
 
 - name: Push the unit to running nodes and daemon-reload (no restart)
   ansible.builtin.command:
     argv:
+      - flock
+      - -w
+      - "3600"
+      - "{{ flasheic_deploy_lock | default('/run/flasheic-deploy.lock') }}"
       - ssh
       - -o
       - BatchMode=yes
@@ -167,3 +184,4 @@
   loop: "{{ flasheic_node_unit.results }}"
   loop_control:
     label: "{{ item.item }}"
+  notify: Roll the flasheic nodes

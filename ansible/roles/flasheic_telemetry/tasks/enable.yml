@@ -1,0 +1,120 @@
+---
+# Generated once, on the head; never in the repo or the vault. `creates` makes
+# a re-run leave the existing token alone.
+- name: Generate the telemetry token once
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      umask 077
+      openssl rand -hex 32 | tr -d '\n' > {{ flasheic_telemetry_token_file | quote }}
+    executable: /bin/bash
+    creates: "{{ flasheic_telemetry_token_file }}"
+  no_log: true
+
+- name: Is the token file there
+  ansible.builtin.stat:
+    path: "{{ flasheic_telemetry_token_file }}"
+  register: flasheic_telemetry_token_stat
+
+- name: Token file permissions
+  ansible.builtin.file:
+    path: "{{ flasheic_telemetry_token_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  when: flasheic_telemetry_token_stat.stat.exists
+
+- name: Read the token
+  ansible.builtin.slurp:
+    src: "{{ flasheic_telemetry_token_file }}"
+  register: flasheic_telemetry_token
+  no_log: true
+  when: flasheic_telemetry_token_stat.stat.exists
+
+- name: The token is 64 hex characters
+  ansible.builtin.assert:
+    that: (flasheic_telemetry_token.content | b64decode | trim) is match('^[0-9a-f]{64}$')
+    fail_msg: "{{ flasheic_telemetry_token_file }} does not hold a 64-character hex token (value not shown)."
+    quiet: true
+  no_log: true
+  when: flasheic_telemetry_token_stat.stat.exists
+
+- name: Is the nodes' shared env file there
+  ansible.builtin.stat:
+    path: "{{ flasheic_telemetry_node_env }}"
+  register: flasheic_telemetry_env_stat
+
+- name: The env file exists and is root 0600 (hand-managed; this role never creates it)
+  ansible.builtin.assert:
+    that:
+      - flasheic_telemetry_env_stat.stat.exists
+      - flasheic_telemetry_env_stat.stat.pw_name == 'root'
+      - flasheic_telemetry_env_stat.stat.mode == '0600'
+    fail_msg: "{{ flasheic_telemetry_node_env }} must exist, owned by root, mode 0600."
+    quiet: true
+
+# The gate: this is the live config, not the repo. `nginx -T` prints what nginx
+# would load from disk; the reload right after makes the running master load it.
+- name: Dump the configuration nginx loads
+  ansible.builtin.command: nginx -T
+  register: flasheic_telemetry_nginx_dump
+  changed_when: false
+  check_mode: false
+
+- name: The /internal admin gate is in the live nginx config
+  ansible.builtin.assert:
+    that: >-
+      flasheic_telemetry_nginx_dump.stdout is regex(
+      'location /internal\s*\{\s*include conf\.d/flasheic-admin\.inc')
+    fail_msg: >-
+      nginx does not carry the /internal gate (conf.d/flasheic.conf). Apply
+      --tags nginx first; setting the token now would expose
+      /internal/telemetry/rollups through the public proxy.
+    quiet: true
+
+- name: Make the running nginx load that configuration
+  ansible.builtin.systemd:
+    name: nginx
+    state: reloaded
+  when: not ansible_check_mode
+
+- name: Same token in the nodes' shared env file
+  ansible.builtin.lineinfile:
+    path: "{{ flasheic_telemetry_node_env }}"
+    regexp: '^FLASHEIC_TELEMETRY_TOKEN='
+    line: "FLASHEIC_TELEMETRY_TOKEN={{ flasheic_telemetry_token.content | b64decode | trim }}"
+  no_log: true
+  diff: false
+  when: flasheic_telemetry_token.content is defined
+  notify: Roll the flasheic nodes
+
+# The roll (nodes read the token and FLASHEIC_NODE_ID only at start) must be
+# done before the collector first asks them for rollups.
+- name: Roll the nodes now if the token or the node unit changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Warn when no deploy checkout exists to roll from
+  ansible.builtin.debug:
+    msg: >-
+      {{ flasheic_telemetry_deploy_script }} is missing, so the nodes were NOT
+      restarted. Deploy flasheic once (flasheic_deploy), or roll them by hand.
+  when: flasheic_telemetry_roll is defined and 'NO_DEPLOY_CHECKOUT' in (flasheic_telemetry_roll.stdout | default(''))
+
+- name: The collector user can read the image
+  ansible.builtin.command: "sudo -n -u {{ flasheic_telemetry_user }} test -r {{ flasheic_telemetry_sif | quote }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Run the collector once before enabling the timer
+  ansible.builtin.systemd:
+    name: flasheic-telemetry-collector.service
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Enable and start the collector timer
+  ansible.builtin.systemd:
+    name: flasheic-telemetry-collector.timer
+    enabled: true
+    state: started
+  when: not ansible_check_mode

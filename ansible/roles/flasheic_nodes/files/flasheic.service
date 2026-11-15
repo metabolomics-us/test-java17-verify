@@ -46,7 +46,6 @@ ExecStart=/usr/bin/apptainer run \
     --no-home \
     --bind /mnt/beegfs/opt/flasheic/data/lcb-raw:/tmp/lcb-raw \
     --bind /localscratch/flasheic/prometheus-multiproc:/tmp/prometheus-multiproc \
-    --env FLASHEIC_NODE_ID=%H \
     --env-file /mnt/beegfs/opt/flasheic/etc/flasheic.env \
     /mnt/beegfs/opt/flasheic/sif/current.sif
 

@@ -15,7 +15,7 @@ sha=$1
 dir={{ flasheic_deploy_dir }}
 repo=$dir/repo
 
-exec 9>/run/flasheic-deploy.lock
+exec 9>{{ flasheic_deploy_lock }}
 if ! flock -w 3600 9; then
     echo "another deploy has held the lock for an hour; giving up"
     exit 75
@@ -41,19 +41,25 @@ cd "$repo"
 echo "==> deploying $(git log --oneline -1)"
 
 # A retried pipeline for a commit that is already live verifies instead of
-# rebuilding, so a retry cannot churn both nodes for nothing.
-short=$(git rev-parse --short HEAD)
-current=$(readlink -f /mnt/beegfs/opt/flasheic/sif/current.sif || true)
+# rebuilding, so a retry cannot churn both nodes for nothing. SIFs are named
+# flasheic-<UTCstamp>-<sha12>.sif, so match on the 12-character short sha.
+short=$(git rev-parse --short=12 HEAD)
+current=$(readlink -f {{ flasheic_deploy_current_sif }} || true)
+
+# The website is released separately from the image, and only by a deploy.sh
+# that knows --site: a commit that predates it is skipped, not failed.
+release_site() {
+    if grep -q -- '--site)' deploy/whiteale/deploy.sh; then
+        deploy/whiteale/deploy.sh --site
+    else
+        echo "==> deploy.sh at this commit has no --site; skipping the website"
+    fi
+}
+
 if [[ $current == *"-$short.sif" ]]; then
     echo "==> $(basename "$current") is already current; verifying only"
     deploy/whiteale/deploy.sh --verify
-# The website (released to /srv/flasheic-site). Deliberately AFTER the roll and
-# verify and OUTSIDE the rollback branch above: a site failure fails this run
-# (set -e) but the backend is healthy, so it must not be rolled back.
-deploy/whiteale/deploy.sh --site
-    # The static site is released separately from the image; a retry must still
-    # (re)publish it. Not an exec: --site has to run after --verify.
-    deploy/whiteale/deploy.sh --site
+    release_site
     exit 0
 fi
 
@@ -72,7 +78,7 @@ if ! deploy/whiteale/deploy.sh --roll; then
     exit 1
 fi
 deploy/whiteale/deploy.sh --verify
-# The website (released to /srv/flasheic-site). Deliberately AFTER the roll and
-# verify and OUTSIDE the rollback branch above: a site failure fails this run
-# (set -e) but the backend is healthy, so it must not be rolled back.
-deploy/whiteale/deploy.sh --site
+# AFTER the roll and verify and OUTSIDE the rollback branch above: a site
+# failure fails this run (set -e) but the backend is healthy, so it must not be
+# rolled back.
+release_site

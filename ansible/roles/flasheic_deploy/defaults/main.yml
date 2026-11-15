@@ -25,3 +25,8 @@ flasheic_deploy_from: "192.168.5.0/24"
 flasheic_deploy_ci_pubkey: >-
   ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICLveJgn7Jv+wrpbZ0ckCAczZ9FnV3NCPuGKNsKuieoP
   woodpecker flasheic deploy (push to main only)
+# What `deploy.sh --build` publishes, and the lock every roll/restart of the
+# flasheic nodes takes (the telemetry and nodes roles take the same one).
+flasheic_deploy_current_sif: /mnt/beegfs/opt/flasheic/sif/current.sif
+flasheic_deploy_lock: /run/flasheic-deploy.lock
+flasheic_deploy_site_dir: /srv/flasheic-site

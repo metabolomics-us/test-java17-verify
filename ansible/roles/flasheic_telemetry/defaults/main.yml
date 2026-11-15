@@ -1,12 +1,21 @@
 ---
 # Public website telemetry for flasheic.metabolomics.us: a collector on the head
 # pulls rollups from the two nodes once a minute and publishes JSON that nginx
-# serves (conf.d/flasheic.conf). files/flasheic-telemetry-collector.{service,timer}
-# follow the interface of deploy/whiteale/telemetry/ in metabolomics-us/flasheic.
+# serves (conf.d/flasheic.conf). files/ are verbatim copies of
+# deploy/whiteale/telemetry/ in metabolomics-us/flasheic (see
+# scripts/test-flasheic-parity.sh for the pinned commit and checksums).
+#
+# false = kill switch: removes FLASHEIC_TELEMETRY_TOKEN from the nodes' env file
+# (the endpoint answers 404 after the next roll) and disables the timer.
+flasheic_telemetry_enabled: true
 flasheic_telemetry_user: flasheic-telemetry
-flasheic_telemetry_site_dir: /srv/flasheic-site
 flasheic_telemetry_out_dir: /srv/flasheic-telemetry
 flasheic_telemetry_token_file: /etc/flasheic/telemetry-token
 # Hand-managed (root 0600) env file both nodes read; this role only ensures the
 # FLASHEIC_TELEMETRY_TOKEN line in it. It must already exist.
 flasheic_telemetry_node_env: /mnt/beegfs/opt/flasheic/etc/flasheic.env
+# deploy.sh --roll comes from the checkout flasheic_deploy keeps; the lock is the
+# one the deploy run takes, so a roll never overlaps a deploy.
+flasheic_telemetry_deploy_script: "{{ flasheic_deploy_dir | default('/var/lib/flasheic-deploy') }}/repo/deploy/whiteale/deploy.sh"
+flasheic_telemetry_lock: "{{ flasheic_deploy_lock | default('/run/flasheic-deploy.lock') }}"
+flasheic_telemetry_sif: "{{ flasheic_deploy_current_sif | default('/mnt/beegfs/opt/flasheic/sif/current.sif') }}"
