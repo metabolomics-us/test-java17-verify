@@ -140,7 +140,7 @@
   when: not ansible_check_mode
 
 - name: Is the collector timer already enabled
-  ansible.builtin.command: systemctl is-enabled flasheic-telemetry-collector.timer
+  ansible.builtin.command: systemctl is-enabled flasheic-telemetry-collector.timer  # noqa command-instead-of-module
   register: flasheic_telemetry_timer_enabled
   changed_when: false
   failed_when: false
@@ -168,13 +168,13 @@
 # main() returns 1 when no node has rollup minutes yet, which is normal right
 # after the roll, so a non-zero exit is judged from the journal below.
 - name: Run the collector once before enabling the timer
-  ansible.builtin.command: systemctl start flasheic-telemetry-collector.service
+  ansible.builtin.command: systemctl start flasheic-telemetry-collector.service  # noqa command-instead-of-module
   register: flasheic_telemetry_trial_run
   failed_when: false
   when: flasheic_telemetry_trial and not ansible_check_mode
 
 - name: Result of that run
-  ansible.builtin.command: systemctl show -p Result -p ExecMainStatus flasheic-telemetry-collector.service
+  ansible.builtin.command: systemctl show -p Result -p ExecMainStatus flasheic-telemetry-collector.service  # noqa command-instead-of-module
   register: flasheic_telemetry_trial_show
   changed_when: false
   when: flasheic_telemetry_trial and not ansible_check_mode
