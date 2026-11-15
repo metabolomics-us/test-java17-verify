@@ -38,7 +38,7 @@
     state: absent
   loop: [cluster, cluster.pub]
 
-- name: Only the CI key, only from the fabric, only the one command
+- name: Only the CI key, only from the CI agents' addresses, only the one command
   ansible.posix.authorized_key:
     user: "{{ flasheic_deploy_user }}"
     exclusive: true
