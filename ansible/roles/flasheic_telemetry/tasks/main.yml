@@ -1,0 +1,101 @@
+---
+# ORDER MATTERS. The token must be written to the nodes' env file only AFTER the
+# nginx role has installed the /internal gate in conf.d/flasheic.conf: with the
+# token set, /internal/telemetry/rollups answers, and until the gate exists it
+# would be reachable through the public proxy with the token as its only guard
+# (unset => 404). site.yml runs nginx before this role; do not reorder.
+- name: Collector system user
+  ansible.builtin.user:
+    name: "{{ flasheic_telemetry_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: Static site root (released into by deploy.sh --site)
+  ansible.builtin.file:
+    path: "{{ flasheic_telemetry_site_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Public telemetry output directory (nginx serves public/ inside it)
+  ansible.builtin.file:
+    path: "{{ flasheic_telemetry_out_dir }}/public"
+    state: directory
+    owner: "{{ flasheic_telemetry_user }}"
+    group: "{{ flasheic_telemetry_user }}"
+    mode: "0755"
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: /srv/flasheic-telemetry owned by the collector user
+  ansible.builtin.file:
+    path: "{{ flasheic_telemetry_out_dir }}"
+    state: directory
+    owner: "{{ flasheic_telemetry_user }}"
+    group: "{{ flasheic_telemetry_user }}"
+    mode: "0755"
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Token directory
+  ansible.builtin.file:
+    path: "{{ flasheic_telemetry_token_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Generated once, on the head; never in the repo or the vault. `creates` makes
+# a re-run leave the existing token alone.
+- name: Generate the telemetry token once
+  ansible.builtin.shell:
+    cmd: >-
+      umask 077 && openssl rand -hex 32 | tr -d '\n' > {{ flasheic_telemetry_token_file }}
+    creates: "{{ flasheic_telemetry_token_file }}"
+  no_log: true
+
+- name: Token file permissions
+  ansible.builtin.file:
+    path: "{{ flasheic_telemetry_token_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Read the token
+  ansible.builtin.slurp:
+    src: "{{ flasheic_telemetry_token_file }}"
+  register: flasheic_telemetry_token
+  no_log: true
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Same token in the nodes' shared env file
+  ansible.builtin.lineinfile:
+    path: "{{ flasheic_telemetry_node_env }}"
+    regexp: '^FLASHEIC_TELEMETRY_TOKEN='
+    line: "FLASHEIC_TELEMETRY_TOKEN={{ flasheic_telemetry_token.content | b64decode | trim }}"
+  no_log: true
+  diff: false
+  when: flasheic_telemetry_token.content is defined
+
+- name: Collector unit and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - flasheic-telemetry-collector.service
+    - flasheic-telemetry-collector.timer
+  notify: Reload systemd for the flasheic telemetry units
+
+- name: Apply unit changes before enabling the timer
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start the collector timer
+  ansible.builtin.systemd:
+    name: flasheic-telemetry-collector.timer
+    enabled: true
+    state: started
+  ignore_errors: "{{ ansible_check_mode }}"

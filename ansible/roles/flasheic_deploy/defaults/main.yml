@@ -21,6 +21,7 @@ flasheic_deploy_from: "192.168.5.0/24"
 # Public half of the key held by the Woodpecker secret
 # flasheic_deploy_ssh_key (events: push only) on metabolomics-us/flasheic.
 # Public keys are not secrets; rotating means replacing both halves.
+# Replaced 2026-11-15: the previous private key was lost.
 flasheic_deploy_ci_pubkey: >-
-  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPAlbvZXbvX2a2dLnNlRnzwxTYs8OiytST7CFmFUOn77
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICLveJgn7Jv+wrpbZ0ckCAczZ9FnV3NCPuGKNsKuieoP
   woodpecker flasheic deploy (push to main only)

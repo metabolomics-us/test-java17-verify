@@ -1,0 +1,41 @@
+[Unit]
+Description=FlashEIC public telemetry collector (one pull-merge-publish cycle)
+After=network-online.target
+Wants=network-online.target
+# Refuse to run without the image or the token.
+ConditionPathExists=/mnt/beegfs/opt/flasheic/sif/current.sif
+ConditionPathExists=/etc/flasheic/telemetry-token
+
+[Service]
+Type=oneshot
+# Static unprivileged user (not DynamicUser: that places state under the
+# root-only /var/lib/private, which nginx cannot traverse).
+User=flasheic-telemetry
+Group=flasheic-telemetry
+StateDirectory=flasheic-telemetry
+StateDirectoryMode=0755
+# /etc/flasheic/telemetry-token is root:root 0600; systemd exposes it at %d/telemetry-token.
+LoadCredential=telemetry-token:/etc/flasheic/telemetry-token
+# The collector runs from the same SIF as the backend (python -m flasheic.telemetry.collector).
+# The credential directory, store and output are bound at the same paths inside.
+ExecStart=/usr/bin/apptainer exec \
+  --contain --cleanenv --no-home \
+  --bind %d:%d \
+  --bind /var/lib/flasheic-telemetry:/var/lib/flasheic-telemetry \
+  --bind /srv/flasheic-telemetry:/srv/flasheic-telemetry \
+  /mnt/beegfs/opt/flasheic/sif/current.sif \
+  python -m flasheic.telemetry.collector \
+  --nodes http://kvm-node-7:8080,http://kvm-node-8:8080 \
+  --token-file %d/telemetry-token \
+  --store /var/lib/flasheic-telemetry/store.json \
+  --out /srv/flasheic-telemetry/public
+UMask=0027
+ProtectSystem=strict
+ReadWritePaths=/srv/flasheic-telemetry
+ProtectHome=yes
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+LockPersonality=true

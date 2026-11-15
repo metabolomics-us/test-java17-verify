@@ -49,6 +49,10 @@
     # overlay carrying the unit, the nodes' host keys for root's deploy ssh,
     # and the DRAIN that keeps Slurm off them.
     - { role: flasheic_nodes, tags: [flasheic_nodes, flasheic] }
+    # The public website's telemetry collector, its directories and the shared
+    # token. MUST stay after nginx (the /internal gate must exist before the token
+    # is set on the nodes) and after flasheic_nodes (the node env file's host).
+    - { role: flasheic_telemetry, tags: [flasheic_telemetry, flasheic] }
     # denoise.metabolomics.us: Woodpecker's deploy hook for
     # metabolomics-us/impossible-mass-denoise (forced command, role-owned deploy
     # script, release tree on BeeGFS), then the two nodes' Warewulf overlay.

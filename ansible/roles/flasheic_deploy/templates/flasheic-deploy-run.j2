@@ -46,7 +46,15 @@ short=$(git rev-parse --short HEAD)
 current=$(readlink -f /mnt/beegfs/opt/flasheic/sif/current.sif || true)
 if [[ $current == *"-$short.sif" ]]; then
     echo "==> $(basename "$current") is already current; verifying only"
-    exec deploy/whiteale/deploy.sh --verify
+    deploy/whiteale/deploy.sh --verify
+# The website (released to /srv/flasheic-site). Deliberately AFTER the roll and
+# verify and OUTSIDE the rollback branch above: a site failure fails this run
+# (set -e) but the backend is healthy, so it must not be rolled back.
+deploy/whiteale/deploy.sh --site
+    # The static site is released separately from the image; a retry must still
+    # (re)publish it. Not an exec: --site has to run after --verify.
+    deploy/whiteale/deploy.sh --site
+    exit 0
 fi
 
 # --build publishes only an image that passed its own loopback /healthz, so
@@ -64,3 +72,7 @@ if ! deploy/whiteale/deploy.sh --roll; then
     exit 1
 fi
 deploy/whiteale/deploy.sh --verify
+# The website (released to /srv/flasheic-site). Deliberately AFTER the roll and
+# verify and OUTSIDE the rollback branch above: a site failure fails this run
+# (set -e) but the backend is healthy, so it must not be rolled back.
+deploy/whiteale/deploy.sh --site
