@@ -6,6 +6,8 @@ Wants=network-online.target
 # SAME container image as the backend (current.sif, published by deploy.sh --build on
 # the head node, visible here because the head mounts /mnt/beegfs); there is no host Python environment.
 ConditionPathExists=/mnt/beegfs/opt/flasheic/sif/current.sif
+# The SIF lives on BeeGFS; do not start before that mount is up.
+RequiresMountsFor=/mnt/beegfs/opt/flasheic/sif
 ConditionPathExists=/etc/flasheic/telemetry-token
 
 [Service]
@@ -25,14 +27,15 @@ StateDirectoryMode=0755
 # token, never DIAGNOSTICS_TOKEN). systemd exposes it to this service at %d/telemetry-token.
 LoadCredential=telemetry-token:/etc/flasheic/telemetry-token
 # ExecStart: one cycle inside the image, as the unprivileged static user (apptainer in
-# user-namespace mode; no root, no setuid helper). --contain/--cleanenv/--no-home give an
+# user-namespace mode; --userns forces that mode even where apptainer is installed setuid;
+# no root, no setuid helper). --contain/--cleanenv/--no-home give an
 # empty home, a private /tmp and no inherited environment. Only three host paths are bound:
 # the state dir (store.json), the output dir nginx serves, and the systemd credential dir
 # (read-only; %d is $CREDENTIALS_DIRECTORY, holding telemetry-token). The image provides
 # python and PYTHONPATH=/code, so the module runs from any cwd. Edit the node URLs for the
 # site; every listed node is expected for "complete".
 ExecStartPre=/usr/bin/install -d -m 0755 /srv/flasheic-telemetry/public
-ExecStart=/usr/bin/apptainer exec --contain --cleanenv --no-home \
+ExecStart=/usr/bin/apptainer exec --userns --contain --cleanenv --no-home \
   --bind /var/lib/flasheic-telemetry:/var/lib/flasheic-telemetry \
   --bind /srv/flasheic-telemetry/public:/srv/flasheic-telemetry/public \
   --bind %d:/run/credentials:ro \

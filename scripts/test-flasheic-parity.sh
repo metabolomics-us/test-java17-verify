@@ -3,8 +3,8 @@
 # test-flasheic-parity.sh -- the flasheic files this repo carries must stay
 # byte-identical to their source in metabolomics-us/flasheic (deploy/whiteale/).
 #
-#   nginx/*, overlay/*   copied from flasheic main 3ea608b
-#   telemetry/*          copied from flasheic feat/whiteale-docker-images 5bcbfb6 (#165)
+#   nginx/*              copied from flasheic main 3ea608b
+#   overlay/*, telemetry/*  copied from flasheic feat/whiteale-docker-images 697e8e5 (#165)
 #
 # A deliberate refresh is: copy the new files, update the sums below and the
 # commits above, in one commit. A drift fails here instead of on the head.
@@ -15,9 +15,9 @@ python3 - "$R" <<'PY'
 import hashlib, sys
 r = sys.argv[1]
 want = {
- "flasheic_telemetry/files/flasheic-telemetry-collector.service": "1c5a06aac85baccc88859e6fd822ec4d3150c47895f46f45b9189a39d14e782b",
+ "flasheic_telemetry/files/flasheic-telemetry-collector.service": "d9e946a3028d5e635077af0514ac59c9fee7228d875da9c67816e935862ce4bf",
  "flasheic_telemetry/files/flasheic-telemetry-collector.timer": "659bb9a4f33a6324c59fec921236d83a7cb8458f0ae5d0e73f6916b5732756e1",
- "flasheic_nodes/files/flasheic.service": "6da1f71bc5ef28ce67f9152b38b425b3b78efdcacca30ee812bdcd9065d3ea42",
+ "flasheic_nodes/files/flasheic.service": "c24ca0c9c049ef44da84f1e95f1fd16212c745fa983afdd93f65fae94ba228c7",
  "flasheic_nodes/files/flasheic-tmpfiles.conf": "01ba74a850e44edf8b0125c96c6a28a8fa49318e8901d13c45d7d55feb3feaae",
  "nginx/files/conf.d/flasheic.conf": "a87baedb3038dda10dd0f9b9d6ad165f1861629580afc4fab83177c55106257c",
  "nginx/files/conf.d/flasheic-site.inc": "3324e523afec93de31a230cadabf19f229c18fc9600df00ccd1658713432b47d",
