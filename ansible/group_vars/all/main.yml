@@ -89,6 +89,13 @@ cluster_nodes:
   - { name: kvm-node-11, ip: 192.168.5.30 }
   - { name: kvm-node-12, ip: 192.168.5.31 }
 
+# Off-fabric hosts pinned in /etc/hosts because campus DNS cannot be trusted for them.
+# hazy (shared PostgreSQL/pgbouncer): resolver 128.120.136.129 answers SERVFAIL and .133
+# times out, so every lookup waited ~3s for .134 -- Woodpecker paid that on each new DB
+# connection and the UI crawled (measured with strace on whiteale, 2026-11-15).
+static_hosts:
+  - { ip: 128.120.143.31, names: [hazy.fiehnlab.ucdavis.edu, hazy] }
+
 # ---- Filled in Task 20 ----
 ecr_account_id: ""
 ecr_region: ""
