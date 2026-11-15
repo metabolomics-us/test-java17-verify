@@ -1,0 +1,80 @@
+[Unit]
+Description=FlashEIC public telemetry collector (one pull-merge-publish cycle)
+After=network-online.target
+Wants=network-online.target
+# Refuse to run without the deployed image or the token. The collector runs from the
+# SAME container image as the backend (current.sif, published by deploy.sh --build on
+# the head node, visible here because the head mounts /mnt/beegfs); there is no host Python environment.
+ConditionPathExists=/mnt/beegfs/opt/flasheic/sif/current.sif
+# The SIF lives on BeeGFS; do not start before that mount is up.
+RequiresMountsFor=/mnt/beegfs/opt/flasheic/sif
+ConditionPathExists=/etc/flasheic/telemetry-token
+
+[Service]
+Type=oneshot
+# Static unprivileged user (create once: useradd --system --no-create-home --shell /usr/sbin/nologin flasheic-telemetry).
+# Not DynamicUser: that places state under the root-only /var/lib/private, which nginx cannot traverse.
+User=flasheic-telemetry
+Group=flasheic-telemetry
+# store.json (0600) lives in /var/lib/flasheic-telemetry. The public JSON goes to /srv/flasheic-telemetry/public
+# (what nginx serves): /srv/flasheic-telemetry must exist, owned by flasheic-telemetry, 0755; the collector
+# makes public/ 0755 with 0644 files so nginx can read public/ only.
+# DEPLOY ORDER: do NOT set FLASHEIC_TELEMETRY_TOKEN on the nodes until the nginx /internal gate is
+# installed there (unset => endpoint 404, so deploying the backend alone exposes nothing).
+StateDirectory=flasheic-telemetry
+StateDirectoryMode=0755
+# /etc/flasheic/telemetry-token: root:root 0600, holds FLASHEIC_TELEMETRY_TOKEN (the read-only
+# token, never DIAGNOSTICS_TOKEN). systemd exposes it to this service at %d/telemetry-token.
+LoadCredential=telemetry-token:/etc/flasheic/telemetry-token
+# ExecStart: one cycle inside the image, as the unprivileged static user (apptainer in
+# user-namespace mode; --userns forces that mode even where apptainer is installed setuid;
+# no root, no setuid helper). --contain/--cleanenv/--no-home give an
+# empty home, a private /tmp and no inherited environment. Only three host paths are bound:
+# the state dir (store.json), the output dir nginx serves, and the systemd credential dir
+# (read-only; %d is $CREDENTIALS_DIRECTORY, holding telemetry-token). The image provides
+# python and PYTHONPATH=/code, so the module runs from any cwd. Edit the node URLs for the
+# site; every listed node is expected for "complete".
+ExecStartPre=/usr/bin/install -d -m 0755 /srv/flasheic-telemetry/public
+ExecStart=/usr/bin/apptainer exec --userns --contain --cleanenv --no-home \
+  --bind /var/lib/flasheic-telemetry:/var/lib/flasheic-telemetry \
+  --bind /srv/flasheic-telemetry/public:/srv/flasheic-telemetry/public \
+  --bind %d:/run/credentials:ro \
+  /mnt/beegfs/opt/flasheic/sif/current.sif python -m flasheic.telemetry.collector \
+  --nodes http://kvm-node-7:8080,http://kvm-node-8:8080 \
+  --token-file /run/credentials/telemetry-token \
+  --store /var/lib/flasheic-telemetry/store.json \
+  --out /srv/flasheic-telemetry/public
+UMask=0027
+# apptainer warns when it cannot chdir to the user's (nonexistent) home.
+WorkingDirectory=/
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/flasheic-telemetry
+ProtectHome=yes
+PrivateTmp=true
+# Hardening vs unprivileged apptainer, each checked by running this exact sandbox with
+# `systemd-run -p ...` on a real host (apptainer 1.5, user-namespace mode, kernel 7.0):
+#  - PrivateDevices=true REMOVED: it hides /dev/fuse, and apptainer then fails with
+#    "squashfuse_ll: fuse: device not found" when mounting the SIF. DevicePolicy=closed
+#    plus DeviceAllow keeps the same closed device set, with /dev/fuse added.
+#  - NoNewPrivileges, ProtectSystem=strict, ProtectHome, PrivateTmp, empty
+#    CapabilityBoundingSet, RestrictAddressFamilies, MemoryDenyWriteExecute: kept; the
+#    SIF mounts, python imports the collector and writes to the bound output dir.
+#  - RestrictNamespaces/PrivateUsers are NOT set: apptainer needs to create user and
+#    mount namespaces. If the head runs the setuid apptainer starter instead of
+#    user-namespace mode, NoNewPrivileges=true must go (it blocks the setuid starter).
+DevicePolicy=closed
+DeviceAllow=/dev/fuse rw
+DeviceAllow=/dev/null rw
+DeviceAllow=/dev/zero rw
+DeviceAllow=/dev/urandom r
+DeviceAllow=/dev/random r
+DeviceAllow=/dev/tty rw
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
