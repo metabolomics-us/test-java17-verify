@@ -43,6 +43,7 @@
   loop:
     - flasheic-telemetry-collector.service
     - flasheic-telemetry-collector.timer
+  register: flasheic_telemetry_units
   notify: Reload systemd for the flasheic telemetry units
 
 - name: Stop here when telemetry is switched off

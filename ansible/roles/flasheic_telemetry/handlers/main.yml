@@ -18,3 +18,17 @@
     executable: /bin/bash
   register: flasheic_telemetry_roll
   changed_when: "'NO_DEPLOY_CHECKOUT' not in flasheic_telemetry_roll.stdout"
+  when: flasheic_nodes_unreachable | default([]) | length == 0
+
+# flasheic_nodes records the nodes it could not reach. Rolling then would fail
+# part-way through a two-node roll, so skip it. Follow-up: once the node is back,
+# run `flock /run/flasheic-deploy.lock .../deploy.sh --roll` (or re-run this
+# role); the node's overlay already carries the new unit for its next boot.
+- name: Warn that the roll was skipped
+  ansible.builtin.debug:
+    msg: >-
+      Nodes unreachable: {{ flasheic_nodes_unreachable | default([]) | join(', ') }}.
+      The rolling restart (and the collector trial run) was SKIPPED. When they are
+      back, run the roll once: flock {{ flasheic_telemetry_lock }} {{ flasheic_telemetry_deploy_script }} --roll
+  when: flasheic_nodes_unreachable | default([]) | length > 0
+  listen: Roll the flasheic nodes

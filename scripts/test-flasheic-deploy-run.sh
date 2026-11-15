@@ -98,5 +98,20 @@ ln -s "$T/nosite/sif/flasheic-20250101T000000Z-aaaaaaaaaaaa.sif" "$T/nosite/sif/
 touch "$T/nosite/sif/flasheic-20250101T000000Z-aaaaaaaaaaaa.sif"
 run nosite; expect "a deploy.sh without --site skips the site" 0 "--build --roll --verify"
 
+# superseded: the asked sha is an ancestor of main's tip -> exit 0, no deploy.sh call
+curr=superseded; scenario superseded 1
+OLD=$SHA
+git -C "$T/superseded/work" commit -q --allow-empty -m newer
+git -C "$T/superseded/work" push -q "$T/superseded/origin.git" main
+SHA=$OLD run superseded; expect "an ancestor of the tip is superseded, nothing is deployed" 0 ""
+
+# refused: a sha that is not on origin/main at all -> exit 65, no deploy.sh call
+curr=refused; scenario refused 1
+git -C "$T/refused/work" checkout -q -b unrelated
+git -C "$T/refused/work" commit -q --allow-empty -m unpushed
+SHA=$(git -C "$T/refused/work" rev-parse HEAD)
+git -C "$T/refused/repo" fetch -q "$T/refused/work" unrelated
+run refused; expect "a sha that is not on main is refused" 65 ""
+
 [ "$bad" -eq 0 ] && { echo "test-flasheic-deploy-run.sh: ok ($ok)"; exit 0; }
 echo "test-flasheic-deploy-run.sh: FAILED ($bad)"; exit 1

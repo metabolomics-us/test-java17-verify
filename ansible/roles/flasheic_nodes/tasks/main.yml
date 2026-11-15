@@ -136,6 +136,10 @@
   loop_control:
     label: "{{ item.item }}"
 
+- name: Remember which nodes were unreachable (flasheic_telemetry skips the roll if any)
+  ansible.builtin.set_fact:
+    flasheic_nodes_unreachable: "{{ flasheic_node_hostname.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+
 - name: Refuse a reachable node whose hostname is not its inventory name
   ansible.builtin.assert:
     that: item.stdout | trim == item.item

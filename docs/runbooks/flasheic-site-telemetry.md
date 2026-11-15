@@ -23,13 +23,14 @@ check), `flasheic_telemetry` (collector, token, directories), `flasheic_deploy` 
 ## Go-live order
 
 1. `ansible-playbook site.yml --tags flasheic_deploy` (new CI key, the deploy runner that knows `--site`, and `/srv/flasheic-site`). Put the private half of the new key in the Woodpecker secret `flasheic_deploy_ssh_key`.
-2. Merge flasheic#165. CI deploys the backend image and the site.
+2. Merge flasheic#165 right after step 1. Between the two, the new runner calls `deploy.sh --site` only if the checked-out commit's `deploy.sh` has it (it skips otherwise), so the window is harmless but the website is not released until #165 is deployed.
+   Merge flasheic#165. CI deploys the backend image and the site.
 3. `ansible-playbook site.yml --tags nginx,flasheic_nodes,flasheic_telemetry --check --diff`, then without `--check --diff`, from `/root/cluster`. This installs the vhost and `/internal` gate, the node unit (pushed to the running nodes, `daemon-reload` only), the token, and then a locked rolling restart of the nodes (`flock /run/flasheic-deploy.lock deploy.sh --roll` from the deploy checkout) so they pick up `FLASHEIC_NODE_ID` and the token. Only after that does it run the collector once, assert it succeeded, and enable the timer.
 4. Verify with RUNBOOK.md section 7.
 
 ## Safety ordering
 
-The token is written only if the live nginx (`nginx -T`) carries the `/internal` gate; the role then reloads nginx before writing it. The nginx role also flushes its reload before later roles. `--tags flasheic_telemetry` alone is therefore safe. A node that is down is skipped with a warning (the overlay covers its next boot), and each reachable node's hostname must equal its inventory name.
+The token is written only if the live nginx (`nginx -T`) carries the `/internal` gate; the role then reloads nginx before writing it. The nginx role also flushes its reload before later roles. `--tags flasheic_telemetry` alone is therefore safe. A node that is down is skipped with a warning (the overlay covers its next boot), and the rolling restart and the collector trial run are skipped too: once the node is back, run `flock /run/flasheic-deploy.lock /var/lib/flasheic-deploy/repo/deploy/whiteale/deploy.sh --roll` and re-apply `--tags flasheic_telemetry`. nginx is reloaded only when the loaded configuration changed. The one-shot collector run happens only when something changed; a status 1 with no fetch/clock/node-id/apptainer errors (no rollup minutes yet) is accepted. In `--check`, the gate assertion is skipped, and each reachable node's hostname must equal its inventory name.
 
 ## Rollback and kill switch
 

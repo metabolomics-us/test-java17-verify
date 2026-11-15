@@ -175,6 +175,7 @@
 # Later roles depend on the reload having HAPPENED, not merely been queued:
 # flasheic_telemetry sets a token on the nodes that is only safe once the live
 # nginx carries the /internal gate. Handlers would otherwise wait for the end of
-# the play.
+# the play. Note that flush_handlers runs EVERY handler queued so far in the
+# play (from any earlier role), not only nginx's.
 - name: Apply any pending nginx reload before later roles run
   ansible.builtin.meta: flush_handlers
