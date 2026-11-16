@@ -75,16 +75,19 @@ scrape_configs:
     metrics_path: /kuma-metrics
     tls_config: {insecure_skip_verify: true}
     static_configs:
-      - targets: ['fry.fiehnlab.ucdavis.edu:443']
-        labels: {instance: 'kuma-fry'}
+      - targets: ['status.metabolomics.us:443']
+        labels: {instance: 'kuma-cubert'}
 
   - job_name: inferweave-gateway
     scheme: https
-    metrics_path: /iw-app-metrics
+    metrics_path: /wallboard-metrics
     tls_config: {insecure_skip_verify: true}
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/wallboard-llm-token
     static_configs:
-      - targets: ['fry.fiehnlab.ucdavis.edu:443']
-        labels: {instance: 'inferweave-gateway-fry', gateway_id: 'fry-edge', gateway_role: 'edge'}
+      - targets: ['llm.metabolomics.us:443']
+        labels: {instance: 'inferweave-gateway-zapp', gateway_id: 'bender-lab', gateway_role: 'edge'}
 
   # MCP standalone server (mcp.metabolomics.us) per-tool call volume, latency,
   # and errors -- see the go-assistant-mcp telemetry work (2026-09-21).
