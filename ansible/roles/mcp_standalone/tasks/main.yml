@@ -1,0 +1,96 @@
+---
+- name: Require reviewed binary and private runtime environment
+  ansible.builtin.assert:
+    that:
+      - mcp_standalone_binary_file | length > 0
+      - mcp_standalone_env_file | length > 0
+    fail_msg: Supply mcp_standalone_binary_file and mcp_standalone_env_file; auth defaults are forbidden.
+
+- name: Create dedicated MCP service account
+  ansible.builtin.user:
+    name: mcp-standalone
+    system: true
+    create_home: false
+    shell: /sbin/nologin
+
+- name: Create MCP runtime directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: mcp-standalone
+    mode: '0750'
+  loop:
+    - /etc/mcp-standalone
+    - /opt/mcp-standalone
+
+- name: Install reviewed MCP binary
+  ansible.builtin.copy:
+    src: "{{ mcp_standalone_binary_file }}"
+    dest: /opt/mcp-standalone/mcp-standalone
+    owner: root
+    group: mcp-standalone
+    mode: '0750'
+    backup: true
+  register: mcp_binary
+
+- name: Install existing production authentication and database settings
+  ansible.builtin.copy:
+    src: "{{ mcp_standalone_env_file }}"
+    dest: /etc/mcp-standalone/env
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+  register: mcp_environment
+
+- name: Install isolated MCP unit
+  ansible.builtin.copy:
+    src: mcp-standalone.service
+    dest: /etc/systemd/system/mcp-standalone.service
+    owner: root
+    group: root
+    mode: '0644'
+  register: mcp_unit
+
+- name: Enable MCP service and restart only when configuration changes
+  ansible.builtin.systemd:
+    name: mcp-standalone.service
+    daemon_reload: "{{ mcp_unit.changed }}"
+    enabled: true
+    state: "{{ 'restarted' if mcp_binary.changed or mcp_environment.changed or mcp_unit.changed else 'started' }}"
+
+- name: Require actual MCP JSON health before changing public routing
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8180/healthz
+    return_content: true
+    status_code: 200
+  register: mcp_health
+  until: mcp_health.status == 200 and mcp_health.json.status | default('') == 'ok'
+  retries: 15
+  delay: 2
+
+- name: Require authenticated MCP transport
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8180/mcp
+    status_code: 401
+
+- name: Install dedicated MCP virtual host with private metrics
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../nginx/files/conf.d/mcp.conf"
+    dest: /etc/nginx/conf.d/mcp.conf
+    owner: root
+    group: root
+    mode: '0644'
+    backup: true
+  register: mcp_nginx
+
+- name: Validate nginx configuration before reload
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Reload nginx only after validated route change
+  ansible.builtin.systemd:
+    name: nginx
+    state: reloaded
+  when: mcp_nginx.changed

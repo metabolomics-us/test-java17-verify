@@ -1,0 +1,6 @@
+---
+- name: Restore authenticated MCP service independently of the model mirror
+  hosts: head
+  become: true
+  roles:
+    - mcp_standalone
