@@ -1,0 +1,6 @@
+---
+- name: Restore observed Donbot GPU telemetry without reclassifying Fry
+  hosts: donbot
+  become: true
+  roles:
+    - donbot_gpu
