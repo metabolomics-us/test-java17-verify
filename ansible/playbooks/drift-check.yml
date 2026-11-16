@@ -2,12 +2,29 @@
 # drift-check.yml — report config/image drift vs the repo. RUN FROM THE HEAD. Read-only.
 #   ansible-playbook playbooks/drift-check.yml
 # Reports only; never remediates. Pair with cron + the monitoring stack.
+#
+# "Drift" here means "this tree's converge would change something", which is relative to the tree the
+# playbook is run from -- and on the head that tree is usually an rsync handoff with no revision of its
+# own (bootstrap/handoff.sh's default mode, because the repo is private and the head has no GitHub
+# credentials). So the report opens with the tree's provenance: an old tree reports drift that is
+# really staleness, and that distinction is the difference between "go converge" and "go update the
+# checkout first".
 - name: Detect drift (report-only)
   hosts: head
   gather_facts: false
   vars:
     repo: "{{ cluster_repo_dir | default('/root/cluster') }}"
   tasks:
+    - name: Ask which commit this tree is
+      ansible.builtin.command: "{{ repo }}/scripts/cluster-tree-provenance.sh {{ repo }}"
+      register: tree_provenance
+      changed_when: false
+      failed_when: false          # a missing helper must not blind the rest of the report
+
+    - name: Show tree provenance (origin=none means the baseline below is unknown)
+      ansible.builtin.debug:
+        var: tree_provenance.stdout_lines
+
     - name: Dry-run converge in check+diff mode (head + storage)
       ansible.builtin.command:
         cmd: ansible-playbook site.yml --check --diff --tags head,storage,common,monitoring

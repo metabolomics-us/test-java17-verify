@@ -17,6 +17,8 @@ and the head node the service runs on. This runbook spans both.
 > design; after the rebuild, deploy **fresh from a clean build** — never restore
 > from the old host's snapshots (see [Incident response](#incident-response)).
 
+> **Slurm-job hosting:** the replacement deployment (Slurm job in Apptainer behind nginx, Ansible-owned) is described in [mcp-slurm-deploy.md](mcp-slurm-deploy.md). It is off until the cutover there is done; this runbook describes the current systemd unit until then.
+
 ## What it is, and where it runs
 
 - **Not the Lambda.** `serverless.yml` maps stage `prod` to
@@ -25,7 +27,7 @@ and the head node the service runs on. This runbook spans both.
   at `~/bin/mcp-standalone` on `whiteale` (`kvm-node-12`, `128.120.143.172`), under a
   **user systemd unit** `mcp-standalone`. `serverless deploy --stage prod` would stand
   up a stack that is **not** how production runs — do not run it for prod.
-- **Fronted by nginx** on the same host: TLS on 443 → `127.0.0.1:8080`
+- **Fronted by nginx** on the same host: TLS on 443 → `127.0.0.1:8180`
   (`ansible/roles/nginx/files/conf.d/mcp.conf`). The nginx vhost answers only for
   `mcp.metabolomics.us`; unmatched hosts fall through to the default server.
 - **Consumed by LibreChat** (docker container `LibreChat` on `fry`,
@@ -36,13 +38,13 @@ and the head node the service runs on. This runbook spans both.
 | Component | Where | Notes |
 |---|---|---|
 | `mcp-standalone` binary | `~/bin/mcp-standalone` on `whiteale` | `go-assistant-mcp/cmd/server`, built `linux/amd64`, CGO off |
-| `mcp-standalone` unit | `systemctl --user mcp-standalone` on `whiteale` | binds `127.0.0.1:8080` (`MCP_LISTEN_ADDR`); env from `~/.config/mcp-standalone/env` |
-| nginx vhost | `mcp.metabolomics.us:443` → `127.0.0.1:8080` | TLS; `proxy_buffering off`, `proxy_read_timeout 3600s` (SSE keepalives); access log `/var/log/nginx/mcp.access.log` |
+| `mcp-standalone` unit | `systemctl --user mcp-standalone` on `whiteale` | binds `127.0.0.1:8180` (`MCP_LISTEN_ADDR`); env from `~/.config/mcp-standalone/env` |
+| nginx vhost | `mcp.metabolomics.us:443` → `127.0.0.1:8180` | TLS; `proxy_buffering off`, `proxy_read_timeout 3600s` (SSE keepalives); access log `/var/log/nginx/mcp.access.log` |
 | Auth | OIDC/Cognito bearer token on `/mcp` | verifier in `go-assistant-mcp/auth/`; required scope `mcp/read`; resource server identifier is the literal `mcp` (see `go-assistant-mcp/docs/cognito-runbook.md`) |
 | Data | `hazy.fiehnlab.ucdavis.edu:6432`, db `carrot-prod` | **read-only** query role `lcb_readonly`; principal role `binbase`. `hazy` is a scrape/query target, never a managed host of this repo |
 | Resolver LLM | `llm.metabolomics.us` (InferWeave gateway, `fry`) | `deepseek` model; key `MCP_RESOLVER_LLM_API_KEY` in the env file (rotated) |
 | Embeddings | `https://llm.metabolomics.us/v1/embeddings` → nginx → Ollama `bge-m3` on `fry` | 1024-dim; **no key needed** |
-| Monitoring | Prometheus `127.0.0.1:9090` (job `mcp`), Grafana `192.168.5.31:3000` | `/metrics` served on `:8080`, unauthenticated, outside the OAuth `/mcp` route; dashboard `librechat-mcp` |
+| Monitoring | Prometheus `127.0.0.1:9090` (job `mcp`), Grafana `192.168.5.31:3000` | `/metrics` served on `:8180`, unauthenticated, outside the OAuth `/mcp` route; dashboard `librechat-mcp` |
 
 **Timeouts that matter** (set in the env file / build): resolver `llmTimeout` 40s,
 `embeddingTimeout` 10s, `queryStatementTimeout` 25s, `expansionMaxTokens` 2000, DB
@@ -74,6 +76,10 @@ Key behaviors to know:
   401 (the SSE stream requires auth), so a health probe on `/mcp` would always
   "fail" and auto-roll-back every deploy. `/healthz` is served ahead of the
   authenticated route and returns `200 {"status","version"}` with no credentials.
+  The script probes `https://mcp.metabolomics.us/healthz`, which nginx **proxies to the
+  backend** (`mcp.conf`), so a dead or disabled backend gives 502 and the script rolls
+  back, as intended. (`/nginx-healthz` answers 200 from nginx alone and must not be used
+  as a deploy gate.)
 - **The version is stamped into the binary** (`main-<sha>-<date>`, `-dirty` if the
   tree has uncommitted changes). Deploy from a clean tree so the stamp matches what
   actually runs; `/healthz` reports `MCP_BUILD_VERSION` (env wins if set, else the
@@ -94,7 +100,7 @@ The keys the server reads (see `go-assistant-mcp/cmd/server/main.go`):
 - **LLM resolver:** `MCP_RESOLVER_LLM_URL`, `MCP_RESOLVER_LLM_API_KEY`, `MCP_RESOLVER_LLM_MODEL`.
 - **Embeddings:** `MCP_EMBEDDING_URL`, `MCP_EMBEDDING_MODEL`, `MCP_EMBEDDING_API_KEY` (unused for Ollama).
 - **Pools / misc:** `MCP_QUERY_POOL_{MAX,MIN}CONNS`, `MCP_EVIDENCE_POOL_{MAX,MIN}CONNS`,
-  `MCP_LISTEN_ADDR` (`127.0.0.1:8080`), `MCP_BUILD_VERSION`, `MCP_FLASHEIC_URL`,
+  `MCP_LISTEN_ADDR` (`127.0.0.1:8180`), `MCP_BUILD_VERSION`, `MCP_FLASHEIC_URL`,
   `MCP_COMPOUND_PLACEHOLDER_PREFIXES`.
 
 > **Secrets are never in this repo or this file's committed form.** DB passwords and
@@ -106,7 +112,8 @@ The keys the server reads (see `go-assistant-mcp/cmd/server/main.go`):
 ### Health + version
 
 ```bash
-curl -s https://mcp.metabolomics.us/healthz     # -> {"status":"ok","version":"main-<sha>-<date>"}
+curl -s https://mcp.metabolomics.us/healthz     # -> {"status":"ok","version":"main-<sha>-<date>"}; 502 when the backend is down
+curl -s https://mcp.metabolomics.us/nginx-healthz  # nginx only: {"status":"ok","source":"nginx"}
 ```
 
 ### Logs (on whiteale)
@@ -119,7 +126,7 @@ tail -f /var/log/nginx/mcp.access.log                     # request-level (no au
 
 ### Metrics / dashboards
 
-- **Prometheus** job `mcp` scrapes `127.0.0.1:8080/metrics` every 15s
+- **Prometheus** job `mcp` scrapes `127.0.0.1:8180/metrics` every 15s
   (`ansible/roles/monitoring/templates/prometheus.yml.j2`). Per-tool series:
   `mcp_tool_calls_total{tool=...}` and `mcp_tool_duration_seconds_{sum,count}{tool=...}`.
 - **Grafana** dashboard **`librechat-mcp`** (see [monitoring.md](monitoring.md) for how
@@ -234,8 +241,9 @@ rotated values.
 
 - **Bounded concurrency + context timeouts on DB `Acquire`** in `go-assistant-mcp` —
   the design gap that lets one stuck op wedge the whole server (see "The host wedges").
-- **`/healthz` served directly by nginx** (not proxied to the backend) so the health
-  check survives a wedged backend.
+- ~~`/healthz` served directly by nginx~~ — decided against: `/healthz` is **proxied** to the
+  backend (a static 200 hid a dead job from the deploy script); the nginx-only probe is
+  `/nginx-healthz` (`mcp.conf`).
 - **Alerting** — the `mcp` scrape job feeds dashboards only; no Alertmanager channel
   yet (cluster-wide gap, see [monitoring.md](monitoring.md)).
 - **Live re-run of the job-visibility acceptance case** against `carrot-prod` once the

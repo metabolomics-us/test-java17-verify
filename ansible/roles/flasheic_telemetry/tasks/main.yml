@@ -1,0 +1,55 @@
+---
+# ORDER MATTERS. The token must be written to the nodes' env file only AFTER the
+# LIVE nginx has the /internal gate from conf.d/flasheic.conf: with the token set,
+# /internal/telemetry/rollups answers, and until the gate is live it would be
+# reachable through the public proxy with the token as its only guard (unset =>
+# 404). site.yml runs nginx (which flushes its reload) before this role, and this
+# role re-checks and reloads nginx itself, so `--tags flasheic_telemetry` alone is
+# safe too.
+- name: Collector system user
+  ansible.builtin.user:
+    name: "{{ flasheic_telemetry_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: Telemetry output root and public/ directory (nginx serves public/)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ flasheic_telemetry_user }}"
+    group: "{{ flasheic_telemetry_user }}"
+    mode: "0755"
+  loop:
+    - "{{ flasheic_telemetry_out_dir }}"
+    - "{{ flasheic_telemetry_out_dir }}/public"
+  when: not ansible_check_mode
+
+- name: Token directory
+  ansible.builtin.file:
+    path: "{{ flasheic_telemetry_token_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Collector unit and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - flasheic-telemetry-collector.service
+    - flasheic-telemetry-collector.timer
+  register: flasheic_telemetry_units
+  notify: Reload systemd for the flasheic telemetry units
+
+- name: Stop here when telemetry is switched off
+  ansible.builtin.include_tasks: disable.yml
+  when: not flasheic_telemetry_enabled
+
+- name: Enable telemetry
+  ansible.builtin.include_tasks: enable.yml
+  when: flasheic_telemetry_enabled

@@ -1,0 +1,173 @@
+---
+# Certificate expiry probe: reads each certbot lineage's notAfter and writes
+# node_exporter textfile metrics. A timer refreshes them.
+#
+# Why this exists when certbot already has a renewal timer: the failure this
+# cluster actually had was a lineage whose authenticator could not work (the
+# `--standalone` lineages, which the unprivileged certbot user cannot perform),
+# and that produces no error at all -- TLS keeps working for 90 days and then
+# stops. Renewal-side monitoring asks the renewal machinery whether it is happy;
+# days-remaining asks the certificate. See roles/certbot/defaults/main.yml for
+# which lineages are DNS-01 and which are webroot.
+#
+# Decision logic lives in files/cert-expiry-probe.py and is covered offline by
+# scripts/test-cert-expiry-probe.sh, including the property that matters most:
+# one unreadable lineage must not stop the others being reported, because a probe
+# that dies mid-run leaves its previous textfile in place and stale
+# days-remaining looks exactly like healthy days-remaining.
+
+- name: Certificate directories
+  ansible.builtin.stat:
+    path: "{{ cert_expiry_probe_live_dir }}"
+  register: cert_expiry_live_dir
+
+- name: Certificate expiry probe script
+  ansible.builtin.copy:
+    src: cert-expiry-probe.py
+    dest: /usr/local/bin/cert-expiry-probe.py
+    mode: "0755"
+  when: cert_expiry_live_dir.stat.exists
+
+# Created by roles/common with the textfile dir; repeated here (idempotent) so this
+# file does not depend on common having run first -- the user below has to be a member
+# of it, and `ansible-playbook -tags monitoring` on a fresh head is a real workflow.
+- name: Group for the textfile-collector writers
+  ansible.builtin.group:
+    name: "{{ node_exporter_textfile_group }}"
+    system: true
+  when: cert_expiry_live_dir.stat.exists
+
+# /etc/letsencrypt/live and /etc/letsencrypt/archive are 0700 certbot:certbot on
+# the head (measured), so the probe is not a world-readable read: this user is
+# added to the certbot group rather than the directories being loosened or the
+# unit running as root. It is a separate account, so the certbot service account
+# is never given write access to the metrics directory it does not need.
+#
+# Checked before the user is created, because a missing group otherwise surfaces
+# as Ansible's "Group certbot does not exist" on a task several lines later.
+- name: The lineage-reading group exists
+  ansible.builtin.command: getent group {{ cert_expiry_probe_reader_group }}
+  register: cert_expiry_reader_group
+  changed_when: false
+  failed_when: false
+  when: cert_expiry_live_dir.stat.exists
+
+- name: The lineage-reading group is present
+  ansible.builtin.fail:
+    msg: >-
+      group '{{ cert_expiry_probe_reader_group }}' does not exist on this host, and
+      {{ cert_expiry_probe_live_dir }} is only readable through it. The probe would sit
+      failing on every timer run, which reports as CertUnreadable at best and as stale
+      days-remaining at worst -- so stop here instead. Either create the group (roles/certbot
+      creates it as part of the certbot account) or set cert_expiry_probe_reader_group to the
+      group that owns the archive directory: stat -c '%G' {{ cert_expiry_probe_live_dir }}
+  when:
+    - cert_expiry_live_dir.stat.exists
+    - cert_expiry_reader_group.rc != 0
+
+- name: Certificate expiry probe user
+  ansible.builtin.user:
+    name: cert-expiry-probe
+    system: true
+    shell: /sbin/nologin
+    home: /nonexistent
+    create_home: false
+    groups: ["{{ node_exporter_textfile_group }}", cert_expiry_probe_reader_group]
+    append: true
+  ignore_errors: "{{ ansible_check_mode }}"
+  when: cert_expiry_live_dir.stat.exists
+
+# Sticky textfile dir (roles/common): the writer must own the file it replaces.
+- name: Look for an existing cert_expiry.prom
+  ansible.builtin.stat:
+    path: "{{ node_exporter_textfile_dir }}/cert_expiry.prom"
+  register: cert_expiry_prom_stat
+
+- name: Hand cert_expiry.prom to its writer
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}/cert_expiry.prom"
+    owner: cert-expiry-probe
+    group: "{{ node_exporter_textfile_group }}"
+    mode: "0644"
+  when: cert_expiry_prom_stat.stat.exists
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Drop a stale root-owned temp file the new user could not replace
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}/cert_expiry.prom.tmp"
+    state: absent
+
+- name: Certificate expiry probe oneshot service
+  # Same reason as denoise_mcp_probe.yml: Ansible templates render with trim_blocks,
+  # so a Jinja block tag at the end of a line eats that line's newline and the next
+  # unit directive becomes an argument of ExecStart. The required-lineage list is
+  # therefore joined into a task var and interpolated as a plain expression, and the
+  # whole ExecStart stays on one line (systemd's own backslash continuation injects
+  # leading whitespace into the value).
+  # yamllint disable rule:line-length
+  vars:
+    # Built as a whole flag (or nothing) rather than interpolating the list itself:
+    # if the required list ever renders empty, a bare `--required` followed by
+    # `--warn-days` makes argparse consume the next flag as its value -- the unit
+    # would fail on every timer run and look like a missing certificate. Empty is
+    # possible here because cert_expiry_probe_required derives from the certbot role's
+    # two inventories, and both are defaults a role could leave empty.
+    cert_expiry_required_flag: "{{ '--required ' + (cert_expiry_probe_required | reject('equalto', '') | list | join(',')) if (cert_expiry_probe_required | reject('equalto', '') | list | length) > 0 else '' }}"
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/cert-expiry-probe.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Report certificate days-remaining into node_exporter textfile metrics
+      After=network-online.target
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/bin/python3 /usr/local/bin/cert-expiry-probe.py --live-dir {{ cert_expiry_probe_live_dir }} --prom {{ node_exporter_textfile_dir }}/cert_expiry.prom {{ cert_expiry_required_flag }} --warn-days {{ cert_expiry_warn_days }} --crit-days {{ cert_expiry_crit_days }}
+      User=cert-expiry-probe
+      Group=cert-expiry-probe
+      SupplementaryGroups={{ node_exporter_textfile_group }}
+      UMask=0022
+      NoNewPrivileges=yes
+      CapabilityBoundingSet=
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      PrivateDevices=yes
+      # AF_UNIX only: the probe opens no sockets, but Python's subprocess can use a
+      # socketpair, and an empty value forbids every address family -- the class of
+      # failure that shows up as a probe quietly never producing metrics. The sibling
+      # units here allow AF_INET/AF_INET6 because they talk to endpoints; this one does
+      # not, so those stay closed (beegfs_textfile.yml documents the opposite trade-off,
+      # where a sandbox setting made a probe "succeed" with no data in it).
+      RestrictAddressFamilies=AF_UNIX
+      ReadWritePaths={{ node_exporter_textfile_dir }}
+  notify: Reload systemd daemon
+  when: cert_expiry_live_dir.stat.exists
+  # yamllint enable rule:line-length
+
+- name: Certificate expiry probe timer (every {{ cert_expiry_probe_interval }})
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/cert-expiry-probe.timer
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Refresh certificate days-remaining metrics
+      [Timer]
+      OnBootSec=5min
+      OnUnitActiveSec={{ cert_expiry_probe_interval }}
+      [Install]
+      WantedBy=timers.target
+  notify: Reload systemd daemon
+  when: cert_expiry_live_dir.stat.exists
+
+- name: Enable certificate expiry probe timer
+  # Only a check-mode failure: before the first real converge the unit does not
+  # exist yet, and drift-check runs this role under --check
+  # (site.yml --tags ... monitoring).
+  ignore_errors: "{{ ansible_check_mode }}"
+  ansible.builtin.systemd:
+    name: cert-expiry-probe.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: cert_expiry_live_dir.stat.exists

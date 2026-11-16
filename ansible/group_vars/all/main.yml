@@ -89,6 +89,13 @@ cluster_nodes:
   - { name: kvm-node-11, ip: 192.168.5.30 }
   - { name: kvm-node-12, ip: 192.168.5.31 }
 
+# Off-fabric hosts pinned in /etc/hosts because campus DNS cannot be trusted for them.
+# hazy (shared PostgreSQL/pgbouncer): resolver 128.120.136.129 answers SERVFAIL and .133
+# times out, so every lookup waited ~3s for .134 -- Woodpecker paid that on each new DB
+# connection and the UI crawled (measured with strace on whiteale, 2026-11-15).
+static_hosts:
+  - { ip: 128.120.143.31, names: [hazy.fiehnlab.ucdavis.edu, hazy] }
+
 # ---- Filled in Task 20 ----
 ecr_account_id: ""
 ecr_region: ""
@@ -231,6 +238,24 @@ denoise_mcp_probe_expected_fingerprint: ""
 denoise_mcp_probe_interval: "5min"
 denoise_mcp_probe_timeout: 10
 
+# --- Certificate expiry monitoring ----
+# Days-remaining per certbot lineage, scraped out of the certificates themselves.
+# The renewal timer is not a monitor of this: a lineage whose authenticator cannot
+# work (see roles/certbot/defaults/main.yml on the --standalone webroot lineages)
+# reports success every run and then expires.
+cert_expiry_probe_live_dir: /etc/letsencrypt/live
+# /etc/letsencrypt/{live,archive} are 0700 certbot:certbot on the head, so the probe
+# reads them through this group instead of the directories being loosened.
+cert_expiry_probe_reader_group: certbot
+cert_expiry_probe_interval: "6h"
+# Certbot renews at 14 days by default, so anything still above 21 has skipped its
+# renewal window; 14 and below means the renewal attempts that already happened failed.
+cert_expiry_warn_days: 21
+cert_expiry_crit_days: 14
+# Every lineage certbot is told to keep, so a renamed or deleted one shows up as a
+# missing certificate rather than as a series that quietly stopped existing.
+cert_expiry_probe_required: "{{ (certbot_dns_certs | default([]) | map(attribute='name') | list) + (certbot_webroot_lineages | default([])) }}"
+
 # --- MikroTik monitoring secrets (inline-encrypted) ---
 vault_snmp_community: !vault |
           $ANSIBLE_VAULT;1.1;AES256
@@ -247,3 +272,23 @@ vault_mikrotik_monitor_password: !vault |
           3639343164656538660a626633356338643739313431313036353535653433336233636236666337
           64316537363037613437386236656238666463626338326239616131656265653934
 
+# --- MCP gateway as a Slurm job (roles/mcp, docs/runbooks/mcp-slurm-deploy.md) ---
+# Master switch. Off, the role converges nothing, nginx keeps its loopback
+# upstream (127.0.0.1:8180, the systemd unit) and prometheus scrapes only that.
+# Flip it only at the user-run production cutover, and at the cutover COMMIT the
+# flip (true) and the image pins (mcp_source_commit, mcp_builder_digest,
+# mcp_runtime_digest, ...) here or in group_vars: a rollout run with only
+# `-e mcp_job_enabled=true` leaves nginx on the job while the next site.yml, without
+# the -e, would stop converging the role and drop the job's scrape targets and alerts.
+mcp_job_enabled: false
+# Two fixed slots, each pinned to one node and one port, so the nginx upstream,
+# the node firewall rule and the prometheus targets are all static and known
+# up front. A rollout starts the job in the idle slot, then swaps. The slots
+# MUST be on different nodes or use different ports (they are: 8181 / 8182).
+# Node names and ports are choices, not observed facts -- see the docs.
+mcp_slots:
+  - { name: a, node: kvm-node-3, port: 8181 }
+  - { name: b, node: kvm-node-4, port: 8182 }
+# Keep scraping the old systemd unit's 127.0.0.1:8180 alongside the slots until
+# the old unit is retired (a day of clean mcp_tool_calls_total growth).
+mcp_scrape_legacy: true

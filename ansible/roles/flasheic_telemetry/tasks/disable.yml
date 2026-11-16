@@ -1,0 +1,30 @@
+---
+- name: Is the node env file there
+  ansible.builtin.stat:
+    path: "{{ flasheic_telemetry_node_env }}"
+  register: flasheic_telemetry_env_stat
+
+- name: Remove the telemetry token from the nodes' env file
+  ansible.builtin.lineinfile:
+    path: "{{ flasheic_telemetry_node_env }}"
+    regexp: '^FLASHEIC_TELEMETRY_TOKEN='
+    state: absent
+  no_log: true
+  diff: false
+  when: flasheic_telemetry_env_stat.stat.exists
+  notify: Roll the flasheic nodes
+
+- name: Apply unit changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Is the collector timer installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/flasheic-telemetry-collector.timer
+  register: flasheic_telemetry_timer_stat
+
+- name: Disable the collector timer
+  ansible.builtin.systemd:
+    name: flasheic-telemetry-collector.timer
+    enabled: false
+    state: stopped
+  when: flasheic_telemetry_timer_stat.stat.exists and not ansible_check_mode

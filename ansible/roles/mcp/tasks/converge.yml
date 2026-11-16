@@ -1,0 +1,138 @@
+---
+# Converge the MCP job's static surroundings: account, directories, the secrets
+# file's owner/mode, the image, the per-slot sbatch scripts. It does NOT start,
+# move or stop a job -- that is the rollout (tasks/rollout-run.yml), run on purpose
+# by playbooks/mcp-rollout.yml. Included from main.yml only when mcp_job_enabled.
+
+- name: mcp group
+  ansible.builtin.group:
+    name: "{{ mcp_group }}"
+    system: true
+
+# The job nodes need the same account (uid) to read the SIF and the env file; the
+# cluster users overlay carries it (see the docs' assumptions).
+- name: mcp system account (no login)
+  ansible.builtin.user:
+    name: "{{ mcp_user }}"
+    group: "{{ mcp_group }}"
+    system: true
+    home: "{{ mcp_home }}"
+    create_home: false
+    shell: /sbin/nologin
+    comment: "mcp (Slurm job, Apptainer, unprivileged)"
+  register: mcp_account
+
+# In --check the account is only predicted, so nothing may be chowned to it yet.
+- name: Decide whether the account can be named yet
+  ansible.builtin.set_fact:
+    mcp_account_ready: "{{ not (ansible_check_mode and mcp_account is changed) }}"
+
+- name: Directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ mcp_user }}"
+    group: "{{ mcp_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ mcp_home }}", mode: "0700" }
+    - { path: "{{ mcp_root }}", mode: "0755" }
+    - { path: "{{ mcp_image_dir }}", mode: "0755" }
+    - { path: "{{ mcp_slurm_dir }}", mode: "0750" }
+    - { path: "{{ mcp_log_dir }}", mode: "0750" }
+    - { path: "{{ mcp_state_dir }}", mode: "0750" }
+    - { path: "{{ mcp_build_root }}", mode: "0700" }
+    - { path: "{{ mcp_env_file | dirname }}", mode: "0700" }
+  loop_control:
+    label: "{{ item.path }}"
+  when: mcp_account_ready | bool
+
+- name: Look for the secrets file
+  ansible.builtin.stat:
+    path: "{{ mcp_env_file }}"
+  register: mcp_env_stat
+
+- name: Refuse to converge without the secrets file
+  ansible.builtin.assert:
+    that: mcp_env_stat.stat.exists
+    fail_msg: >-
+      {{ mcp_env_file }} is missing. It is placed by hand (it holds the reader
+      DB password, the resolver key, ...); this role only enforces its owner and
+      mode and bind-mounts it read-only. Required key names are
+      mcp_required_env_keys. Do not rotate-by-copy from the old host's snapshot.
+    quiet: true
+
+- name: Secrets file stays 0600 and owned by the service
+  ansible.builtin.file:
+    path: "{{ mcp_env_file }}"
+    state: file
+    owner: "{{ mcp_user }}"
+    group: "{{ mcp_group }}"
+    mode: "0600"
+  when: mcp_account_ready | bool
+
+# Mirrors the job's loader (templates/mcp.sbatch.j2): every non-blank, non-# line must
+# be KEY=VALUE with a non-empty value and no CR, KEY must not be a reserved variable,
+# and every required key must be present. The output is line NUMBERS and key NAMES
+# only, never a value; no_log keeps the task's own output out of the log, and the
+# assert below reports the names.
+- name: Check the secrets file the way the job will parse it
+  ansible.builtin.command:
+    argv:
+      - awk
+      - -v
+      - "req={{ mcp_required_env_keys | join(' ') }}"
+      - |
+        BEGIN { n = split(req, r, " ") }
+        $0 == "" || substr($0, 1, 1) == "#" { next }
+        $0 ~ /\r/ || $0 !~ /^[A-Za-z_][A-Za-z0-9_]*=.+$/ { print "BADLINE " NR; next }
+        {
+          k = substr($0, 1, index($0, "=") - 1)
+          if (k ~ /^(PATH|LD_PRELOAD|LD_LIBRARY_PATH|BASH_ENV|ENV|IFS)$/) { print "RESERVED " NR; next }
+          seen[k] = 1
+        }
+        END { for (i = 1; i <= n; i++) if (!(r[i] in seen)) print "MISSING " r[i] }
+      - "{{ mcp_env_file }}"
+  register: mcp_env_check
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Refuse a secrets file the job would reject
+  ansible.builtin.assert:
+    that: mcp_env_check.stdout_lines | length == 0
+    fail_msg: >-
+      {{ mcp_env_file }} would be rejected by the job (exit 78). Findings (line numbers
+      and key names only, never values): {{ mcp_env_check.stdout_lines | join('; ') }}.
+      BADLINE = not KEY=VALUE with a non-empty value, or CRLF; RESERVED = sets PATH,
+      LD_PRELOAD, LD_LIBRARY_PATH, BASH_ENV, ENV or IFS; MISSING = required key
+      (mcp_required_env_keys) absent.
+    quiet: true
+
+# Without pins there is no SIF to name, but everything else (account, dirs, sbatch
+# scripts) still converges, so site.yml is safe with mcp_job_enabled=true and no
+# -e pins. The image and its full pin assert are image.yml's; the rollout playbook
+# requires the pins itself (mcp_image_pinned).
+- name: Image
+  ansible.builtin.include_tasks: image.yml
+  when: mcp_image_pinned | bool
+
+- name: Image not converged, no pins given
+  ansible.builtin.debug:
+    msg: >-
+      mcp_source_commit (build) / mcp_oci_ref (pull) is empty: the image was NOT built or
+      verified this run. Normal for site.yml; playbooks/mcp-rollout.yml requires the pins.
+  when: not (mcp_image_pinned | bool)
+
+- name: Per-slot sbatch scripts
+  ansible.builtin.template:
+    src: mcp.sbatch.j2
+    dest: "{{ mcp_slurm_dir }}/mcp-{{ mcp_slot.name }}.sbatch"
+    owner: "{{ mcp_user }}"
+    group: "{{ mcp_group }}"
+    mode: "0750"
+  loop: "{{ mcp_slots }}"
+  loop_control:
+    loop_var: mcp_slot
+    label: "{{ mcp_slot.name }} ({{ mcp_slot.node }}:{{ mcp_slot.port }})"
+  when: mcp_account_ready | bool

@@ -38,7 +38,7 @@
     state: absent
   loop: [cluster, cluster.pub]
 
-- name: Only the CI key, only from the fabric, only the one command
+- name: Only the CI key, only from the CI agents' addresses, only the one command
   ansible.posix.authorized_key:
     user: "{{ flasheic_deploy_user }}"
     exclusive: true
@@ -56,6 +56,16 @@
   loop:
     - "{{ flasheic_deploy_dir }}"
     - "{{ flasheic_deploy_log_dir }}"
+
+# The static site belongs to the deploy: `deploy.sh --site` releases into it
+# (and creates it if missing). Owned here so it exists before the first deploy.
+- name: Static site root (released into by deploy.sh --site)
+  ansible.builtin.file:
+    path: "{{ flasheic_deploy_site_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
 
 # Generated here and never leaves the host. Registered on the GitHub repo
 # as a READ-ONLY deploy key; see the README note in the wrapper.

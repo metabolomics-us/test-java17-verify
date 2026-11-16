@@ -47,7 +47,31 @@ is a rollout question, not an outage. A release should not page anyone.
 - `DenoiseMcpDown` (critical) - `tools/list` failing, or no answer, for 10m.
 - `DenoiseMcpServiceInfoDown` (warning) - tools answer but `service_info` does not, for 15m: a tool-level regression.
 - `DenoiseMcpFingerprintUnexpected` (warning) - a build nobody pinned, for 30m.
+- `DenoiseMcpFingerprintChanged` (info) - the build reported now is one no scrape reported in the last 30m. Resolves on its own; see below for why this exists instead of a pin.
 - `DenoiseMcpProbeNotRunning` (warning) - `absent(denoise_mcp_up)` for 30m: the monitor itself is dead, which is not the same as an endpoint being down.
+
+### Why the fingerprint pin is empty by default
+
+`denoise_mcp_probe_expected_fingerprint` ships empty, so a converge writes no
+`--expect-fingerprint` flag and `denoise_mcp_fingerprint_matches` is not emitted
+at all. A pin is an assertion about the future: it catches a wrong build serving
+the hostname, and it also fires on every legitimate release until somebody
+updates the pin. That trade is worth making per release, not per converge.
+
+`DenoiseMcpFingerprintChanged` covers the half that matters without it: it says
+"a build appeared that was not serving 30m ago", which is true both for a release
+(expected, so info) and for something else answering on the hostname (not
+expected, so go look). It cannot use `changes()` -- a new fingerprint label value
+is a new series, so `changes()` on the old one stays 0 -- and it cannot count the
+two builds together, because node_exporter reads the textfile whole and a scrape
+carries exactly one fingerprint. It asks instead for a label set that did not
+exist 30m ago (`unless ... offset 30m`), gated on a fingerprint having existed
+30m ago so that a monitor returning from a half-hour gap is not mistaken for a
+release.
+
+To arm the hard expectation instead: set `denoise_mcp_probe_expected_fingerprint`
+(vault or `-e`) and converge; `DenoiseMcpFingerprintUnexpected` then fires 30m
+after the endpoint serves anything else.
 
 ## By hand
 

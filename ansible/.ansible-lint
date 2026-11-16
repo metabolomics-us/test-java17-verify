@@ -3,6 +3,12 @@
 profile: basic
 exclude_paths:
   - .git/
+  # `ansible-galaxy collection install` drops third-party collections here. They
+  # are git-ignored, so lint does not discover them today -- but a collection's
+  # own code is not this repo's lint surface, and one vendored file that trips a
+  # rule would fail the gate for something no author touched. Belt to the
+  # .gitignore braces.
+  - .ansible/
 # _confirm.yml is an importable task-list fragment (no `hosts:` key), not a
 # standalone playbook — imported via import_tasks by every destructive playbook.
 # Without this, ansible-lint's file-type heuristic guesses "playbook" and

@@ -27,3 +27,7 @@ __pycache__/
 # makes the gate fail on code this repo does not own, and `git add -A` sweeps
 # them into a commit. PR #217 proved that by committing 591 of them.
 ansible/.ansible/
+
+# Written by bootstrap/handoff.sh on the head to record which commit it delivered. It names the
+# workstation that delivered the tree, so it is machine-local evidence, not repo content.
+.cluster-rev

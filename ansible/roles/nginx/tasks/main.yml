@@ -17,6 +17,28 @@
     state: present
   when: nginx_present.rc != 0
 
+# conf.d/mcp.conf includes /etc/nginx/mcp/upstream.inc, which the mcp role owns
+# once a Slurm job serves the vhost. Seed it with the loopback upstream, and never
+# overwrite it (force: false): this role runs on every converge and must not undo
+# a rollout. Outside conf.d on purpose, so the purge below does not see it.
+- name: mcp upstream directory
+  ansible.builtin.file:
+    path: /etc/nginx/mcp
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Seed the mcp upstream (loopback systemd unit) if nothing owns it yet
+  ansible.builtin.copy:
+    src: mcp-upstream-seed.inc
+    dest: /etc/nginx/mcp/upstream.inc
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  notify: reload nginx
+
 - name: Ship conf.d
   ansible.builtin.copy:
     src: conf.d/
@@ -149,3 +171,11 @@
     name: nginx
     enabled: true
     state: started
+
+# Later roles depend on the reload having HAPPENED, not merely been queued:
+# flasheic_telemetry sets a token on the nodes that is only safe once the live
+# nginx carries the /internal gate. Handlers would otherwise wait for the end of
+# the play. Note that flush_handlers runs EVERY handler queued so far in the
+# play (from any earlier role), not only nginx's.
+- name: Apply any pending nginx reload before later roles run
+  ansible.builtin.meta: flush_handlers

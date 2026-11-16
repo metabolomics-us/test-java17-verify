@@ -34,6 +34,10 @@
     # unprivileged certbot user, never root. After nginx because its reload
     # unit reloads nginx; it issues nothing new, so no vhost waits on it.
     - { role: certbot, tags: [certbot, web] }
+    # The MCP gateway as a Slurm job in Apptainer (off until mcp_job_enabled):
+    # account, image, sbatch scripts. After nginx, which owns the vhost and seeds
+    # the upstream this role later rewrites. Rollouts are separate playbooks.
+    - { role: mcp, tags: [mcp] }
     # The oauth2-proxy BINARY, before the two roles that ship a proxy
     # service and assert it exists. Nothing installed it until now: it was
     # placed by hand in 2024 and a rebuild could not reproduce it.
@@ -51,6 +55,10 @@
     # overlay carrying the unit, the nodes' host keys for root's deploy ssh,
     # and the DRAIN that keeps Slurm off them.
     - { role: flasheic_nodes, tags: [flasheic_nodes, flasheic] }
+    # The public website's telemetry collector, its directories and the shared
+    # token. MUST stay after nginx (the /internal gate must exist before the token
+    # is set on the nodes) and after flasheic_nodes (the node env file's host).
+    - { role: flasheic_telemetry, tags: [flasheic_telemetry, flasheic] }
     # denoise.metabolomics.us: Woodpecker's deploy hook for
     # metabolomics-us/impossible-mass-denoise (forced command, role-owned deploy
     # script, release tree on BeeGFS), then the two nodes' Warewulf overlay.

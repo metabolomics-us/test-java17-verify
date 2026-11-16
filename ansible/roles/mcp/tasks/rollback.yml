@@ -1,0 +1,7 @@
+---
+# Entry point of a rollback: the same lock as a rollout, then rollback-run.yml
+# (which ends in a rollout of the previous image).
+- name: Roll back under the rollout lock
+  ansible.builtin.include_tasks: rollout.yml
+  vars:
+    mcp_run_file: rollback-run.yml

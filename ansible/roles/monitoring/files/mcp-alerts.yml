@@ -1,0 +1,20 @@
+groups:
+  - name: mcp
+    rules:
+      # Only deployed (and only listed in rule_files) when mcp_job_enabled. The MCP job
+      # has a walltime and no automatic renewal, so a missed renewal rollout (docs/runbooks/mcp-slurm-deploy.md, "The job") shows up
+      # here as every scrape target down at once. The standby slot is normally down,
+      # so alert on the SUM over the slot targets (service="mcp-slurm"), never on a
+      # single target, and never on the legacy unit's target.
+      - alert: McpDown
+        expr: sum(up{job="mcp", service="mcp-slurm"}) == 0
+        for: 2m
+        labels: {severity: critical, service: mcp}
+        annotations:
+          summary: "No MCP backend is answering"
+          description: >-
+            Every Slurm slot target of the mcp scrape job is down: the job ended
+            (walltime, crash or node loss). The legacy systemd target, while it is
+            still scraped, is deliberately not counted. squeue -u mcp;
+            tail the newest logs under the mcp_log_dir; roll out again with
+            playbooks/mcp-rollout.yml (docs/runbooks/mcp-slurm-deploy.md).

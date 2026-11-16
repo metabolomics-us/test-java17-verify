@@ -34,6 +34,36 @@
     mode: "0644"
   notify: Restart prometheus
 
+# Static file: its thresholds repeat cert_expiry_warn_days / cert_expiry_crit_days
+# from group_vars, and scripts/test-cert-expiry-alerts.sh fails if they drift, so an
+# operator cannot read "ok" from the probe while Prometheus pages for the same cert.
+- name: Certificate expiry alert rules
+  ansible.builtin.copy:
+    src: cert-expiry-alerts.yml
+    dest: /etc/prometheus/cert-expiry-alerts.yml
+    mode: "0644"
+  notify: Restart prometheus
+
+# Static; only when the Slurm job exists. A job with a walltime that nobody renews
+# fails silently otherwise.
+- name: MCP job alert rules
+  ansible.builtin.copy:
+    src: mcp-alerts.yml
+    dest: /etc/prometheus/mcp-alerts.yml
+    mode: "0644"
+  when: mcp_job_enabled | default(false) | bool
+  notify: Restart prometheus
+
+# The mcp job needs at least one target: the legacy unit and/or the Slurm slots.
+- name: The mcp scrape job must have a target
+  ansible.builtin.assert:
+    that: (mcp_scrape_legacy | default(true) | bool) or (mcp_job_enabled | default(false) | bool)
+    fail_msg: >-
+      mcp_scrape_legacy is false while mcp_job_enabled is false: the mcp scrape job
+      would have no targets. Turn the legacy scrape off only together with
+      mcp_job_enabled=true (docs/runbooks/mcp-slurm-deploy.md, cutover checklist).
+    quiet: true
+
 - name: Prometheus scrape config
   ansible.builtin.template:
     src: prometheus.yml.j2
@@ -41,6 +71,51 @@
     mode: "0644"
     validate: "/usr/bin/promtool check config %s"
   notify: Restart prometheus
+
+# Read the render back and check it against inventory. promtool validates syntax, not sense, and the
+# node job emits one target per member of groups['cluster'] from hostvars[h].ansible_host -- so an
+# override like `-e ansible_host=<fqdn>` (a host var for EVERY host in the run) collapses four distinct
+# machines onto one address. That happened on whiteale on 2026-11-09: the head was scraped four times
+# over while kvm-node-10, kvm-node-11 and eclipse had no node metrics for ~11 h, and nothing in the
+# converge output said so (issue #228).
+#
+# Comparisons are done on comma-joined strings, then split inside each expression: a templated list
+# stored as a task var silently becomes its repr, and `| length` on that string is a character count.
+- name: Read the rendered Prometheus scrape config
+  ansible.builtin.slurp:
+    src: "{{ prom_config_path | default('/etc/prometheus/prometheus.yml') }}"
+  register: prom_rendered
+
+- name: Node scrape targets match inventory
+  ansible.builtin.assert:
+    that:
+      - got | unique | count == got | count
+      - want | difference(got) | length == 0
+      - got | difference(want) | length == 0
+    fail_msg: >-
+      job 'node' scrapes {{ got | length }} targets, {{ got | unique | count }} of them distinct;
+      inventory says {{ want | length }}. Duplicates mean a connection override reached every host in
+      groups['cluster'] -- converge from the control node (see runbook 03) instead of passing
+      -e ansible_host=.
+    success_msg: >-
+      job 'node' scrapes {{ got | length }} distinct targets, matching inventory
+  vars:
+    got_csv: >-
+      {{ ((prom_rendered.content | b64decode | from_yaml).scrape_configs
+          | selectattr('job_name', 'equalto', 'node') | list | first).static_configs
+         | map(attribute='targets') | flatten | join(',') }}
+    want_csv: >-
+      {%- set out = [] -%}
+      {%- for h in groups['cluster'] | default([]) -%}
+      {%- set _ = out.append((hostvars[h].ansible_host | default(hostvars[h].inventory_hostname))
+                             ~ ':' ~ node_exporter_port) -%}
+      {%- endfor -%}
+      {%- for n in [1, 3, 4, 5, 6, 7, 8, 9] -%}
+      {%- set _ = out.append('192.168.5.' ~ (19 + n) ~ ':' ~ node_exporter_port) -%}
+      {%- endfor -%}
+      {{ out | join(',') }}
+    got: "{{ got_csv.split(',') }}"
+    want: "{{ want_csv.split(',') }}"
 
 # ExecStart must stay one line; systemd's own backslash continuation would inject
 # unwanted leading whitespace into the value.

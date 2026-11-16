@@ -4,7 +4,7 @@
 #
 # A CI step can only ssh here as {{ flasheic_deploy_user }} and say
 # "deploy <sha>": the key is forced onto one command, accepted only from the
-# cluster fabric. Everything privileged happens on this host, which
+# CI agents' addresses. Everything privileged happens on this host, which
 # re-derives the commit from GitHub itself -- a SHA that is not the tip of
 # origin/main is refused (or reported superseded), whatever CI claims.
 #
@@ -15,12 +15,22 @@ flasheic_deploy_user: flasheic-deploy
 flasheic_deploy_repo: git@github.com:metabolomics-us/flasheic.git
 flasheic_deploy_dir: /var/lib/flasheic-deploy
 flasheic_deploy_log_dir: /var/log/flasheic-deploy
-# The fabric the CI agents run on. The key is refused from anywhere else,
-# including the public NIC.
-flasheic_deploy_from: "192.168.5.0/24"
+# Where the CI agents connect from. They run on hive, not on the fabric, and
+# reach the head on its public name whiteale.fiehnlab.ucdavis.edu; hive's
+# source is 169.237.233.0/24 (169.237.233.14 in the CI vhost's gRPC log,
+# 2026-11-15; the same range denoise_deploy_from carries). The key is refused
+# from anywhere else. Widen this only on the evidence of a refused deploy's
+# source address in the head's `journalctl _COMM=sshd-session`.
+flasheic_deploy_from: "192.168.5.0/24,169.237.233.0/24"
 # Public half of the key held by the Woodpecker secret
 # flasheic_deploy_ssh_key (events: push only) on metabolomics-us/flasheic.
 # Public keys are not secrets; rotating means replacing both halves.
+# Replaced 2026-11-15: the previous private key was lost.
 flasheic_deploy_ci_pubkey: >-
-  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPAlbvZXbvX2a2dLnNlRnzwxTYs8OiytST7CFmFUOn77
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICLveJgn7Jv+wrpbZ0ckCAczZ9FnV3NCPuGKNsKuieoP
   woodpecker flasheic deploy (push to main only)
+# What `deploy.sh --build` publishes, and the lock every roll/restart of the
+# flasheic nodes takes (the telemetry and nodes roles take the same one).
+flasheic_deploy_current_sif: /mnt/beegfs/opt/flasheic/sif/current.sif
+flasheic_deploy_lock: /run/flasheic-deploy.lock
+flasheic_deploy_site_dir: /srv/flasheic-site
