@@ -14,12 +14,18 @@
   .1) until a switch/cabling change is made. Until then the compute BMCs are
   only reachable from the VLAN 40 workstation. The head's own BMC
   (192.168.40.31) is not reachable from the head either, but is managed in-band.
-- One admin user (`bmc_admin_user`, default `ADMIN`) and one 16-character
-  alphanumeric password (X9 BMC limit) for every BMC. The password is
-  `vault_bmc_admin_password` in the whole-file-encrypted
-  `ansible/group_vars/all/vault_bmc.yml` (see `vault.yml.example`).
-  Create it first: `cd ansible && ansible-vault create group_vars/all/vault_bmc.yml`.
-  Only the password slot of the admin user is touched; other users are left alone.
+- One admin user (`bmc_admin_user`, default `ADMIN`) and **two** 16-character
+  alphanumeric passwords (X9 BMC limit), both in the whole-file-encrypted
+  `ansible/group_vars/all/vault_bmc.yml` (see `vault.yml.example`):
+  - `vault_bmc_admin_password` -> head + storage BMCs, set in-band by `roles/bmc`.
+    It never leaves the head.
+  - `vault_bmc_compute_password` -> the compute BMCs, set through Warewulf.
+  Why two: Warewulf renders `Ipmi.Password` into the wwinit overlay, which is
+  served over **unauthenticated HTTP** (`warewulf.conf` `secure: false`) to every
+  compute node, including the web-exposed kvm-node-7/8. The compute BMC
+  credentials are therefore **readable on the fabric**; a leak must not also
+  open the head's and storage nodes' BMCs. Only the password slot of the admin
+  user is touched; other users are left alone.
 
 ## Apply
 
@@ -36,35 +42,58 @@ ansible-playbook site.yml --tags bmc
   vaulted password and only if it fails sets it, then makes sure the user is
   enabled with call-in/IPMI/link access at administrator privilege. It fails
   clearly if the user does not exist. On the head it also writes
-  `/etc/fiehnlab/bmc-admin` (root:root 0600) for the power scripts.
+  `/etc/fiehnlab/bmc-admin` (root:root 0600) with `IPMI_USER` and
+  `IPMI_PASSWORD` (the **compute** credentials, read by
+  `bootstrap/power-compute.sh` and `scripts/ipmi-power.sh`, which only target
+  compute BMCs) and `IPMI_ADMIN_PASSWORD` (head/storage; no script reads it).
+  The scripts parse the file with sed rather than sourcing it.
   Passwords reach ipmitool as an argument (in-band ipmitool has no other
-  form), so they are visible in the process list for milliseconds; every task
-  carrying them is `no_log`.
-- `warewulf_ipmi`: sets on the `default` profile the ipmi user, password,
-  netmask 255.255.255.0, gateway 192.168.40.1, interface `lanplus`, write
-  `true` (`bmc_warewulf_write`), and per node `ipaddr` 192.168.40.(19+N) for
-  each node in `bmc_compute_nodes`. It reads `wwctl ... list -a` and only sets
-  what differs, then rebuilds overlays if anything changed.
+  form), so they are visible in the process list for milliseconds. **Accepted
+  risk**: the head has non-admin local users and `/proc` is not mounted with
+  `hidepid`, so such a user could catch it during a run. Follow-up: mount
+  `/proc` with `hidepid=2` (not done here). Every task carrying them is `no_log`.
+- `warewulf_ipmi`: sets on the `default` profile the ipmi user, the
+  **compute** password, netmask 255.255.255.0, gateway 192.168.40.1, interface
+  `lanplus`; write stays `false` on the profile (`bmc_warewulf_write`). Per
+  node it sets `ipaddr` 192.168.40.(19+N) for each node in `bmc_compute_nodes`,
+  and `--ipmiwrite=true` only for the canary nodes in `bmc_warewulf_write_nodes`
+  (default `[]`). It reads `wwctl ... list -a` and only sets what differs, then
+  rebuilds overlays if anything changed.
 
-## Compute nodes pick up credentials on reboot
+## Compute nodes: canary first, then widen
 
-Nothing reaches a compute BMC until that node reboots. Do it one node at a
-time, and test **one node first** (unverified for iLO 3, see below):
+Nothing reaches a compute BMC until that node reboots, and the profile does not
+enable writing at all. `50-ipmi.ww` **hard-codes channel 1 and user slot 2**;
+iLO often uses channel 2, so on iLO 3 it may configure the wrong LAN channel or
+overwrite the wrong user. This is unverified, hence a canary:
 
-```
-scontrol reboot nextstate=DOWN reason="bmc credentials" kvm-node-5   # after it drains
-# when it is back, restore it:
-scontrol update nodename=kvm-node-5 state=resume
-```
+1. Check first that the static BMC addresses `.20`-`.28` are outside the
+   VLAN 40 DHCP pool (the head's BMC received `.31` via DHCP, so a pool exists).
+   **Not verified**; look at the DHCP server's range before the canary.
+2. Pick one **drained** node (not 7/8) and set `bmc_warewulf_write_nodes: [5]`
+   (node number) in group_vars; `ansible-playbook site.yml --tags bmc`.
+3. Reboot it and restore it:
+   ```
+   scontrol reboot nextstate=DOWN reason="bmc canary" kvm-node-5   # after it drains
+   scontrol update nodename=kvm-node-5 state=resume                # when it is back
+   ```
+4. From the node (in-band) check the result: `ipmitool lan print 1` and
+   `ipmitool lan print 2` (which channel holds the address 192.168.40.24?),
+   `ipmitool user list 1` / `user list 2` (is slot 2 `ADMIN`, and are slots
+   other than 2 untouched?). If it landed on the wrong channel or slot, stop and
+   fix before widening.
+5. Verify remotely (see below), then add more nodes to the list, a few at a
+   time. Nodes already drained for another reason (the FlashEIC / denoise hosts
+   kvm-node-7/8) keep their drain: re-apply it with its original reason.
 
-Nodes that were already drained for another reason (the FlashEIC / denoise hosts
-kvm-node-7/8) must keep their drain: re-apply it with their original reason
-instead of `resume`.
+A node removed from `bmc_warewulf_write_nodes` keeps `Ipmi.Write=true`; clear it
+with `wwctl node set --yes --ipmiwrite=false kvm-node-N`.
 
-`50-ipmi.ww` writes the account into **user slot 2**. That is ADMIN on
-Supermicro; for iLO 3 the slot numbering, `user set name` support and the
-16-vs-20 byte password test have not been confirmed. Check the first node
-before rolling the rest.
+**After rollout**, to stop serving the compute password to the fabric at all,
+clear it: `wwctl profile set --yes default --ipmipass=UNDEF` (and
+`--ipmiwrite=UNDEF` on the nodes), then `wwctl overlay build`. The BMCs keep
+what was written. Note a later `--tags bmc` run puts the password back; remove
+`warewulf_ipmi` from your runs or set the profile values aside deliberately.
 
 ## Enable the head's VLAN-40 leg
 

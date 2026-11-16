@@ -56,6 +56,13 @@ unauthenticated HTTP by Warewulf; known-MACs-only DHCP does not defeat MAC spoof
 on 192.168.5.0/24. Accepted on the lab-controlled subnet. Hardening path:
 `secure: true` (Warewulf asset keys) in `warewulf.conf` + secrets via per-node overlays.
 
+The **compute BMC credentials** are in the same class: Warewulf renders `Ipmi.Password` into
+the wwinit overlay, so while `secure: false` any host on the fabric that can fetch an overlay
+(including the web-exposed kvm-node-7/8) can read them. That is why the compute BMCs use a
+separate `vault_bmc_compute_password`; the head/storage admin password
+(`vault_bmc_admin_password`) is set in-band and never leaves the head. See
+[bmc-access.md](bmc-access.md).
+
 ---
 
 ## Automation index (Plan A)
