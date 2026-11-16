@@ -7,9 +7,13 @@
 # gateway, then user name + password into USER SLOT 2. This role only sets the
 # wwctl values that script reads; nothing reaches a BMC until the node reboots.
 #
-# bmc_admin_user / bmc_admin_password / bmc_compute_nodes / bmc_network_prefix /
+# bmc_admin_user / bmc_compute_password / bmc_compute_nodes / bmc_network_prefix /
 # bmc_netmask / bmc_gateway are in group_vars/all/main.yml, shared with roles/bmc.
-bmc_warewulf_write: true
+# Profile-wide write stays OFF: a bad iLO 3 assumption (channel, slot) would
+# otherwise hit every node at its next boot. bmc_warewulf_write_nodes is the
+# canary list (node NUMBERS, e.g. [5]); the operator picks it, empty = none.
+bmc_warewulf_write: false
+bmc_warewulf_write_nodes: []
 bmc_warewulf_profile: default
 # lanplus = IPMI v2; iLO 3 and the Supermicro X9 both speak it, and it is what
 # the power scripts use.

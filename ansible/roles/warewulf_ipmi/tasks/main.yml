@@ -12,15 +12,24 @@
 # Idempotent by comparison: `wwctl ... list -a` prints "FIELD VALUE" rows, the
 # last token is the value ("--" when unset). Only differing fields are `set`.
 # The listing contains the password, so every task that holds it is no_log.
+#
+# ONLY bmc_compute_password goes through Warewulf: Ipmi.Password is rendered into
+# the wwinit overlay, served over unauthenticated HTTP (secure: false) to every
+# compute node. The head/storage admin password never appears here.
+#
+# CANARY: the profile never enables Ipmi.Write (bmc_warewulf_write, default
+# false). Only the nodes in bmc_warewulf_write_nodes get --ipmiwrite=true, so one
+# drained node can be proven before any other BMC is touched.
+# 50-ipmi.ww HARD-CODES channel 1 and user slot 2; iLO often uses channel 2.
 - name: BMC admin password has the shape the BMCs accept
   ansible.builtin.assert:
     that:
-      - bmc_admin_password is string
-      - bmc_admin_password | length == 16
-      - bmc_admin_password is match('^[A-Za-z0-9]{16}$')
+      - bmc_compute_password is string
+      - bmc_compute_password is match('^[A-Za-z0-9]{16}$')
+      - bmc_compute_password != bmc_admin_password
     fail_msg: >-
-      bmc_admin_password must be exactly 16 alphanumeric characters (X9 BMC
-      limit). Create group_vars/all/vault_bmc.yml, see vault.yml.example.
+      bmc_compute_password must be exactly 16 alphanumeric characters (X9 BMC
+      limit) and differ from bmc_admin_password. Create group_vars/all/vault_bmc.yml, see vault.yml.example.
     quiet: true
   no_log: true
 
@@ -38,7 +47,7 @@
     argv: ["wwctl", "profile", "set", "--yes", "{{ bmc_warewulf_profile }}", "{{ item.flag }}={{ item.value }}"]
   loop:
     - { field: Ipmi.UserName, flag: --ipmiuser, value: "{{ bmc_admin_user }}" }
-    - { field: Ipmi.Password, flag: --ipmipass, value: "{{ bmc_admin_password }}" }
+    - { field: Ipmi.Password, flag: --ipmipass, value: "{{ bmc_compute_password }}" }
     - { field: Ipmi.Netmask, flag: --ipminetmask, value: "{{ bmc_netmask }}" }
     - { field: Ipmi.Gateway, flag: --ipmigateway, value: "{{ bmc_gateway }}" }
     - { field: Ipmi.Interface, flag: --ipmiinterface, value: "{{ bmc_warewulf_interface }}" }
@@ -54,7 +63,9 @@
   no_log: true
 
 # `wwctl node list -a` of an unknown node prints an empty table and rc 0, so
-# "registered" means "has Ipmi rows". kvm-node-7 may well be absent.
+# "registered" means "has a row starting with the node's name" (not the
+# inherited Ipmi.Template row, which a profile change could drop).
+# kvm-node-7 may well be absent.
 - name: Read each compute node's IPMI fields
   ansible.builtin.command: "wwctl node list -a kvm-node-{{ item }}"
   loop: "{{ bmc_compute_nodes }}"
@@ -63,22 +74,46 @@
   check_mode: false
   no_log: true
 
+# The label (not the item) is what the callback prints: the results hold the
+# password, and this task has to show its message, so it cannot be no_log.
 - name: Say which compute nodes are not registered in Warewulf
   ansible.builtin.debug:
-    msg: "kvm-node-{{ item }} is not registered in Warewulf: no BMC address set for it."
-  # Loop over the bare node numbers: the results themselves hold the password.
-  loop: "{{ bmc_ww_nodes.results | rejectattr('stdout', 'search', 'Ipmi[.]') | map(attribute='item') | list }}"
+    msg: "kvm-node-{{ item.item }} is not registered in Warewulf: no BMC settings applied to it."
+  loop: "{{ bmc_ww_nodes.results }}"
+  when: item.stdout is not search('(?m)^kvm-node-' ~ item.item ~ '\s')
+  loop_control:
+    label: "kvm-node-{{ item.item }}"
 
 - name: Set each compute node's BMC address when it differs
   ansible.builtin.command:
     argv: ["wwctl", "node", "set", "--yes", "kvm-node-{{ item.item }}", "--ipmiaddr={{ bmc_network_prefix }}{{ item.item + bmc_warewulf_ip_offset }}"]
   loop: "{{ bmc_ww_nodes.results }}"
   when:
-    - "'Ipmi.' in item.stdout"
+    - item.stdout is search('(?m)^kvm-node-' ~ item.item ~ '\s')
     - >-
       (item.stdout
        | regex_findall('(?m)^\S+\s+Ipmi\.Ipaddr\s+(?:\S+\s+)?(\S+)\s*$')
        | first | default('--')) != (bmc_network_prefix ~ (item.item + bmc_warewulf_ip_offset))
+  changed_when: true
+  notify: Rebuild Warewulf overlays for BMC settings
+  loop_control:
+    label: "kvm-node-{{ item.item }}"
+  no_log: true
+
+# The canary: Ipmi.Write true on the listed nodes only. A node dropped from the
+# list KEEPS its write=true (nothing here turns it off); clear it by hand:
+# `wwctl node set --yes --ipmiwrite=false kvm-node-N`.
+- name: Enable BMC writing on the canary nodes only
+  ansible.builtin.command:
+    argv: ["wwctl", "node", "set", "--yes", "kvm-node-{{ item.item }}", "--ipmiwrite=true"]
+  loop: "{{ bmc_ww_nodes.results }}"
+  when:
+    - item.item in bmc_warewulf_write_nodes
+    - item.stdout is search('(?m)^kvm-node-' ~ item.item ~ '\s')
+    - >-
+      (item.stdout
+       | regex_findall('(?m)^\S+\s+Ipmi\.Write\s+(?:\S+\s+)?(\S+)\s*$')
+       | first | default('--')) != 'true'
   changed_when: true
   notify: Rebuild Warewulf overlays for BMC settings
   loop_control:
