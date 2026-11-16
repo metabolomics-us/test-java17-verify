@@ -1,0 +1,9 @@
+[Unit]
+Description=Back up Hive reliability history to Whiteale
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/libexec/hive-observer/backup_history.py
+TimeoutStartSec=180
+UMask=0077

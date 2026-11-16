@@ -1,0 +1,10 @@
+[Unit]
+Description=Observe Hive scheduler and Quobyte metadata from Bender
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=%h/.local/libexec/hive-observer/hive_observer.py --publish
+TimeoutStartSec=120
