@@ -1,0 +1,79 @@
+---
+# Head only: the credential file for the power scripts and the VLAN-40 leg.
+
+# Sourced (not executed) by bootstrap/power-compute.sh and scripts/ipmi-power.sh
+# when IPMI_USER / IPMI_PASSWORD are unset. The password is alphanumeric
+# (asserted in main.yml), so single quotes are all the quoting it needs.
+- name: Credential directory
+  ansible.builtin.file:
+    path: "{{ bmc_credential_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: BMC admin credential file for the power scripts
+  ansible.builtin.copy:
+    content: |
+      IPMI_USER='{{ bmc_admin_user }}'
+      IPMI_PASSWORD='{{ bmc_admin_password }}'
+    dest: "{{ bmc_credential_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+# The head cannot reach VLAN 40 (192.168.40.0/24) until a switch port that
+# carries it is patched to one of its NICs: a cabling/switch change that is not
+# in this repo. So the leg is opt-in by naming the NIC.
+- name: Explain why the head VLAN-40 leg is skipped
+  ansible.builtin.debug:
+    msg: >-
+      bmc_head_iface is empty, so the head has no leg on VLAN 40 and cannot
+      reach the compute BMCs (192.168.40.20-27). Patch a spare NIC to a switch
+      port carrying VLAN 40, then set bmc_head_iface (and bmc_head_vlan_id if
+      the port is tagged) in host_vars/kvm-node-12.yml. See
+      docs/runbooks/bmc-access.md.
+  when: bmc_head_iface | length == 0
+
+- name: Refuse to take over the cluster NIC
+  ansible.builtin.assert:
+    that: bmc_head_iface != head_cluster_nic
+    fail_msg: "bmc_head_iface must be a spare NIC, not head_cluster_nic ({{ head_cluster_nic }})."
+    quiet: true
+  when: bmc_head_iface | length > 0
+
+# Never-default, no gateway: a second default route on the head would split
+# the fabric's traffic. The BMCs are on-link (same /24), so none is needed.
+# Untagged: the connection owns the NIC. Tagged: a VLAN sub-interface on it.
+- name: Head leg on the BMC network, untagged
+  community.general.nmcli:
+    conn_name: "{{ bmc_head_conn_name }}"
+    type: ethernet
+    ifname: "{{ bmc_head_iface }}"
+    ip4: "{{ bmc_head_address }}"
+    method4: manual
+    never_default4: true
+    method6: disabled
+    autoconnect: true
+    state: present
+  when:
+    - bmc_head_iface | length > 0
+    - bmc_head_vlan_id | string | length == 0
+
+- name: Head leg on the BMC network, tagged
+  community.general.nmcli:
+    conn_name: "{{ bmc_head_conn_name }}"
+    type: vlan
+    vlandev: "{{ bmc_head_iface }}"
+    vlanid: "{{ bmc_head_vlan_id | int }}"
+    ifname: "{{ bmc_head_iface }}.{{ bmc_head_vlan_id }}"
+    ip4: "{{ bmc_head_address }}"
+    method4: manual
+    never_default4: true
+    method6: disabled
+    autoconnect: true
+    state: present
+  when:
+    - bmc_head_iface | length > 0
+    - bmc_head_vlan_id | string | length > 0

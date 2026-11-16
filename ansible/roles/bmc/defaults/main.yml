@@ -1,0 +1,30 @@
+---
+# In-band BMC credential management for the Supermicro hosts (head kvm-node-12,
+# storage kvm-node-10/11 and eclipse): the BMC is reached through /dev/ipmi0,
+# so no BMC network, no old password and no reboot is needed. That is the only
+# way back in after the BMC passwords were lost (2026-11).
+#
+# bmc_admin_user, bmc_admin_password come from group_vars/all/main.yml (the
+# password from the vault_bmc.yml file). The channel is a Supermicro fact:
+# the dedicated LAN port is channel 1 on the X10 boards.
+bmc_channel: 1
+# Privilege level 4 = ADMINISTRATOR.
+bmc_privilege: 4
+# Root-only file the power scripts (bootstrap/power-compute.sh,
+# scripts/ipmi-power.sh) source when IPMI_USER/IPMI_PASSWORD are unset.
+bmc_credential_file: /etc/fiehnlab/bmc-admin
+
+# Head VLAN-40 leg (the BMC network), OFF until the switch/cabling exists.
+# The head has no path to VLAN 40 today; see docs/runbooks/bmc-access.md.
+#   bmc_head_iface:   NIC patched to a switch port that carries VLAN 40.
+#                     "" = leg disabled (tasks skip). Must NOT be the cluster
+#                     NIC (head_cluster_nic): this connection owns the port.
+#   bmc_head_vlan_id: "" = the switch port is an untagged/access port on
+#                     VLAN 40 (BMCs are untagged); a number = tagged trunk.
+#   bmc_head_address: head's address on 192.168.40.0/24, outside the 20-30 BMC
+#                     range (19+N) and the DHCP-assigned 192.168.40.31.
+# No gateway and never-default: the head's default route must stay where it is.
+bmc_head_iface: ""
+bmc_head_vlan_id: ""
+bmc_head_address: 192.168.40.250/24
+bmc_head_conn_name: bmc-vlan40

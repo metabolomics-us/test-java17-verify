@@ -1,0 +1,159 @@
+---
+# Make the BMC's admin account carry bmc_admin_password, in-band.
+#
+# Only the slot named bmc_admin_user is ever written: other users (diego,
+# wohlgemuth, ...) are people's own accounts and are left alone.
+#
+# SECRET HANDLING. ipmitool's in-band `user set password` / `user test` take the
+# password ONLY as an argument (there is no -E/stdin form as with -I lanplus),
+# so it is briefly visible in the process list to local users for the
+# milliseconds ipmitool runs. Accepted trade-off on hosts with only admin
+# shell users; every task that carries it is no_log, and Ansible passes argv
+# (no shell), so it never lands in a shell history either.
+- name: BMC admin password has the shape the Supermicro BMCs accept
+  ansible.builtin.assert:
+    that:
+      - bmc_admin_password is string
+      - bmc_admin_password | length == 16
+      - bmc_admin_password is match('^[A-Za-z0-9]{16}$')
+    fail_msg: >-
+      bmc_admin_password must be exactly 16 alphanumeric characters (X9 BMC
+      limit). Create group_vars/all/vault_bmc.yml, see vault.yml.example.
+    quiet: true
+  no_log: true
+
+- name: Install ipmitool
+  ansible.builtin.package:
+    name: ipmitool
+    state: present
+
+# ipmi_si drives the BMC's KCS interface, ipmi_devintf creates /dev/ipmi0.
+# Modules are loaded only when the device is missing, and not persisted:
+# every use here is during a converge.
+- name: Is the in-band IPMI device present
+  ansible.builtin.stat:
+    path: /dev/ipmi0
+  register: bmc_dev
+
+- name: Load the in-band IPMI kernel modules
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+  loop: [ipmi_si, ipmi_devintf]
+  when: not bmc_dev.stat.exists
+
+- name: Re-check the in-band IPMI device
+  ansible.builtin.stat:
+    path: /dev/ipmi0
+  register: bmc_dev_after
+  check_mode: false
+
+- name: Is ipmitool installed (it is not yet in a check-mode run)
+  ansible.builtin.stat:
+    path: /usr/bin/ipmitool
+  register: bmc_ipmitool
+
+- name: Say why the BMC user check is skipped
+  ansible.builtin.debug:
+    msg: >-
+      Skipping the BMC user check: ipmitool is not installed yet (check mode
+      does not install it).
+  when: not bmc_ipmitool.stat.exists
+
+- name: Fail if there is no in-band IPMI device
+  ansible.builtin.fail:
+    msg: >-
+      /dev/ipmi0 is missing after loading ipmi_si/ipmi_devintf on
+      {{ inventory_hostname }}: no BMC reachable in-band here.
+  when:
+    - bmc_ipmitool.stat.exists
+    - not bmc_dev_after.stat.exists
+
+- name: Read the BMC user table
+  ansible.builtin.command: "ipmitool -c user list {{ bmc_channel }}"
+  register: bmc_user_list
+  changed_when: false
+  check_mode: false
+  when: bmc_ipmitool.stat.exists
+
+# `-c` prints CSV: ID,Name,Callin,LinkAuth,IPMIMsg,ChannelPriv.
+- name: Find the slot of the BMC admin user
+  ansible.builtin.set_fact:
+    bmc_admin_slot: >-
+      {{ (bmc_user_list.stdout_lines
+          | select('match', '^[0-9]+,' ~ (bmc_admin_user | regex_escape) ~ ',')
+          | list | first | split(','))[0] }}
+  when:
+    - bmc_ipmitool.stat.exists
+    - (bmc_user_list.stdout_lines
+       | select('match', '^[0-9]+,' ~ (bmc_admin_user | regex_escape) ~ ',')
+       | list | length) == 1
+
+- name: Fail clearly if the BMC admin user is missing
+  ansible.builtin.fail:
+    msg: >-
+      No user named {{ bmc_admin_user }} on BMC channel {{ bmc_channel }} of
+      {{ inventory_hostname }} (or more than one). This role never creates or
+      renames users: pick the right bmc_admin_user or reset the BMC
+      (docs/runbooks/bmc-access.md).
+  when:
+    - bmc_ipmitool.stat.exists
+    - bmc_admin_slot is not defined
+
+# Probe first: `user set password` on a correct password is harmless but would
+# report changed on every run. A failed test (rc 1) means "wrong password".
+- name: Does the admin user already have the vaulted password
+  ansible.builtin.command:
+    argv: [ipmitool, user, test, "{{ bmc_admin_slot }}", "16", "{{ bmc_admin_password }}"]
+  register: bmc_pw_test
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+  when: bmc_ipmitool.stat.exists
+
+- name: Set the BMC admin password
+  ansible.builtin.command:
+    argv: [ipmitool, user, set, password, "{{ bmc_admin_slot }}", "{{ bmc_admin_password }}"]
+  changed_when: true
+  no_log: true
+  when:
+    - bmc_ipmitool.stat.exists
+    - bmc_pw_test.rc != 0
+
+# `user enable` and `channel setaccess` are not visible in `user list`, so read
+# the access record and only write what differs (idempotent).
+- name: Read the admin user's channel access
+  ansible.builtin.command: "ipmitool channel getaccess {{ bmc_channel }} {{ bmc_admin_slot }}"
+  register: bmc_access
+  changed_when: false
+  check_mode: false
+  when: bmc_ipmitool.stat.exists
+
+- name: Enable the BMC admin user
+  ansible.builtin.command: "ipmitool user enable {{ bmc_admin_slot }}"
+  changed_when: true
+  when:
+    - bmc_ipmitool.stat.exists
+    - bmc_access.stdout is not search('Enable Status\s*:\s*enabled')
+
+# callin=on matters: Supermicro ships ADMIN as callback-only, which lets
+# `-I lanplus` sessions fail with "insufficient privilege" despite a good password.
+- name: Grant the BMC admin user LAN access at administrator privilege
+  ansible.builtin.command: >-
+    ipmitool channel setaccess {{ bmc_channel }} {{ bmc_admin_slot }}
+    callin=on ipmi=on link=on privilege={{ bmc_privilege }}
+  changed_when: true
+  when:
+    - bmc_ipmitool.stat.exists
+    - >-
+      bmc_access.stdout is not search('Access Available\s*:\s*call-in')
+      or bmc_access.stdout is not search('Link Authentication\s*:\s*enabled')
+      or bmc_access.stdout is not search('IPMI Messaging\s*:\s*enabled')
+      or bmc_access.stdout is not search('Privilege Level\s*:\s*ADMINISTRATOR')
+
+# The head only: the power scripts run there once bmc_head_iface is set. Written
+# by Ansible so it follows the vault on every rotation.
+- name: Head-only BMC tasks
+  ansible.builtin.import_tasks: head.yml
+  when: inventory_hostname in groups['head']
