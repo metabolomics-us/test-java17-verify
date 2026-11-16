@@ -1,0 +1,36 @@
+# Authenticated MCP standalone service
+
+Whiteale's model mirror owns loopback port 8080. MCP owns **127.0.0.1:8180**,
+under the dedicated `mcp-standalone` system account. Nginx keeps the public
+`mcp.metabolomics.us` endpoint and streams intact; `/metrics` is available only
+on loopback. Prometheus job `mcp` must scrape `127.0.0.1:8180`.
+
+Build the Linux/amd64, CGO-disabled `go-assistant-mcp/cmd/server` binary from a
+reviewed go-modules commit with its immutable build stamp. Supply that artifact
+and a private mode-0600 environment file to the standalone playbook:
+
+```sh
+cd ansible
+ansible-playbook playbooks/mcp-standalone.yml \
+  -e mcp_standalone_binary_file=/private/path/mcp-standalone \
+  -e mcp_standalone_env_file=/private/path/mcp.env
+```
+
+The environment must preserve the existing production OAuth issuer/JWKS,
+client allowlist, canonical resource URI, allowed origins, and principal
+database settings. Never invent a client allowlist or copy unrelated application
+credentials. Keep optional read-only query/evidence database and resolver
+credentials only when their provenance is verified. Absent optional backends
+remain disabled; JSON process health does not assert tool/backend readiness.
+
+The systemd command fixes the listen address even if an old environment file
+still specifies 8080. The role refuses to publish the nginx route until JSON
+health passes and anonymous MCP access returns 401. The public metrics route
+returns 404; authenticated tool access remains enforced by the application.
+Binary and nginx changes retain local backups. Nginx is validated before reload.
+Re-run with identical inputs to verify idempotency.
+
+Verification: local JSON `/healthz`, loopback Prometheus `/metrics`, public OAuth
+metadata, anonymous/invalid-token MCP 401, public metrics 404, and unchanged
+mirror response on 8080. No production token is required for negative auth
+checks; the source auth/server tests cover successful authenticated requests.
