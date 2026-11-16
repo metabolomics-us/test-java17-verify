@@ -59,14 +59,17 @@
 
 - name: Plan conf.d removals (never delete a vhost this role does not ship)
   ansible.builtin.script:
+    # Every line at ONE indent: YAML keeps the newline after a more-indented line
+    # in a folded scalar, and /bin/sh then ran `--live ...` as its own command
+    # (rc 127, the first real converge after #230). test-nginx-purge-plan-cmd.sh.
     cmd: >-
       {{ role_path }}/files/conf-d-purge-plan.py
       {{ lookup('ansible.builtin.fileglob', role_path ~ '/files/conf.d/*', wantlist=True)
-         | map('basename') | map('quote') | map('regex_replace', '^', '--managed ') | join(' ') }}
+      | map('basename') | map('quote') | map('regex_replace', '^', '--managed ') | join(' ') }}
       {{ nginx_live_conf_d.files | map(attribute='path') | list
-         | map('quote') | map('regex_replace', '^', '--live ') | join(' ') }}
+      | map('quote') | map('regex_replace', '^', '--live ') | join(' ') }}
       {{ nginx_conf_d_purge_allow | list | map('quote')
-         | map('regex_replace', '^', '--allow ') | join(' ') }}
+      | map('regex_replace', '^', '--allow ') | join(' ') }}
   register: nginx_conf_d_plan
   changed_when: false
   # 0 = nothing to refuse, 3 = there are files it will not touch. Anything else
