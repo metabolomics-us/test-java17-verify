@@ -72,7 +72,11 @@
     shell: /sbin/nologin
     home: /nonexistent
     create_home: false
-    groups: ["{{ node_exporter_textfile_group }}", cert_expiry_probe_reader_group]
+    # Both items are templated. A bare `cert_expiry_probe_reader_group` here is not a reference: it is
+    # a group literally named after the variable, and the user module fails "Group cert_expiry_probe_reader_group does
+    # not exist" -- which took the unit and the timer with it, because they are gated behind this task.
+    # scripts/test-role-arg-vars-templated.sh now keeps that from coming back.
+    groups: ["{{ node_exporter_textfile_group }}", "{{ cert_expiry_probe_reader_group }}"]
     append: true
   ignore_errors: "{{ ansible_check_mode }}"
   when: cert_expiry_live_dir.stat.exists
