@@ -1,0 +1,47 @@
+---
+- name: Private Kuma publisher configuration directory
+  ansible.builtin.file:
+    path: /etc/kuma-compute-push
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Check existing narrow monitor credentials
+  ansible.builtin.stat:
+    path: /etc/kuma-compute-push/tokens.json
+  register: kuma_compute_push_credentials
+
+- name: Require bootstrapped credentials without broad Kuma administrator access
+  ansible.builtin.assert:
+    that:
+      - kuma_compute_push_credentials.stat.exists
+      - kuma_compute_push_credentials.stat.mode == '0600'
+    fail_msg: 'Bootstrap existing push tokens using tools/bootstrap-kuma-compute.py first; no administrator credential is installed on Whiteale.'
+
+- name: Install direct node observer
+  ansible.builtin.copy:
+    src: collect.py
+    dest: /usr/local/sbin/kuma-compute-push
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install publisher units
+  ansible.builtin.copy:
+    src: '{{ item }}'
+    dest: '/etc/systemd/system/{{ item }}'
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - kuma-compute-push.service
+    - kuma-compute-push.timer
+  register: kuma_compute_push_units
+
+- name: Enable one-minute availability observations
+  ansible.builtin.systemd:
+    name: kuma-compute-push.timer
+    enabled: true
+    state: started
+    daemon_reload: '{{ kuma_compute_push_units.changed }}'
