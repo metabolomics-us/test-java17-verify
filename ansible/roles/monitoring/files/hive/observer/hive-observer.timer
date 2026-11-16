@@ -1,0 +1,11 @@
+[Unit]
+Description=Observe Hive metadata every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=5s
+Unit=hive-observer.service
+
+[Install]
+WantedBy=timers.target

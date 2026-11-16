@@ -1,3 +1,7 @@
 ---
 - name: Restart chronyd
   ansible.builtin.systemd: { name: chronyd, state: restarted }
+
+# No restart on purpose: unit-file drop-ins must never bounce a live storage daemon.
+- name: Reload systemd
+  ansible.builtin.systemd: { daemon_reload: true }

@@ -1,0 +1,60 @@
+groups:
+  - name: hive-reliability
+    interval: 1m
+    rules:
+      - alert: HiveObservationStale
+        expr: absent(lcb_hive_observer_collection_timestamp_seconds{cluster="hive"}) or (time() -
+          lcb_hive_observer_collection_timestamp_seconds{cluster="hive"} >= 900) or (time() -
+          lcb_hive_observer_collection_timestamp_seconds{cluster="hive"} < 0)
+        for: 2m
+        labels:
+          severity: warning
+          cluster: hive
+        annotations:
+          summary: Hive external observations are missing or stale
+          description: Current Hive and Quobyte state cannot be verified. Inspect the Bender hive-observer
+            timer and Whiteale textfile publication.
+      - alert: HiveObservedCheckFailed
+        expr: (lcb_hive_observer_check_success{cluster="hive"} == 0) and on(cluster,check,instance,job)
+          (lcb_hive_observer_check_observed{cluster="hive"} == 1) and on(cluster,instance,job) ((time() -
+          lcb_hive_observer_collection_timestamp_seconds{cluster="hive"} < 900) and (time() -
+          lcb_hive_observer_collection_timestamp_seconds{cluster="hive"} >= 0)) and
+          on(cluster,check,instance,job) ((time() - lcb_hive_observer_check_timestamp_seconds{cluster="hive"}
+          < 900) and (time() - lcb_hive_observer_check_timestamp_seconds{cluster="hive"} >= 0))
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Hive {{ $labels.check }} check failed
+          description: A fresh external check failed. This reports the Bender/login-node vantage, not an
+            administrative diagnosis of the cluster or storage backend.
+      - alert: HiveQuobyteQuotaHigh
+        expr: (lcb_hive_observer_quota_used_bytes / lcb_hive_observer_quota_limit_bytes > 0.85) and
+          on(cluster,instance,job) (lcb_hive_observer_check_success{check="quota"} == 1) and
+          on(cluster,instance,job) ((time() - lcb_hive_observer_collection_timestamp_seconds{cluster="hive"} <
+          900) and (time() - lcb_hive_observer_collection_timestamp_seconds{cluster="hive"} >= 0)) and
+          on(cluster,instance,job) (lcb_hive_observer_check_observed{check="quota"} == 1) and
+          on(cluster,instance,job) ((time() - lcb_hive_observer_check_timestamp_seconds{check="quota"} < 900)
+          and (time() - lcb_hive_observer_check_timestamp_seconds{check="quota"} >= 0))
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Hive Quobyte tenant quota above 85%
+          description: Measured tenant quota for /quobyte/metabolomicsgrp is approaching its limit. Review the
+            Hive reliability dashboard for capacity and growth.
+      - alert: HiveQuobyteQuotaCritical
+        expr: (lcb_hive_observer_quota_used_bytes / lcb_hive_observer_quota_limit_bytes > 0.95) and
+          on(cluster,instance,job) (lcb_hive_observer_check_success{check="quota"} == 1) and
+          on(cluster,instance,job) ((time() - lcb_hive_observer_collection_timestamp_seconds{cluster="hive"} <
+          900) and (time() - lcb_hive_observer_collection_timestamp_seconds{cluster="hive"} >= 0)) and
+          on(cluster,instance,job) (lcb_hive_observer_check_observed{check="quota"} == 1) and
+          on(cluster,instance,job) ((time() - lcb_hive_observer_check_timestamp_seconds{check="quota"} < 900)
+          and (time() - lcb_hive_observer_check_timestamp_seconds{check="quota"} >= 0))
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: Hive Quobyte tenant quota above 95%
+          description: Measured tenant quota for /quobyte/metabolomicsgrp is approaching its limit. Review the
+            Hive reliability dashboard for capacity and growth.
