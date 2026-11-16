@@ -8,6 +8,14 @@ compute image build + node registration.
 
 All commands in this step run on the **head node** as root.
 
+> **Do not "fix" reachability with `-e ansible_host=…`.** If `192.168.5.31` is not routable from
+> where you are sitting, run the converge **on** the head (`bootstrap/handoff.sh` puts the tree there
+> for exactly this reason, and the head can SSH to itself over the fabric). An `ansible_host` override
+> is a host variable for **every** host in the run, not just yours: `monitoring`'s `node` job builds one
+> target per member of `groups['cluster']` from `hostvars[h].ansible_host`, so a single override made
+> the head four targets and the storage tier none — ~11 h with no BeeGFS node metrics, invisible in the
+> converge output. See issue #228; the role now asserts the render matches inventory.
+
 ## 1. Move to the Ansible directory
 
 ```bash
