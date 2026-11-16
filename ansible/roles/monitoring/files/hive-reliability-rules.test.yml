@@ -1,0 +1,119 @@
+rule_files:
+  - hive-reliability-rules.yml
+evaluation_interval: 1m
+tests:
+  - name: observed failure
+    interval: 1m
+    input_series:
+      - &id001
+        series: lcb_hive_observer_collection_timestamp_seconds{cluster="hive",job="node",instance="whiteale"}
+        values: 0+60x20
+      - series: lcb_hive_observer_check_success{cluster="hive",job="node",instance="whiteale",check="ssh"}
+        values: '0x20'
+      - series: lcb_hive_observer_check_observed{cluster="hive",job="node",instance="whiteale",check="ssh"}
+        values: 1x20
+      - series:
+          lcb_hive_observer_check_timestamp_seconds{cluster="hive",job="node",instance="whiteale",check="ssh"}
+        values: 0+60x20
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: HiveObservedCheckFailed
+        exp_alerts:
+          - exp_labels:
+              cluster: hive
+              job: node
+              instance: whiteale
+              check: ssh
+              severity: warning
+            exp_annotations:
+              summary: Hive ssh check failed
+              description: A fresh external check failed. This reports the Bender/login-node vantage, not an
+                administrative diagnosis of the cluster or storage backend.
+  - name: unknown is not backend failure
+    interval: 1m
+    input_series:
+      - *id001
+      - series: lcb_hive_observer_check_success{cluster="hive",job="node",instance="whiteale",check="ssh"}
+        values: '0x20'
+      - series: lcb_hive_observer_check_observed{cluster="hive",job="node",instance="whiteale",check="ssh"}
+        values: '0x20'
+      - series:
+          lcb_hive_observer_check_timestamp_seconds{cluster="hive",job="node",instance="whiteale",check="ssh"}
+        values: 0+60x20
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: HiveObservedCheckFailed
+        exp_alerts: []
+  - name: quota thresholds
+    interval: 1m
+    input_series:
+      - *id001
+      - series: lcb_hive_observer_check_success{cluster="hive",job="node",instance="whiteale",check="quota"}
+        values: 1x20
+      - series:
+          lcb_hive_observer_quota_used_bytes{cluster="hive",job="node",instance="whiteale",path="/quobyte/metabolomicsgrp"}
+        values: 96x20
+      - series:
+          lcb_hive_observer_quota_limit_bytes{cluster="hive",job="node",instance="whiteale",path="/quobyte/metabolomicsgrp"}
+        values: 100x20
+      - series:
+          lcb_hive_observer_check_timestamp_seconds{cluster="hive",job="node",instance="whiteale",check="quota"}
+        values: 0+60x20
+      - series: lcb_hive_observer_check_observed{cluster="hive",job="node",instance="whiteale",check="quota"}
+        values: 1x20
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: HiveQuobyteQuotaHigh
+        exp_alerts:
+          - exp_labels:
+              cluster: hive
+              job: node
+              instance: whiteale
+              path: /quobyte/metabolomicsgrp
+              severity: warning
+            exp_annotations:
+              summary: Hive Quobyte tenant quota above 85%
+              description: Measured tenant quota for /quobyte/metabolomicsgrp is approaching its limit. Review
+                the Hive reliability dashboard for capacity and growth.
+      - eval_time: 16m
+        alertname: HiveQuobyteQuotaCritical
+        exp_alerts:
+          - exp_labels:
+              cluster: hive
+              job: node
+              instance: whiteale
+              path: /quobyte/metabolomicsgrp
+              severity: critical
+            exp_annotations:
+              summary: Hive Quobyte tenant quota above 95%
+              description: Measured tenant quota for /quobyte/metabolomicsgrp is approaching its limit. Review
+                the Hive reliability dashboard for capacity and growth.
+  - name: stale telemetry cannot assert current failedcheck
+    interval: 1m
+    input_series:
+      - series: lcb_hive_observer_collection_timestamp_seconds{cluster="hive",job="node",instance="whiteale"}
+        values: '0x20'
+      - series: lcb_hive_observer_check_success{cluster="hive",job="node",instance="whiteale",check="storage"}
+        values: '0x20'
+      - series:
+          lcb_hive_observer_check_observed{cluster="hive",job="node",instance="whiteale",check="storage"}
+        values: 1x20
+      - series:
+          lcb_hive_observer_check_timestamp_seconds{cluster="hive",job="node",instance="whiteale",check="storage"}
+        values: 0+60x20
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: HiveObservationStale
+        exp_alerts:
+          - exp_labels:
+              cluster: hive
+              job: node
+              instance: whiteale
+              severity: warning
+            exp_annotations:
+              summary: Hive external observations are missing or stale
+              description: Current Hive and Quobyte state cannot be verified. Inspect the Bender hive-observer
+                timer and Whiteale textfile publication.
+      - eval_time: 18m
+        alertname: HiveObservedCheckFailed
+        exp_alerts: []
