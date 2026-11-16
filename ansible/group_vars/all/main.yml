@@ -292,3 +292,30 @@ mcp_slots:
 # Keep scraping the old systemd unit's 127.0.0.1:8180 alongside the slots until
 # the old unit is retired (a day of clean mcp_tool_calls_total growth).
 mcp_scrape_legacy: true
+
+# ---- BMC (IPMI / iLO) credentials: roles/bmc (in-band) + roles/warewulf_ipmi (compute) ----
+# One admin account and one password for every BMC in the cluster, so the
+# power scripts need a single credential. The password is the ONLY secret and
+# lives in its own whole-file-encrypted vault, group_vars/all/vault_bmc.yml
+# (vault_bmc_admin_password and vault_bmc_compute_password; see
+# vault.yml.example). Both are 16 ALPHANUMERIC
+# characters because the Supermicro X9 BMC (kvm-node-9) rejects longer ones.
+# Until that file exists, any run that renders it fails loudly at the assert in
+# roles/bmc and roles/warewulf_ipmi -- nothing here ever falls back to a default.
+bmc_admin_user: ADMIN
+bmc_admin_password: "{{ vault_bmc_admin_password }}"
+# A SEPARATE password for the compute BMCs. Warewulf renders Ipmi.Password into
+# the wwinit overlay, which is served over unauthenticated HTTP (warewulf.conf
+# secure: false) to every compute node, including the web-exposed kvm-node-7/8:
+# anything set through Warewulf is readable on the fabric. So the head/storage
+# admin password (bmc_admin_password, in-band only) must never go through
+# Warewulf, and roles/warewulf_ipmi uses ONLY this one.
+bmc_compute_password: "{{ vault_bmc_compute_password }}"
+# Compute BMC network (VLAN 40, BMCs untagged): node N -> 192.168.40.(19+N),
+# the same rule bootstrap/power-compute.sh and scripts/ipmi-power.sh use.
+# kvm-node-7 is listed although it is unreachable: its Warewulf entry (if any)
+# gets the config for the day it comes back.
+bmc_compute_nodes: [1, 3, 4, 5, 6, 7, 8, 9]
+bmc_network_prefix: "192.168.40."
+bmc_netmask: 255.255.255.0
+bmc_gateway: 192.168.40.1

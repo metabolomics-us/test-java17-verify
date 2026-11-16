@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # ipmi-power.sh — bulk IPMI power control for compute nodes.
-# Run from the WORKSTATION (has VLAN 40 access to 192.168.40.x BMC network).
+# Run from the head once bmc_head_iface is configured (its leg on VLAN 40), otherwise from the
+# VLAN 40 workstation: either way the host needs access to the 192.168.40.x BMC network.
 #
 # BMC addressing: node N -> 192.168.40.(19+N)   e.g. kvm-node-1 -> 192.168.40.20
 #
@@ -13,8 +14,10 @@
 #            defaults to all compute nodes: 1 3 4 5 6 7 8 9
 #
 # Env:
-#   IPMI_USER=<bmc-user>     (required)
+#   IPMI_USER=<bmc-user>     (required unless /etc/fiehnlab/bmc-admin supplies it)
 #   IPMI_PASSWORD=...        (prompted if not set; never stored)
+#   BMC_CREDENTIAL_FILE=...  (default /etc/fiehnlab/bmc-admin, deployed on the head by the bmc
+#                             role; sourced only for IPMI_USER/IPMI_PASSWORD the env leaves unset)
 #   DRY_RUN=1                (print ipmitool commands without running them)
 #
 # Examples:
@@ -23,7 +26,18 @@
 #   IPMI_USER=<bmc-user> ./scripts/ipmi-power.sh on             # power on all nodes
 set -euo pipefail
 
-: "${IPMI_USER:?set IPMI_USER}"
+# The head's root-only credential file fills in whatever the environment leaves unset;
+# the environment always wins. The file's IPMI_USER/IPMI_PASSWORD are the COMPUTE BMC credentials
+# (these scripts only talk to compute BMCs); its IPMI_ADMIN_PASSWORD (head/storage) is not read.
+BMC_CREDENTIAL_FILE="${BMC_CREDENTIAL_FILE:-/etc/fiehnlab/bmc-admin}"
+# Parsed with sed, never `.`-sourced: the file is data, and sourcing it would run whatever
+# a tampered root file contained inside a script that holds the BMC password.
+cred_get(){ sed -n "s/^$1='\\(.*\\)'\$/\\1/p" "$BMC_CREDENTIAL_FILE" | head -n1; }
+if [ -r "$BMC_CREDENTIAL_FILE" ]; then
+  [ -n "${IPMI_USER:-}" ] || IPMI_USER="$(cred_get IPMI_USER)"
+  [ -n "${IPMI_PASSWORD:-}" ] || IPMI_PASSWORD="$(cred_get IPMI_PASSWORD)"
+fi
+: "${IPMI_USER:?set IPMI_USER (or deploy $BMC_CREDENTIAL_FILE with the bmc role)}"
 DRY_RUN="${DRY_RUN:-0}"
 DEFAULT_NODES=(1 3 4 5 6 7 8 9)
 
