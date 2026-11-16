@@ -1,123 +1,147 @@
 ---
-# MikroTik inventory collector: logs into the routers as the read-only 'monitor'
-# user, pulls DHCP leases / ARP / neighbors, and writes node_exporter textfile
-# metrics (mikrotik_dhcp_lease, mikrotik_neighbor, ...). A timer refreshes it, so
-# the device registry / topology is live in Grafana. Read-only on the devices.
-- name: python3-paramiko for the collector
-  ansible.builtin.command: rpm -q python3-paramiko  # noqa: command-instead-of-module
-  register: paramiko_present
-  changed_when: false
-  failed_when: false
-  check_mode: false
-
-- name: Install python3-paramiko
-  ansible.builtin.dnf: {name: python3-paramiko, state: present}
-  when: paramiko_present.rc != 0
-
-- name: MikroTik inventory collector script
-  ansible.builtin.copy:
-    src: mikrotik-inventory.py
-    dest: /usr/local/bin/mikrotik-inventory.py
-    mode: "0755"
-
-- name: MikroTik collector credentials (read-only 'monitor' user)
-  ansible.builtin.copy:
-    dest: /etc/mikrotik-inventory.env
-    owner: root
-    group: root
-    mode: "0600"
-    content: |
-      ROUTER_HOST=192.168.5.1
-      ROUTER_USER=monitor
-      ROUTER_PASS={{ vault_mikrotik_monitor_password }}
-      SAC_HOST=10.10.22.2
-      # fry-router is collected on fry (fry-ansible), not here (isolated admin net)
-  no_log: true
-
-# Created by roles/common with the textfile dir; repeated here (idempotent) so
-# this file does not depend on common having run first.
-- name: Group for the textfile-collector writers
+# The original read-only collector was lost during monitoring reprovisioning.
+# Keep its restoration opt-in until the existing monitor credential is recovered.
+- name: Inventory textfile writer group
   ansible.builtin.group:
     name: "{{ node_exporter_textfile_group }}"
     system: true
 
-# Runs as its own user. The credentials stay in a root:root 0600 file read by
-# systemd itself (EnvironmentFile= is read before privileges are dropped), so
-# the service user can use them but cannot read or rewrite the file.
-- name: MikroTik inventory user
-  ansible.builtin.user:
-    name: mikrotik-inventory
-    system: true
-    shell: /sbin/nologin
-    home: /nonexistent
-    create_home: false
-    groups: ["{{ node_exporter_textfile_group }}"]
-    append: true
-  ignore_errors: "{{ ansible_check_mode }}"
-
-# Sticky textfile dir (roles/common): the writer must own the file it replaces.
-- name: Look for an existing mikrotik_inventory.prom
-  ansible.builtin.stat:
-    path: "{{ node_exporter_textfile_dir }}/mikrotik_inventory.prom"
-  register: mikrotik_prom_stat
-
-- name: Hand mikrotik_inventory.prom to its writer
+# common may have created this directory as 0755. Keep the shared writer
+# contract even when private credentials are absent during a later convergence.
+# setgid inherits the writer group; sticky prevents writers replacing each
+# other's files. Do not recursively change ownership of other collectors.
+- name: Shared textfile directory permits atomic publication by its writers
   ansible.builtin.file:
-    path: "{{ node_exporter_textfile_dir }}/mikrotik_inventory.prom"
-    owner: mikrotik-inventory
+    path: "{{ node_exporter_textfile_dir }}"
+    state: directory
+    owner: root
     group: "{{ node_exporter_textfile_group }}"
-    mode: "0644"
-  when: mikrotik_prom_stat.stat.exists
-  ignore_errors: "{{ ansible_check_mode }}"
+    mode: "3775"
 
-- name: Drop a stale root-owned temp file the new user could not replace
-  ansible.builtin.file:
-    path: "{{ node_exporter_textfile_dir }}/mikrotik_inventory.prom.tmp"
-    state: absent
+- name: Explain missing network inventory credential
+  ansible.builtin.debug:
+    msg: >-
+      MikroTik DHCP/neighbor inventory is not configured. Restore the existing
+      monitor credential as vault_mikrotik_monitor_password and provide verified
+      mikrotik_inventory_known_hosts. SNMP collectors are independent.
+  when: vault_mikrotik_monitor_password | default('') | length == 0
 
-- name: MikroTik inventory oneshot service
-  ansible.builtin.copy:
-    dest: /etc/systemd/system/mikrotik-inventory.service
-    mode: "0644"
-    content: |
-      [Unit]
-      Description=Collect MikroTik DHCP/ARP/neighbor inventory to node_exporter textfile
-      After=network-online.target
-      [Service]
-      Type=oneshot
-      EnvironmentFile=/etc/mikrotik-inventory.env
-      ExecStart=/usr/bin/python3 /usr/local/bin/mikrotik-inventory.py --prom {{ node_exporter_textfile_dir }}/mikrotik_inventory.prom
-      User=mikrotik-inventory
-      Group=mikrotik-inventory
-      SupplementaryGroups={{ node_exporter_textfile_group }}
-      UMask=0022
-      NoNewPrivileges=yes
-      CapabilityBoundingSet=
-      ProtectSystem=strict
-      ProtectHome=yes
-      PrivateTmp=yes
-      PrivateDevices=yes
-      RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-      ReadWritePaths={{ node_exporter_textfile_dir }}
-  notify: Reload systemd daemon
+- name: Provision read-only MikroTik inventory
+  when: vault_mikrotik_monitor_password | default('') | length > 0
+  block:
+    - name: Require pinned SSH host keys
+      ansible.builtin.assert:
+        that:
+          - mikrotik_inventory_known_hosts | default('') | length > 0
+        fail_msg: Provide verified OpenSSH known_hosts entries for MAIN and configured SAC.
 
-- name: MikroTik inventory timer (every 5 min)
-  ansible.builtin.copy:
-    dest: /etc/systemd/system/mikrotik-inventory.timer
-    mode: "0644"
-    content: |
-      [Unit]
-      Description=Refresh MikroTik inventory metrics
-      [Timer]
-      OnBootSec=2min
-      OnUnitActiveSec=5min
-      [Install]
-      WantedBy=timers.target
-  notify: Reload systemd daemon
+    - name: Install the original inventory collector dependency
+      ansible.builtin.dnf:
+        name: python3-paramiko
+        state: present
 
-- name: Enable MikroTik inventory timer
-  ansible.builtin.systemd:
-    name: mikrotik-inventory.timer
-    enabled: true
-    state: started
-    daemon_reload: true
+    - name: Inventory service user
+      ansible.builtin.user:
+        name: mikrotik-inventory
+        system: true
+        create_home: false
+        shell: /sbin/nologin
+        groups: ["{{ node_exporter_textfile_group }}"]
+        append: true
+
+    - name: Install read-only inventory collector
+      ansible.builtin.copy:
+        src: mikrotik-inventory.py
+        dest: /usr/local/bin/mikrotik-inventory.py
+        owner: root
+        group: root
+        mode: "0755"
+      register: mikrotik_inventory_script
+
+    - name: Install verified router host keys
+      ansible.builtin.copy:
+        content: "{{ mikrotik_inventory_known_hosts }}"
+        dest: /etc/mikrotik-inventory.known_hosts
+        owner: root
+        group: root
+        mode: "0644"
+      register: mikrotik_inventory_host_keys
+
+    - name: Install existing read-only monitor credentials
+      ansible.builtin.copy:
+        dest: /etc/mikrotik-inventory.env
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          ROUTER_HOST={{ mikrotik_inventory_main_host | default('192.168.5.1') | to_json }}
+          ROUTER_USER={{ mikrotik_inventory_user | default('monitor') | to_json }}
+          ROUTER_PASS={{ vault_mikrotik_monitor_password | to_json }}
+          SAC_HOST={{ mikrotik_inventory_sac_host | default('10.10.22.2') | to_json }}
+          ROUTER_KNOWN_HOSTS=/etc/mikrotik-inventory.known_hosts
+      no_log: true
+      register: mikrotik_inventory_credentials
+
+    - name: Create inventory textfile destination for its unprivileged writer
+      ansible.builtin.file:
+        path: "{{ node_exporter_textfile_dir }}/mikrotik_inventory.prom"
+        state: touch
+        owner: mikrotik-inventory
+        group: "{{ node_exporter_textfile_group }}"
+        mode: "0644"
+        access_time: preserve
+        modification_time: preserve
+
+    - name: Install inventory service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/mikrotik-inventory.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Read-only MikroTik DHCP and neighbor inventory
+          After=network-online.target
+          [Service]
+          Type=oneshot
+          User=mikrotik-inventory
+          SupplementaryGroups={{ node_exporter_textfile_group }}
+          EnvironmentFile=/etc/mikrotik-inventory.env
+          ExecStart=/usr/bin/python3 /usr/local/bin/mikrotik-inventory.py --prom {{ node_exporter_textfile_dir }}/mikrotik_inventory.prom
+          TimeoutStartSec=180
+          UMask=0022
+          NoNewPrivileges=yes
+          CapabilityBoundingSet=
+          ProtectSystem=strict
+          ProtectHome=yes
+          PrivateTmp=yes
+          PrivateDevices=yes
+          RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+          ReadWritePaths={{ node_exporter_textfile_dir }}
+      register: mikrotik_inventory_service
+
+    - name: Install five-minute inventory timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/mikrotik-inventory.timer
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Refresh MikroTik inventory every five minutes
+          [Timer]
+          OnBootSec=2min
+          OnUnitActiveSec=5min
+          [Install]
+          WantedBy=timers.target
+
+    - name: Enable inventory timer
+      ansible.builtin.systemd:
+        name: mikrotik-inventory.timer
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: Collect inventory after installation or collector changes
+      ansible.builtin.systemd:
+        name: mikrotik-inventory.service
+        state: started
+      when: >-
+        mikrotik_inventory_script.changed or mikrotik_inventory_host_keys.changed or
+        mikrotik_inventory_credentials.changed or mikrotik_inventory_service.changed

@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh Donbot GPU observations every minute
+
+[Timer]
+OnBootSec=20
+OnUnitActiveSec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

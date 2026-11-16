@@ -1,0 +1,8 @@
+[Unit]
+Description=Generate private monthly Hive reliability reviews from archived evidence
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/libexec/hive-observer/monthly_review.py
+UMask=0077
+TimeoutStartSec=120

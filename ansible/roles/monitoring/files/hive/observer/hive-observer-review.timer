@@ -1,0 +1,11 @@
+[Unit]
+Description=Monthly Hive reliability review with startup catch-up
+
+[Timer]
+OnCalendar=*-*-01 00:15:00 UTC
+OnBootSec=5min
+Persistent=true
+Unit=hive-observer-review.service
+
+[Install]
+WantedBy=timers.target

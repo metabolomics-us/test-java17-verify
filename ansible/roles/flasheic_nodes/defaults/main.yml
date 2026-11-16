@@ -12,6 +12,8 @@ flasheic_nodes: [kvm-node-7, kvm-node-8]
 flasheic_nodes_fabric_ips: [192.168.5.26, 192.168.5.27]
 flasheic_overlay: flasheic-service
 flasheic_overlay_root: "/srv/warewulf/overlays/{{ flasheic_overlay }}/rootfs"
+# Where the helper scripts (ww-node-overlay-add.sh) live on the head; same default as node_register.
+cluster_repo_dir: /root/cluster
 flasheic_drain_reason: flasheic service host
 # Warewulf's own node host keys. The head holds them, so root on the head can
 # verify the nodes without trusting the first connection it sees.

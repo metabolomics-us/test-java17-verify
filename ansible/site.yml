@@ -59,6 +59,7 @@
     # node_register, which creates the nodes these values are set on.
     - { role: warewulf_ipmi, tags: [warewulf_ipmi, bmc] }
     - { role: monitoring, tags: [monitoring] }
+    - { role: kuma_compute_push, tags: [monitoring, kuma_compute_push] }
     # Woodpecker's deploy hook for flasheic.metabolomics.us: a forced-command
     # account, so CI can ask for a deploy of main's tip and nothing else.
     # Woodpecker CI: server + Cognito proxy as Apptainer images against hazy's
