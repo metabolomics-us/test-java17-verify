@@ -1,0 +1,17 @@
+[Unit]
+Description=NVIDIA GPU Prometheus exporter (Donbot loopback)
+After=network-online.target
+
+[Service]
+User=nobody
+Group=nogroup
+ExecStart=/usr/local/bin/nvidia_gpu_exporter --web.listen-address=127.0.0.1:9835 --query-field-names=uuid,name,driver_version,driver_model.current,driver_model.pending,vbios_version,pstate,temperature.gpu,utilization.gpu,utilization.memory,memory.total,memory.used,memory.free,power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

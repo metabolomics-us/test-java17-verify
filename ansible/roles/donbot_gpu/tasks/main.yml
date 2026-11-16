@@ -1,0 +1,42 @@
+---
+- name: Verify this is the observed Donbot host before changing telemetry
+  ansible.builtin.assert:
+    that:
+      - ansible_hostname == 'donbot'
+      - donbot_gpu_exporter_binary_file | length > 0
+    fail_msg: This role is only for verified Donbot, never an inferred Fry replacement.
+
+- name: Install checksum-verified official NVIDIA exporter
+  ansible.builtin.copy:
+    src: "{{ donbot_gpu_exporter_binary_file }}"
+    dest: /usr/local/bin/nvidia_gpu_exporter
+    owner: root
+    group: root
+    mode: '0755'
+  register: donbot_exporter_binary
+
+- name: Limit GPU exporter to loopback under an unprivileged account
+  ansible.builtin.copy:
+    src: nvidia_gpu_exporter.service
+    dest: /etc/systemd/system/nvidia_gpu_exporter.service
+    owner: root
+    group: root
+    mode: '0644'
+    backup: true
+  register: donbot_exporter_unit
+
+- name: Enable GPU exporter without changing GPU workloads
+  ansible.builtin.systemd:
+    name: nvidia_gpu_exporter.service
+    daemon_reload: "{{ donbot_exporter_unit.changed }}"
+    enabled: true
+    state: "{{ 'restarted' if donbot_exporter_binary.changed or donbot_exporter_unit.changed else 'started' }}"
+
+- name: Require real NVIDIA metric samples
+  ansible.builtin.uri:
+    url: http://127.0.0.1:9835/metrics
+    return_content: true
+  register: donbot_metrics
+  until: donbot_metrics.status == 200 and 'nvidia_smi_gpu_info' in donbot_metrics.content
+  retries: 5
+  delay: 2
