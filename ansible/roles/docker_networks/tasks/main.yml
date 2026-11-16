@@ -1,0 +1,115 @@
+---
+# Keep Docker's address allocation off the cluster's own subnets.
+#
+# See defaults/main.yml for why. In short: Docker falls back to 192.168.0.0/16,
+# the cluster lives there, and the result is a host that cannot reach the
+# machines it manages while looking for all the world like a network fault.
+#
+# The decision itself lives in files/docker-address-policy.py and is covered
+# offline by scripts/test-docker-address-pools.sh. That is deliberate: what this
+# role does to daemon.json is a decision over three inputs (what the file says,
+# what docker0 is, what this host asks for), and a Jinja `combine()` inside a
+# task can only be tested by converging a host -- which is exactly how the last
+# two daemon.json problems in this repository were found.
+
+- name: Check whether Docker is installed
+  ansible.builtin.stat:
+    path: /usr/bin/dockerd
+  register: docker_networks_dockerd
+
+- name: Configure Docker address pools
+  when: docker_networks_dockerd.stat.exists
+  block:
+    # The bridge's real address, asked for rather than assumed. rc is passed to
+    # the policy because a host that cannot answer `ip` is a different case from
+    # a host with no docker0, and only one of them is safe to pin against.
+    - name: Ask docker0 what address it has
+      ansible.builtin.command: ip -o -f inet addr show docker0
+      register: docker_networks_docker0
+      changed_when: false
+      failed_when: false
+
+    - name: Ask the address policy what it would do
+      ansible.builtin.script:
+        cmd: >-
+          {{ role_path }}/files/docker-address-policy.py
+          --daemon-json /etc/docker/daemon.json
+          --pool-base {{ docker_networks_pool_base | quote }}
+          --pool-size {{ docker_networks_pool_size | quote }}
+          --bip {{ docker_networks_bip | default('', true) | quote }}
+          {{ '--bip-force' if docker_networks_bip_force | bool else '' }}
+          --ip-rc {{ docker_networks_docker0.rc | default(1) | quote }}
+          --docker0-output {{ ((docker_networks_docker0.stdout | default('')) ~
+                               (docker_networks_docker0.stderr | default(''))) | quote }}
+      register: docker_networks_policy
+      changed_when: false
+      failed_when: false
+
+    # rc 3 is the policy saying "this would move a bridge or destroy a setting I
+    # do not own". The stdout already explains the case and the way out, so pass
+    # it through instead of paraphrasing it here.
+    - name: Refuse to write what the policy rejects
+      ansible.builtin.fail:
+        msg: "{{ docker_networks_policy.stdout_lines | default(['policy produced no verdict']) }}"
+      when: docker_networks_policy.rc != 0
+
+    - name: Say what the policy kept
+      ansible.builtin.debug:
+        msg: "{{ docker_networks_policy.stdout_lines }}"
+
+    - name: Compute the merged daemon.json
+      ansible.builtin.script:
+        cmd: >-
+          {{ role_path }}/files/docker-address-policy.py
+          --daemon-json /etc/docker/daemon.json
+          --pool-base {{ docker_networks_pool_base | quote }}
+          --pool-size {{ docker_networks_pool_size | quote }}
+          --bip {{ docker_networks_bip | default('', true) | quote }}
+          --emit merged
+      register: docker_networks_merged
+      changed_when: false
+
+    - name: Write daemon.json
+      ansible.builtin.copy:
+        content: "{{ docker_networks_merged.stdout | from_json | to_nice_json }}\n"
+        dest: /etc/docker/daemon.json
+        owner: root
+        group: root
+        mode: "0644"
+        # A daemon.json the daemon cannot parse stops Docker from starting at
+        # all, so keep the previous file to restore by hand.
+        backup: true
+      register: docker_networks_written
+
+    # A pin is not a cosmetic value: it decides what docker0 becomes the next
+    # time the bridge is created, so say so in the same message that schedules
+    # the restart, rather than leaving it in the daemon.json diff.
+    - name: Say whether this run also pinned the bridge
+      ansible.builtin.set_fact:
+        docker_networks_pin_note: >-
+          {{ 'docker0 is pinned to ' ~ docker_networks_bip ~
+             ', which only takes effect when the bridge is recreated: stop Docker
+             rather than restarting it if the live bridge differs. ' }}
+      when: docker_networks_bip | default('', true) | length > 0
+
+    # Deliberately NOT a handler that restarts Docker.
+    #
+    # Restarting dockerd stops every container on the host, and on these nodes
+    # that is a real outage rather than a blip. Worse, the pools only take
+    # effect for networks created AFTER the restart: an already-allocated
+    # bridge keeps its subnet, so a host that is currently broken by a
+    # 192.168/16 bridge is still broken until that network is recreated. An
+    # operator has to sequence that, so the run says what to do and stops.
+    - name: Report that the change needs a Docker restart to take effect
+      ansible.builtin.debug:
+        msg: >-
+          daemon.json updated on {{ inventory_hostname }} (backup:
+          {{ docker_networks_written.backup_file | default('none') }}).
+          {{ docker_networks_pin_note | default('') }}
+          Apply by hand, in this order, when the host can take a container
+          outage: `docker network ls` and remove or recreate any network
+          inside 192.168.0.0/16 (existing bridges keep their subnet across a
+          restart), then `systemctl restart docker`. Verify with
+          `ip route get 192.168.5.31`, which must leave via the real
+          interface and not a br-* bridge.
+      when: docker_networks_written.changed

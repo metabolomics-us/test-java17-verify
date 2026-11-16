@@ -1,0 +1,21 @@
+---
+# docker0 on the head is pinned, and that pin is a fact about this host rather
+# than a fleet default (see ansible/roles/docker_networks/defaults/main.yml for
+# why the fleet default is empty).
+#
+# Read live on 2026-11-13: `ip -o -f inet addr show docker0` -> 172.17.0.1/16,
+# and /etc/docker/daemon.json held {"live-restore": true} and nothing else.
+#
+# It is pinned here because the pool change in that role takes away the range
+# Docker would otherwise pick its bridge out of, and two things that are not
+# managed from this repository name this address: fry's LibreChat model tooling
+# defaults IW_BASE to http://172.17.0.1:8080/iw/v1, and an nginx vhost on this
+# host listens on 172.17.0.1:8082. If docker0 ever moved into 172.16.0.0/12
+# those break silently -- the containers still run, the calls just stop
+# answering.
+#
+# The pin matches the bridge that exists, so the policy check
+# (files/docker-address-policy.py) passes and nothing about the running bridge
+# changes. Writing the key does require the Docker restart the role refuses to
+# do for you.
+docker_networks_bip: "172.17.0.1/16"
