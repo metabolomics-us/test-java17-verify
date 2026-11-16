@@ -50,18 +50,18 @@
   when: not ansible_check_mode
   notify: Build flasheic overlay for its nodes
 
-# Node-level overlays ADD to the profile's, so pass only the delta: the full
-# list again would duplicate the SystemOverlay.
+# Warewulf 4.7.0 `wwctl node set --system-overlays=X` REPLACES the node-level
+# list (it does not add); the old "pass only the delta" here silently dropped
+# the other role's overlay (denoise_nodes erased flasheic-service). The helper
+# sets (current node-level list from nodes.conf) U {this overlay}, so no role
+# can remove another's. Check mode probes with DRY_RUN=1 (nothing is written).
 - name: Attach the overlay to each node
-  ansible.builtin.shell: |
-    set -o pipefail
-    if wwctl node list -a {{ item }} | grep SystemOverlay | grep -qw {{ flasheic_overlay }}; then
-      echo NOTHING_TO_DO
-    else
-      wwctl node set --yes --system-overlays={{ flasheic_overlay }} {{ item }} && echo OVERLAY_SET_NOW
-    fi
-  args:
-    executable: /bin/bash
+  ansible.builtin.command:
+    cmd: ./scripts/ww-node-overlay-add.sh {{ item }} {{ flasheic_overlay }}
+    chdir: "{{ cluster_repo_dir }}"
+  environment:
+    DRY_RUN: "{{ '1' if ansible_check_mode else '0' }}"
+  check_mode: false
   register: flasheic_attach
   changed_when: "'OVERLAY_SET_NOW' in flasheic_attach.stdout"
   loop: "{{ flasheic_nodes }}"

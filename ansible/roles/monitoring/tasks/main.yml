@@ -11,6 +11,9 @@
   tags: [beegfs_textfile]
 - name: Postgres_storage_exporter
   ansible.builtin.import_tasks: postgres_storage_exporter.yml
+- name: MikroTik inventory
+  ansible.builtin.import_tasks: mikrotik_inventory.yml
+  tags: [mikrotik_inventory]
 - name: Grafana
   ansible.builtin.import_tasks: grafana.yml
 # After grafana.yml: the proxy is only useful once Grafana is listening on
@@ -18,9 +21,6 @@
 - name: Oauth2_proxy_grafana
   ansible.builtin.import_tasks: oauth2_proxy_grafana.yml
   tags: [grafana_auth]
-- name: Mikrotik_inventory
-  ansible.builtin.import_tasks: mikrotik_inventory.yml
-  tags: [mikrotik_inventory]
 # The Denoise MCP endpoint has no /health route and no /metrics of its own, so its
 # liveness is measured by POSTing the two JSON-RPC calls that do answer.
 - name: Denoise_mcp_probe

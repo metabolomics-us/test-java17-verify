@@ -8,5 +8,7 @@
 # (denoise_nodes / denoise_nodes_fabric_ips / denoise_root are defined there).
 denoise_overlay: denoise-service
 denoise_overlay_root: "/srv/warewulf/overlays/{{ denoise_overlay }}/rootfs"
+# Where the helper scripts (ww-node-overlay-add.sh) live on the head; same default as node_register.
+cluster_repo_dir: /root/cluster
 denoise_drain_reason: denoise service host
 denoise_warewulf_keys_dir: /etc/warewulf/keys

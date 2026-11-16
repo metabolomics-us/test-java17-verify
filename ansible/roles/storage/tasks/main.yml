@@ -165,6 +165,49 @@
     reload: true
     state: present
 
+# The packaged beegfs-storage/-meta units ship Restart=no. 2026-11-14 23:27 a NetworkManager
+# event on kvm-node-10 made beegfs-storage exit with status 0 (a clean shutdown, not a crash);
+# nothing restarted it, so it stayed down ~44 h and BeeGFS clients on the compute nodes hung
+# (logins, mounts, slurmd start, FlashEIC restarts). Restart=always, NOT on-failure: on-failure
+# does not fire for exit status 0 - exactly what happened - and these daemons must never be
+# down unless an admin ran `systemctl stop` (which always still wins). RestartSec=10s keeps a
+# crash loop from spinning; StartLimitIntervalSec=0 disables the start-rate limit so a node
+# whose network is briefly gone keeps retrying instead of landing in a permanent failed state.
+# Only the drop-in + daemon-reload: running daemons are NOT restarted (the policy is read from
+# the reloaded unit when the process next exits).
+- name: Drop-in directories for the BeeGFS server units
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ (['beegfs-meta'] if beegfs_run_meta else []) + ['beegfs-storage'] }}"
+
+- name: Restart-always drop-in for the BeeGFS server units
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item }}.service.d/10-restart-always.conf"
+    content: |
+      # Managed by Ansible (roles/storage). See the comment there for why Restart=always.
+      [Unit]
+      StartLimitIntervalSec=0
+
+      [Service]
+      Restart=always
+      RestartSec=10s
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ (['beegfs-meta'] if beegfs_run_meta else []) + ['beegfs-storage'] }}"
+  notify: Reload systemd
+
+# Load the drop-in now, not at the end of the play: if a later task here or the
+# mirror play fails, a deferred handler never runs, and the next converge sees
+# the copy unchanged and never notifies again, leaving it unloaded until a
+# reboot. Reload only, so no running daemon restarts.
+- name: Load the restart drop-in before anything restarts BeeGFS
+  ansible.builtin.meta: flush_handlers
+
 - name: Meta + storage running
   ansible.builtin.systemd:
     name: "{{ item }}"

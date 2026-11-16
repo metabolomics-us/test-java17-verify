@@ -1,0 +1,4 @@
+---
+# Standalone monitoring convergence must not depend on transient extra-vars.
+node_exporter_textfile_dir: /var/lib/node_exporter/textfile_collector
+node_exporter_textfile_group: node_exporter_textfile
