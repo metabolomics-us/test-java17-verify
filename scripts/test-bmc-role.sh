@@ -17,7 +17,7 @@ bad = []
 for f in sorted(glob.glob("ansible/roles/bmc/tasks/*.yml") + glob.glob("ansible/roles/warewulf_ipmi/tasks/*.yml")):
     for t in yaml.safe_load(open(f)) or []:
         body = yaml.safe_dump({k: v for k, v in t.items() if k != "name"})
-        if re.search(r"bmc_admin_password|bmc_compute_password|bmc_pw_test|bmc_ww_profile\b|bmc_ww_nodes|item\.value", body) and t.get("no_log") is not True and t.get("name") != "Say which compute nodes are not registered in Warewulf":
+        if re.search(r"bmc_admin_password|bmc_compute_password|bmc_pw_test|bmc_ww_profile\b|bmc_ww_nodes|item\.value", body) and t.get("no_log") is not True:
             bad.append(f"{f}: {t.get('name')}")
 print("\n".join(bad))
 PY

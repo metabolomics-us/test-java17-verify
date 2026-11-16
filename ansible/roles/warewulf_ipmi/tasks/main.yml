@@ -74,15 +74,22 @@
   check_mode: false
   no_log: true
 
-# The label (not the item) is what the callback prints: the results hold the
-# password, and this task has to show its message, so it cannot be no_log.
+# The unregistered node NUMBERS are picked out under no_log: the results'
+# stdout carries the inherited Ipmi.Password row, and at -v the callback prints
+# a loop item whole, label or not. The debug below must show its message, so it
+# cannot be no_log -- it only ever sees numbers.
+- name: Find the compute nodes not registered in Warewulf
+  ansible.builtin.set_fact:
+    bmc_ww_unregistered: >-
+      {{ bmc_ww_nodes.results
+         | rejectattr('stdout', 'search', '(?m)^kvm-node-[0-9]+\\s')
+         | map(attribute='item') | list }}
+  no_log: true
+
 - name: Say which compute nodes are not registered in Warewulf
   ansible.builtin.debug:
-    msg: "kvm-node-{{ item.item }} is not registered in Warewulf: no BMC settings applied to it."
-  loop: "{{ bmc_ww_nodes.results }}"
-  when: item.stdout is not search('(?m)^kvm-node-' ~ item.item ~ '\s')
-  loop_control:
-    label: "kvm-node-{{ item.item }}"
+    msg: "kvm-node-{{ item }} is not registered in Warewulf: no BMC settings applied to it."
+  loop: "{{ bmc_ww_unregistered }}"
 
 - name: Set each compute node's BMC address when it differs
   ansible.builtin.command:

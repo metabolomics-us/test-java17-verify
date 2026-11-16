@@ -90,8 +90,8 @@ A node removed from `bmc_warewulf_write_nodes` keeps `Ipmi.Write=true`; clear it
 with `wwctl node set --yes --ipmiwrite=false kvm-node-N`.
 
 **After rollout**, to stop serving the compute password to the fabric at all,
-clear it: `wwctl profile set --yes default --ipmipass=UNDEF` (and
-`--ipmiwrite=UNDEF` on the nodes), then `wwctl overlay build`. The BMCs keep
+clear it: `wwctl profile set --yes default --ipmipass=UNSET` (and
+`--ipmiwrite=UNSET` on the nodes), then `wwctl overlay build`. The BMCs keep
 what was written. Note a later `--tags bmc` run puts the password back; remove
 `warewulf_ipmi` from your runs or set the profile values aside deliberately.
 
