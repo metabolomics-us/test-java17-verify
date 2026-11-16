@@ -1,0 +1,86 @@
+---
+# Warewulf values for the compute nodes' BMCs. TAKES EFFECT AT EACH NODE'S NEXT
+# BOOT (50-ipmi.ww runs in wwinit); reboot drained nodes one at a time, see
+# docs/runbooks/bmc-access.md.
+#
+# UNVERIFIED: 50-ipmi.ww writes the account into user slot 2. That is ADMIN on
+# Supermicro and the usual admin slot on iLO 3, but iLO 3 behaviour (slot
+# numbering, `user set name`, 16 vs 20 byte password test) has NOT been
+# confirmed. Test on ONE node first and verify with
+# `ipmitool -I lanplus -H <bmc> -U ADMIN -E chassis power status`.
+#
+# Idempotent by comparison: `wwctl ... list -a` prints "FIELD VALUE" rows, the
+# last token is the value ("--" when unset). Only differing fields are `set`.
+# The listing contains the password, so every task that holds it is no_log.
+- name: BMC admin password has the shape the BMCs accept
+  ansible.builtin.assert:
+    that:
+      - bmc_admin_password is string
+      - bmc_admin_password | length == 16
+      - bmc_admin_password is match('^[A-Za-z0-9]{16}$')
+    fail_msg: >-
+      bmc_admin_password must be exactly 16 alphanumeric characters (X9 BMC
+      limit). Create group_vars/all/vault_bmc.yml, see vault.yml.example.
+    quiet: true
+  no_log: true
+
+- name: Read the Warewulf profile's IPMI fields
+  ansible.builtin.command: "wwctl profile list -a {{ bmc_warewulf_profile }}"
+  register: bmc_ww_profile
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+# Field -> wwctl flag. The profile carries everything but the address, which is
+# per node. A password and user name set here are inherited by every node.
+- name: Set the profile IPMI fields that differ
+  ansible.builtin.command:
+    argv: ["wwctl", "profile", "set", "--yes", "{{ bmc_warewulf_profile }}", "{{ item.flag }}={{ item.value }}"]
+  loop:
+    - { field: Ipmi.UserName, flag: --ipmiuser, value: "{{ bmc_admin_user }}" }
+    - { field: Ipmi.Password, flag: --ipmipass, value: "{{ bmc_admin_password }}" }
+    - { field: Ipmi.Netmask, flag: --ipminetmask, value: "{{ bmc_netmask }}" }
+    - { field: Ipmi.Gateway, flag: --ipmigateway, value: "{{ bmc_gateway }}" }
+    - { field: Ipmi.Interface, flag: --ipmiinterface, value: "{{ bmc_warewulf_interface }}" }
+    - { field: Ipmi.Write, flag: --ipmiwrite, value: "{{ bmc_warewulf_write | bool | lower }}" }
+  when: >-
+    (bmc_ww_profile.stdout
+     | regex_findall('(?m)^\S+\s+' ~ (item.field | regex_escape) ~ '\s+(?:\S+\s+)?(\S+)\s*$')
+     | first | default('--')) != item.value
+  changed_when: true
+  notify: Rebuild Warewulf overlays for BMC settings
+  loop_control:
+    label: "{{ item.field }}"
+  no_log: true
+
+# `wwctl node list -a` of an unknown node prints an empty table and rc 0, so
+# "registered" means "has Ipmi rows". kvm-node-7 may well be absent.
+- name: Read each compute node's IPMI fields
+  ansible.builtin.command: "wwctl node list -a kvm-node-{{ item }}"
+  loop: "{{ bmc_compute_nodes }}"
+  register: bmc_ww_nodes
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Say which compute nodes are not registered in Warewulf
+  ansible.builtin.debug:
+    msg: "kvm-node-{{ item }} is not registered in Warewulf: no BMC address set for it."
+  # Loop over the bare node numbers: the results themselves hold the password.
+  loop: "{{ bmc_ww_nodes.results | rejectattr('stdout', 'search', 'Ipmi[.]') | map(attribute='item') | list }}"
+
+- name: Set each compute node's BMC address when it differs
+  ansible.builtin.command:
+    argv: ["wwctl", "node", "set", "--yes", "kvm-node-{{ item.item }}", "--ipmiaddr={{ bmc_network_prefix }}{{ item.item + bmc_warewulf_ip_offset }}"]
+  loop: "{{ bmc_ww_nodes.results }}"
+  when:
+    - "'Ipmi.' in item.stdout"
+    - >-
+      (item.stdout
+       | regex_findall('(?m)^\S+\s+Ipmi\.Ipaddr\s+(?:\S+\s+)?(\S+)\s*$')
+       | first | default('--')) != (bmc_network_prefix ~ (item.item + bmc_warewulf_ip_offset))
+  changed_when: true
+  notify: Rebuild Warewulf overlays for BMC settings
+  loop_control:
+    label: "kvm-node-{{ item.item }}"
+  no_log: true

@@ -19,6 +19,16 @@
     # fault rather than as a local misconfiguration.
     - { role: docker_networks, tags: [docker_networks, docker] }
 
+# In-band BMC credentials on the Supermicro hosts (head + storage), through
+# /dev/ipmi0: the way back in after the BMC passwords were lost. Its own play so
+# `--tags bmc` touches nothing else; the head also gets the power scripts'
+# credential file here. Check-mode safe.
+- name: BMC admin credentials (in-band, Supermicro hosts)
+  hosts: cluster
+  tags: [bmc]
+  roles:
+    - { role: bmc, tags: [bmc] }
+
 - name: Head node (Warewulf, Slurm control plane, BeeGFS mgmtd)
   hosts: head
   tags: [head]
@@ -44,6 +54,10 @@
     - { role: oauth2_proxy, tags: [oauth2_proxy, web] }
     - { role: warewulf_image, tags: [image] }
     - { role: node_register, tags: [register] }
+    # BMC admin credentials for the compute nodes, as Warewulf profile/node
+    # values that 50-ipmi.ww writes at each node's NEXT boot. After
+    # node_register, which creates the nodes these values are set on.
+    - { role: warewulf_ipmi, tags: [warewulf_ipmi, bmc] }
     - { role: monitoring, tags: [monitoring] }
     # Woodpecker's deploy hook for flasheic.metabolomics.us: a forced-command
     # account, so CI can ask for a deploy of main's tip and nothing else.

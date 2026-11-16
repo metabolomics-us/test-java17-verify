@@ -1,0 +1,6 @@
+---
+# The overlay carries the IPMI values (WWIPMI_* in /warewulf/config), so it must
+# be rebuilt for them to reach the next boot.
+- name: Rebuild Warewulf overlays for BMC settings
+  ansible.builtin.command: wwctl overlay build
+  changed_when: true

@@ -1,0 +1,18 @@
+---
+# Compute-node BMC configuration through Warewulf (head only).
+#
+# Warewulf's wwinit overlay script 50-ipmi.ww runs at EACH node's boot and, when
+# the node's Ipmi.Write is true, programs the BMC in-band (the nodes are
+# stateless, so this is the only persistent place for it): IP, netmask,
+# gateway, then user name + password into USER SLOT 2. This role only sets the
+# wwctl values that script reads; nothing reaches a BMC until the node reboots.
+#
+# bmc_admin_user / bmc_admin_password / bmc_compute_nodes / bmc_network_prefix /
+# bmc_netmask / bmc_gateway are in group_vars/all/main.yml, shared with roles/bmc.
+bmc_warewulf_write: true
+bmc_warewulf_profile: default
+# lanplus = IPMI v2; iLO 3 and the Supermicro X9 both speak it, and it is what
+# the power scripts use.
+bmc_warewulf_interface: lanplus
+# Node N -> 192.168.40.(19+N): the rule in bootstrap/power-compute.sh.
+bmc_warewulf_ip_offset: 19
