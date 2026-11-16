@@ -28,6 +28,16 @@ into the `users` Warewulf runtime overlay; `wwclient` applies it to running comp
 3. New targets join the pool; rebalance is optional (`beegfs-ctl --migrate` for old data).
    Buddy-mirror new targets in pairs: `beegfs-ctl --addmirrorbuddygroup --automatic --nodetype=storage`.
 
+## BeeGFS storage/meta daemon is down (clients hang)
+Symptom: logins, `/mnt/beegfs` access, slurmd start and FlashEIC restarts hang on the compute nodes.
+Check on the storage host: `systemctl status beegfs-storage beegfs-meta`; `beegfs-ctl --listtargets --nodetype=storage`.
+Fix: `systemctl start beegfs-storage` (and `beegfs-meta`). Since the `storage` role installs a drop-in
+(`/etc/systemd/system/beegfs-*.service.d/10-restart-always.conf`: `Restart=always`, `RestartSec=10s`,
+`StartLimitIntervalSec=0`) the daemons restart themselves after any exit, including a clean one.
+Incident 2026-11-14 23:27: a NetworkManager event on kvm-node-10 made beegfs-storage exit with status 0;
+the stock unit has `Restart=no`, so it stayed down ~44 h. `Restart=on-failure` would NOT have helped (exit 0),
+hence `always`. An admin `systemctl stop` still keeps the daemon stopped.
+
 ## ECR token expired (pull failures: 401)
     ecr-login          # any user, on the head; token lives in BeeGFS $HOME
 Optional per-user cron: `0 */8 * * * /usr/local/bin/ecr-login`
