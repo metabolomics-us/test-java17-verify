@@ -19,16 +19,16 @@
 # Env: NODES="1 3 4 5 6 7 8 9"  ACTION=on|off|status|cycle (default on)  WAIT=0/1
 #      HEAD=root@192.168.5.31   SLURM_WAIT=900 (max s to reach idle)  STAGGER=4  DRY_RUN=0
 set -euo pipefail
-# Source the credential file only for what the environment leaves unset, so a partial override
-# (say IPMI_USER=other) is not silently replaced and the file's values never clobber the env.
+# Read the credential file only for what the environment leaves unset, so a partial override
+# (say IPMI_USER=other) is not replaced and the file's values never clobber the env. Its
+# IPMI_USER/IPMI_PASSWORD are the COMPUTE BMC credentials; IPMI_ADMIN_PASSWORD is not read here.
 BMC_CREDENTIAL_FILE="${BMC_CREDENTIAL_FILE:-/etc/fiehnlab/bmc-admin}"
-if [ -z "${IPMI_USER:-}" ] || [ -z "${IPMI_PASSWORD:-}" ]; then
-  if [ -r "$BMC_CREDENTIAL_FILE" ]; then
-    _u="${IPMI_USER:-}"; _p="${IPMI_PASSWORD:-}"
-    # shellcheck disable=SC1090
-    . "$BMC_CREDENTIAL_FILE"
-    [ -z "$_u" ] || IPMI_USER="$_u"; [ -z "$_p" ] || IPMI_PASSWORD="$_p"
-  fi
+# Parsed with sed, never `.`-sourced: the file is data, and sourcing it would run whatever
+# a tampered root file contained inside a script that holds the BMC password.
+cred_get(){ sed -n "s/^$1='\\(.*\\)'\$/\\1/p" "$BMC_CREDENTIAL_FILE" | head -n1; }
+if [ -r "$BMC_CREDENTIAL_FILE" ]; then
+  [ -n "${IPMI_USER:-}" ] || IPMI_USER="$(cred_get IPMI_USER)"
+  [ -n "${IPMI_PASSWORD:-}" ] || IPMI_PASSWORD="$(cred_get IPMI_PASSWORD)"
 fi
 : "${IPMI_USER:?set IPMI_USER (or deploy $BMC_CREDENTIAL_FILE with the bmc role)}"; : "${IPMI_PASSWORD:?set IPMI_PASSWORD (never stored in the repo)}"
 export IPMI_PASSWORD
