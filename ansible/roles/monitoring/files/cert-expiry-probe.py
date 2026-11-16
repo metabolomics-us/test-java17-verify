@@ -80,19 +80,24 @@ def parse_enddate(text):
 
 
 def lineages(live_dir):
-    """Sorted [(name, cert_path)] for every lineage directory holding cert.pem.
+    """(sorted [(name, cert_path)], error) for the lineages under live_dir.
 
     /etc/nginx-style guesses are avoided on purpose: certbot's live/<name>/ is the
     contract, README is a file not a directory, and a directory without cert.pem
     is not a certificate (a half-deleted lineage is exactly that, and it must not
     look like a healthy one).
+
+    The error is returned rather than swallowed because "I could not look" and "I
+    looked and they are not there" are different findings. On the head the live tree
+    is 0700 certbot:certbot, so a probe account without traverse permission sees an
+    empty directory and must not report the absence of every certificate.
     """
     found = []
     try:
         entries = sorted(os.listdir(live_dir))
     except (IOError, OSError) as exc:
         sys.stderr.write("cannot read %s: %s\n" % (live_dir, exc))
-        return found
+        return [], "live dir unreadable: %s" % exc
     for name in entries:
         directory = os.path.join(live_dir, name)
         if not os.path.isdir(directory):
@@ -102,12 +107,18 @@ def lineages(live_dir):
             found.append((name, cert))
         else:
             sys.stderr.write("skipped %s: no cert.pem (half-deleted lineage?)\n" % name)
-    return found
+    return found, ""
 
 
 def collect(live_dir, required, now):
-    """[(name, present, days, not_after, parse_error)] for discovered + required names."""
-    discovered = lineages(live_dir)
+    """[(name, present, days, not_after, parse_error)] for discovered + required names.
+
+    `present` is None when presence could not be established, which emit() renders as
+    no cert_present series at all: absence and ignorance have to stay distinguishable,
+    because CertLineageMissing (renamed lineage, dead vhost) and CertUnreadable (mode,
+    ACL, SELinux) send an operator to different commands.
+    """
+    discovered, dir_error = lineages(live_dir)
     rows = []
     for name, cert in discovered:
         enddate, error = openssl_enddate(cert)
@@ -122,7 +133,9 @@ def collect(live_dir, required, now):
     have = set(name for name, _ in discovered)
     for name in required:
         if name not in have:
-            rows.append((name, 0, None, None, ""))
+            # Looked and not there -> present 0 (CertLineageMissing). Could not look ->
+            # no presence series, parse_error set (CertUnreadable).
+            rows.append((name, None if dir_error else 0, None, None, dir_error))
     return rows
 
 
@@ -138,7 +151,8 @@ def emit(rows, out):
     out.write("# TYPE cert_parse_error gauge\n")
     for name, present, days, not_after, error in rows:
         escaped = name.replace("\\", "\\\\").replace('"', '\\"')
-        out.write('cert_present{cert="%s"} %d\n' % (escaped, present))
+        if present is not None:
+            out.write('cert_present{cert="%s"} %d\n' % (escaped, present))
         if days is not None:
             out.write('cert_expiry_days{cert="%s"} %.3f\n' % (escaped, days))
             out.write('cert_not_after_timestamp{cert="%s"} %d\n' % (escaped, int(not_after)))

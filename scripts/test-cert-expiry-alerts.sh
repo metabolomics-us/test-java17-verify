@@ -250,9 +250,75 @@ for var in ('certbot_dns_certs', 'certbot_webroot_lineages'):
         bad("cert_expiry_probe_required does not derive from %s; a new lineage would be unmonitored" % var)
 ok("required lineages derive from both certbot inventories")
 
-if reader_group not in ('certbot',):
-    bad("probe reader group is %r; on the head /etc/letsencrypt/{live,archive} are 0700 certbot:certbot" % reader_group)
-ok("probe reads lineages through the certbot group rather than as root")
+# --- 7. the monitor must be ABLE to read what it claims to monitor -------------
+# Group membership was the model in #226, and it is wrong: /etc/letsencrypt/{live,archive} are
+# 0700 (owner rwx, GROUP NOTHING, other nothing) on the head, so adding the probe account to the
+# certbot group grants exactly nothing. Measured after #234 made the timer run at all:
+#   $ sudo -u cert-expiry-probe ls /etc/letsencrypt/live
+#   ls: cannot open directory '/etc/letsencrypt/live/': Permission denied
+#   cert_expiry_probe_up 0        # and 15 lineages that exist, reported as cert_present 0
+# A monitor that cannot read its input is only useful if it says so and is caught, so this checks
+# for an explicit grant and for a converge-time proof of the read -- not for group membership,
+# which this file used to assert as though it were the fix.
+archive_dir = group_var('cert_expiry_probe_archive_dir')
+if not archive_dir:
+    bad("no cert_expiry_probe_archive_dir: live/<name>/cert.pem is a symlink into archive/, so "
+        "traversing live alone is not enough")
+    acl_blocks = []
+else:
+    # Split the task file into tasks and judge each ansible.posix.acl task on its own, so an
+    # access-only grant for one directory cannot satisfy the inherited grant for the other.
+    # The task file spells the paths as {{ cert_expiry_probe_* }}, so resolve them the way
+    # section 6 resolves ExecStart before looking for a literal path in an ACL block.
+    rendered_tasks = unit.replace("{{ cert_expiry_probe_live_dir }}", live_dir or "") \
+                         .replace("{{ cert_expiry_probe_archive_dir }}", archive_dir or "")
+    acl_blocks = [b for b in re.split(r"^\n?- name:", rendered_tasks, flags=re.M) if "ansible.posix.acl" in b]
+    if not acl_blocks:
+        bad("no ansible.posix.acl task: the probe account has no way into 0700 certbot directories")
+    for path in (live_dir, archive_dir):
+        if not any(path in b for b in acl_blocks):
+            bad("%s has no ACL grant -- the probe account cannot traverse it" % path)
+    inherited = [b for b in acl_blocks if re.search(r"default:\s*true", b)]
+    if not inherited:
+        bad("ACL grants are access-only: certbot creates a NEW lineage directory on every issuance, "
+            "and without a default entry that directory inherits nothing -- the probe goes blind "
+            "again the first time a certificate renews, on exactly the certificates that matter")
+    elif archive_dir and not any(archive_dir in b and live_dir in b for b in inherited):
+        bad("the inherited (default) grant does not cover both live and archive")
+    joined = "\n".join(acl_blocks)
+    if "permissions: rx" not in joined:
+        bad("the ACL grant is not rx -- r alone cannot traverse a directory, x alone cannot list it")
+    if re.search(r"permissions:\s*\w*w", joined):
+        bad("an ACL grant includes w: this probe reads certificates and writes one textfile; a "
+            "writable lineage tree would let a compromised collector plant a certificate")
+    if "acl" not in unit.lower():
+        bad("nothing installs the acl package; setfacl is what ansible.posix.acl shells out to")
+    else:
+        ok("both lineage trees granted rx to the probe account, access + inherited (default) entries")
+
+if not re.search(r"become_user:\s*cert-expiry-probe", unit):
+    bad("nothing runs the probe AS its own user during converge: group and ACL truth is only "
+        "knowable from inside the account, which is what shipped broken twice")
+elif not re.search(r"failed_when:.*(UNREADABLE|cannot read)", unit):
+    bad("the as-user read is not gated on its output: it must fail the play when the probe reads "
+        "nothing, instead of reporting changed=green over a blind collector")
+else:
+    ok("converge proves the read from inside the probe account and fails when it reads nothing")
+
+# Alive-but-blind is a third state, and the only one of the three that neither rule below covers:
+# NotRunning is absent(series) and Stale is an old timestamp -- both need the collector to have
+# stopped. A probe that runs every 6h and reads nothing keeps the timestamp fresh and the series
+# present, so without this rule the whole certificate service is silently absent.
+blind = [(n, r) for n, r in rules.items() if re.search(r"cert_expiry_probe_up\s*==\s*0", r["expr"])]
+if not blind:
+    bad("no rule selects cert_expiry_probe_up: a probe that runs and reads nothing alerts as nothing")
+else:
+    for name, rule in blind:
+        if rule.get("labels", {}).get("severity") not in ("critical", "warning"):
+            bad("%s severity unusable: %r" % (name, rule.get("labels")))
+        if not live_dir or live_dir not in " ".join(str(v) for v in rule.get("annotations", {}).values()):
+            bad("%s does not name %s, where the operator has to look" % (name, live_dir))
+    ok("a probe that is running but reading nothing is itself alertable")
 
 for name in ('CertExpiryProbeNotRunning', 'CertExpiryProbeStale'):
     if name not in rules:

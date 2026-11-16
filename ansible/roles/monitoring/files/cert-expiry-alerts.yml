@@ -89,6 +89,32 @@ groups:
       # The subtler version of the same failure: the textfile is still scraped, but the
       # days-remaining on screen was written a day ago, so a collector that died mid-run
       # keeps reporting its last good reading as though it were current.
+      - alert: CertExpiryProbeBlind
+        expr: cert_expiry_probe_up == 0
+        for: 1h
+        labels:
+          service: certificates
+          severity: warning
+        annotations:
+          summary: "The certificate expiry probe runs but reads nothing"
+          description: >-
+            cert-expiry-probe on {{ $labels.instance }} wrote cert_expiry_probe_up 0 at its last run, which
+            means it parsed no certificate at all. This is the third state, and neither neighbour covers it:
+            CertExpiryProbeNotRunning needs the series to disappear and CertExpiryProbeStale needs the
+            timestamp to go old, while a blind collector keeps writing both a fresh timestamp and zeros, so
+            without this rule the whole certificate service can be silently absent. On the head the cause
+            was access: /etc/letsencrypt/live is 0700 certbot:certbot, so group membership granted the
+            probe account nothing. Check with:
+            sudo -u cert-expiry-probe ls /etc/letsencrypt/live
+            and journalctl -u cert-expiry-probe.service -n 50 --no-pager
+          instruction: >-
+            Read the reason in the journal, not the metrics: `cannot read ... Permission denied` is a mode
+            or ACL problem (grant rx to the probe account on live/ and archive/, access AND default entries),
+            `No such file or directory` means the lineage tree moved, and a line naming one certificate is
+            that lineage, not the collector. Do not read cert_present 0 here as a deleted certificate: when
+            the probe cannot open the directory it reports no presence series at all, and what you are
+            looking at is unreadable, not missing.
+
       - alert: CertExpiryProbeStale
         expr: time() - cert_expiry_probe_last_success_timestamp > 86400
         for: 6h

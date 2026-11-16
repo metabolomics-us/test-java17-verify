@@ -244,6 +244,9 @@ denoise_mcp_probe_timeout: 10
 # work (see roles/certbot/defaults/main.yml on the --standalone webroot lineages)
 # reports success every run and then expires.
 cert_expiry_probe_live_dir: /etc/letsencrypt/live
+# live/<lineage>/cert.pem is a symlink into archive/, so the probe has to traverse BOTH trees;
+# naming them separately keeps the ACL grant and the probe's --live-dir from drifting apart.
+cert_expiry_probe_archive_dir: /etc/letsencrypt/archive
 # /etc/letsencrypt/{live,archive} are 0700 certbot:certbot on the head, so the probe
 # reads them through this group instead of the directories being loosened.
 cert_expiry_probe_reader_group: certbot

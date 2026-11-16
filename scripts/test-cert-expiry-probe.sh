@@ -120,6 +120,27 @@ out="$TMP/g.prom"
 [ "$rc" = 0 ] && grep -q '^cert_expiry_probe_up 0$' "$out" \
   && pass "a missing live dir is reported as up 0, and still exits 0 (a collector must not fail the timer)" || bad "rc=$rc $(cat "$out" 2>/dev/null)"
 
+echo "--- an unreadable live dir is UNKNOWN, not MISSING ---"
+# The head's /etc/letsencrypt/live is 0700 certbot:certbot, so a probe account that cannot
+# traverse it sees nothing at all. Reporting every required lineage as `cert_present 0` then
+# pages "the lineage was renamed or deleted" (CertLineageMissing) when the truth is a permission
+# problem, and the operator goes looking for a naming change instead of an ACL. Presence has to
+# be withheld, not asserted: parse_error 1 + no cert_present series is the honest pair.
+# A regular file stands in for a directory the account cannot open -- it fails listdir() with an
+# OSError for root and for a user, so this case is not skipped when the harness runs as root.
+notadir="$TMP/not-a-dir"; printf 'not a directory\n' > "$notadir"
+out="$TMP/i.prom"
+"$PY" "$P" --live-dir "$notadir" --prom "$out" --required "denoise.test,ci.test" 2>"$TMP/i.stderr"; rc=$?
+[ "$rc" = 0 ] && pass "still exits 0: a collector must not fail the timer" || bad "rc=$rc"
+grep -q '^cert_parse_error{cert="denoise.test"} 1$' "$out" \
+  && pass "an unreadable live dir marks required lineages unreadable" || bad "$(cat "$out")"
+grep -q '^cert_present{cert="denoise.test"}' "$out" \
+  && bad "asserted presence from a directory it could not read: $(grep cert_present "$out")" \
+  || pass "presence withheld when the directory could not be read"
+grep -q '^cert_expiry_probe_up 0$' "$out" && pass "up 0 alongside it" || bad "$(grep probe_up "$out")"
+grep -q "UNREADABLE" "$TMP/i.stderr" || grep -q "cannot read" "$TMP/i.stderr" \
+  && pass "the reason reaches stderr (the journal)" || bad "$(cat "$TMP/i.stderr")"
+
 echo "--- no openssl in the environment cannot fabricate health ---"
 mkdir -p "$TMP/emptybin"
 out="$TMP/h.prom"

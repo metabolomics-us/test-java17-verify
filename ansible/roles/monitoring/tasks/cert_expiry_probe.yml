@@ -37,11 +37,15 @@
     system: true
   when: cert_expiry_live_dir.stat.exists
 
-# /etc/letsencrypt/live and /etc/letsencrypt/archive are 0700 certbot:certbot on
-# the head (measured), so the probe is not a world-readable read: this user is
-# added to the certbot group rather than the directories being loosened or the
-# unit running as root. It is a separate account, so the certbot service account
-# is never given write access to the metrics directory it does not need.
+# /etc/letsencrypt/live and /etc/letsencrypt/archive are 0700 certbot:certbot on the head
+# (measured), so membership of the certbot group is NOT what grants access: mode 0700 leaves the
+# group with nothing. The ACL task below is what reads the certificates; the group is kept because
+# it is the owner group, so a grant expressed as `g+rX` would work too, and because a missing
+# group is a sign the certbot account itself is not what this role assumes.
+#
+# Measured after #234 first made the timer run: with membership only and no ACL,
+# `sudo -u cert-expiry-probe ls /etc/letsencrypt/live` is Permission denied, the probe writes
+# cert_expiry_probe_up 0, and every lineage that exists was reported cert_present 0.
 #
 # Checked before the user is created, because a missing group otherwise surfaces
 # as Ansible's "Group certbot does not exist" on a task several lines later.
@@ -78,8 +82,88 @@
     # scripts/test-role-arg-vars-templated.sh now keeps that from coming back.
     groups: ["{{ node_exporter_textfile_group }}", "{{ cert_expiry_probe_reader_group }}"]
     append: true
+
   ignore_errors: "{{ ansible_check_mode }}"
   when: cert_expiry_live_dir.stat.exists
+
+# setfacl is what ansible.posix.acl shells out to; it is in the base image here but not
+# guaranteed on a rebuilt head, and asking rpm first keeps a broken repo from failing the play
+# (the pattern tasks/prometheus.yml uses for the prometheus package itself).
+- name: Check whether the acl tooling is already installed
+  # rpm -q is a read-only query; the package module would refresh repos (the point of asking first).
+  ansible.builtin.command: rpm -q acl  # noqa: command-instead-of-module
+  register: cert_expiry_acl_rpm
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install the acl tooling
+  ansible.builtin.dnf:
+    name: acl
+    state: present
+  when:
+    - cert_expiry_live_dir.stat.exists
+    - cert_expiry_acl_rpm.rc != 0
+
+# The grant, in the kernel's terms: r alone cannot enter a directory and x alone cannot list it,
+# so the pair is what `ls` plus `openssl x509 -in <path>` needs.
+#
+# rx and not rwx: this collector reads certificates and writes one textfile. A writable lineage
+# tree would let a compromised probe plant a certificate that then reads as healthy.
+- name: Lineage trees readable by the probe account
+  ansible.posix.acl:
+    path: "{{ item }}"
+    entity: cert-expiry-probe
+    etype: user
+    permissions: rx
+    default: false
+    state: present
+  loop:
+    - "{{ cert_expiry_probe_live_dir }}"
+    - "{{ cert_expiry_probe_archive_dir }}"
+  when: cert_expiry_live_dir.stat.exists
+
+# The inherited entry, which is the part that survives a renewal: certbot creates a NEW lineage
+# directory under live/ and archive/ for every issuance, and without a default entry that
+# directory is invisible to the probe. Renewal is exactly when this would break, and it would
+# break silently -- on the certificates that were just renewed, which are the ones with the most
+# days left and therefore the most room to fail unnoticed.
+- name: Lineage trees readable by lineages that do not exist yet
+  ansible.posix.acl:
+    path: "{{ item }}"
+    entity: cert-expiry-probe
+    etype: user
+    permissions: rx
+    default: true
+    state: present
+  loop:
+    - "{{ cert_expiry_probe_live_dir }}"
+    - "{{ cert_expiry_probe_archive_dir }}"
+  when: cert_expiry_live_dir.stat.exists
+
+- name: The collector is on disk to be run
+  ansible.builtin.stat:
+    path: /usr/local/bin/cert-expiry-probe.py
+  register: cert_expiry_selfread_script
+
+# Run the collector AS its own account and fail the play if it cannot read. Group membership, ACL
+# and SELinux are only knowable from inside the user, and this monitor has converged green while
+# reading nothing twice (no timer running since 99ca5a9; then no read, because mode 0700 leaves
+# the certbot group with no bits). `check_mode: false` so drift-check verifies the read too
+# rather than skipping it -- a monitor's ability to monitor is the thing worth checking.
+- name: The probe account can read what it monitors
+  ansible.builtin.command:
+    cmd: /usr/bin/python3 /usr/local/bin/cert-expiry-probe.py --live-dir {{ cert_expiry_probe_live_dir }}
+  become: true
+  become_user: cert-expiry-probe
+  register: cert_expiry_selfread
+  changed_when: false
+  check_mode: false
+  failed_when: "cert_expiry_selfread.rc != 0 or 'cannot read' in cert_expiry_selfread.stderr or 'UNREADABLE' in cert_expiry_selfread.stderr"
+  when:
+    - cert_expiry_live_dir.stat.exists
+    - cert_expiry_selfread_script.stat.exists
+
 
 # Sticky textfile dir (roles/common): the writer must own the file it replaces.
 - name: Look for an existing cert_expiry.prom
