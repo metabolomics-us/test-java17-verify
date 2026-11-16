@@ -201,6 +201,13 @@
   loop: "{{ (['beegfs-meta'] if beegfs_run_meta else []) + ['beegfs-storage'] }}"
   notify: Reload systemd
 
+# Load the drop-in now, not at the end of the play: if a later task here or the
+# mirror play fails, a deferred handler never runs, and the next converge sees
+# the copy unchanged and never notifies again, leaving it unloaded until a
+# reboot. Reload only, so no running daemon restarts.
+- name: Load the restart drop-in before anything restarts BeeGFS
+  ansible.builtin.meta: flush_handlers
+
 - name: Meta + storage running
   ansible.builtin.systemd:
     name: "{{ item }}"

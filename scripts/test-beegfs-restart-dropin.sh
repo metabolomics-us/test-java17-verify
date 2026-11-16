@@ -20,9 +20,17 @@ c = t["ansible.builtin.copy"]
 print("loop-meta" if "beegfs-meta" in t["loop"] and "beegfs-storage" in t["loop"] else "loop-bad")
 print("dest-ok" if c["dest"].startswith("/etc/systemd/system/{{ item }}.service.d/") and c["dest"].endswith(".conf") else "dest-bad")
 body = c["content"]
-for k in ("Restart=always", "RestartSec=10s", "StartLimitIntervalSec=0"):
-    print(("has " if k in body else "lacks ") + k)
-print("no-on-failure" if "on-failure" not in body.replace("# Managed", "") else "on-failure-present")
+# Parse the rendered drop-in as systemd does (sections matter: StartLimitIntervalSec
+# is a [Unit] key on systemd 252; in [Service] it would be ignored).
+import configparser
+cp = configparser.ConfigParser(interpolation=None, strict=False)
+cp.optionxform = str
+cp.read_string(body)
+for sec, k, v in (("Service", "Restart", "always"), ("Service", "RestartSec", "10s"), ("Unit", "StartLimitIntervalSec", "0")):
+    print(("has " if cp.get(sec, k, fallback=None) == v else "lacks ") + f"{k}={v}")
+print("no-on-failure" if cp.get("Service", "Restart", fallback="") != "on-failure" else "on-failure-present")
+i = tasks.index(t)
+print("flush-after-copy" if (tasks[i + 1].get("ansible.builtin.meta") or tasks[i + 1].get("meta")) == "flush_handlers" else "no-flush-after-copy")
 print("notify-reload" if t.get("notify") == "Reload systemd" else "notify-bad")
 print("no-restart-state" if "restarted" not in str(t) else "restarts-daemon")
 h = yaml.safe_load(open("ansible/roles/storage/handlers/main.yml"))
@@ -31,7 +39,7 @@ print("handler-reload-only" if r and r["ansible.builtin.systemd"] == {"daemon_re
 print("dirs" if any(x.get("name", "").startswith("Drop-in directories") for x in tasks) else "dirs-missing")
 PY
 )
-for k in loop-meta dest-ok "has Restart=always" "has RestartSec=10s" "has StartLimitIntervalSec=0" no-on-failure notify-reload no-restart-state handler-reload-only dirs; do
+for k in loop-meta dest-ok "has Restart=always" "has RestartSec=10s" "has StartLimitIntervalSec=0" no-on-failure notify-reload no-restart-state handler-reload-only dirs flush-after-copy; do
   if printf '%s\n' "$out" | grep -qx "$k"; then ok "$k"; else bad "$k (got: $(echo "$out" | tr '\n' ' '))"; fi
 done
 if grep -q "10-restart-always.conf" docs/runbooks/operations.md && grep -q "2026-11-14" docs/runbooks/operations.md; then ok "runbook documents the incident + drop-in"; else bad "runbook missing incident note"; fi
