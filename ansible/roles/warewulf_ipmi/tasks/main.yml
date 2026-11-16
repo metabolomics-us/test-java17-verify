@@ -82,7 +82,7 @@
   ansible.builtin.set_fact:
     bmc_ww_unregistered: >-
       {{ bmc_ww_nodes.results
-         | rejectattr('stdout', 'search', '(?m)^kvm-node-[0-9]+\\s')
+         | rejectattr('stdout', 'search', '(?m)^kvm-node-[0-9]+\s')
          | map(attribute='item') | list }}
   no_log: true
 
