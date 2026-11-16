@@ -74,15 +74,20 @@ vault_woodpecker_oidc_client_id: CHANGE_ME
 vault_woodpecker_oidc_client_secret: CHANGE_ME
 vault_woodpecker_oauth2_cookie_secret: CHANGE_ME
 
-# BMC admin password. Lives in its OWN whole-file-encrypted file,
+# BMC admin passwords. Live in their OWN whole-file-encrypted file,
 # group_vars/all/vault_bmc.yml (not in vault.yml), so it can be created and
 # rotated without decrypting the rest:
 #   ansible-vault create group_vars/all/vault_bmc.yml
 # with exactly this content (see docs/runbooks/bmc-access.md):
-#   vault_bmc_admin_password: "<16 alphanumeric characters>"   # openssl rand -hex 8
+#   vault_bmc_admin_password: "<16 alphanumeric characters>"    # head + storage, in-band only
+#   vault_bmc_compute_password: "<16 alphanumeric characters>"  # compute BMCs, via Warewulf
+# They MUST differ: the compute one is served over unauthenticated HTTP to every
+# compute node by Warewulf (secure: false); the admin one never leaves the head.
+# Generate each with: openssl rand -hex 8
 # 16 ALPHANUMERIC characters: the Supermicro X9 BMC (kvm-node-9) rejects longer
 # ones, and `ipmitool user test <id> 16` only checks the first 16. roles/bmc and
 # roles/warewulf_ipmi assert the shape and refuse to converge otherwise.
 # Recoverable like the rest: roles/bmc deploys it to /etc/fiehnlab/bmc-admin
 # (root:root 0600) on the head.
 # vault_bmc_admin_password: "CHANGE-ME-16-alnum"
+# vault_bmc_compute_password: "CHANGE-ME-16-alnum"

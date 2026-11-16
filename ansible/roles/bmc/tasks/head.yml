@@ -1,9 +1,13 @@
 ---
 # Head only: the credential file for the power scripts and the VLAN-40 leg.
 
-# Sourced (not executed) by bootstrap/power-compute.sh and scripts/ipmi-power.sh
-# when IPMI_USER / IPMI_PASSWORD are unset. The password is alphanumeric
-# (asserted in main.yml), so single quotes are all the quoting it needs.
+# Read (parsed, never executed) by bootstrap/power-compute.sh and
+# scripts/ipmi-power.sh when IPMI_USER / IPMI_PASSWORD are unset. Those scripts
+# talk to the COMPUTE BMCs, so IPMI_USER/IPMI_PASSWORD carry the compute
+# credentials (bmc_compute_password). IPMI_ADMIN_PASSWORD is the head/storage
+# admin password for the Supermicro hosts' own BMCs; no script reads it today,
+# it is here so an operator on the head has it. Both are alphanumeric (asserted),
+# so single quotes are all the quoting they need.
 - name: Credential directory
   ansible.builtin.file:
     path: "{{ bmc_credential_file | dirname }}"
@@ -16,7 +20,8 @@
   ansible.builtin.copy:
     content: |
       IPMI_USER='{{ bmc_admin_user }}'
-      IPMI_PASSWORD='{{ bmc_admin_password }}'
+      IPMI_PASSWORD='{{ bmc_compute_password }}'
+      IPMI_ADMIN_PASSWORD='{{ bmc_admin_password }}'
     dest: "{{ bmc_credential_file }}"
     owner: root
     group: root

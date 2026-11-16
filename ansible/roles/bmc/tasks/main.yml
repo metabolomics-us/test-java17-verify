@@ -7,18 +7,23 @@
 # SECRET HANDLING. ipmitool's in-band `user set password` / `user test` take the
 # password ONLY as an argument (there is no -E/stdin form as with -I lanplus),
 # so it is briefly visible in the process list to local users for the
-# milliseconds ipmitool runs. Accepted trade-off on hosts with only admin
-# shell users; every task that carries it is no_log, and Ansible passes argv
-# (no shell), so it never lands in a shell history either.
+# milliseconds ipmitool runs. ACCEPTED RISK, not a non-issue: the head has
+# non-admin local users and /proc is not mounted with hidepid, so any of them
+# could read it in that window. Follow-up: mount /proc hidepid=2 (see
+# docs/runbooks/bmc-access.md). Every task that carries it is no_log, and
+# Ansible passes argv (no shell), so it never lands in a shell history.
 - name: BMC admin password has the shape the Supermicro BMCs accept
   ansible.builtin.assert:
     that:
       - bmc_admin_password is string
       - bmc_admin_password | length == 16
       - bmc_admin_password is match('^[A-Za-z0-9]{16}$')
+      - bmc_compute_password is string
+      - bmc_compute_password is match('^[A-Za-z0-9]{16}$')
+      - bmc_compute_password != bmc_admin_password
     fail_msg: >-
-      bmc_admin_password must be exactly 16 alphanumeric characters (X9 BMC
-      limit). Create group_vars/all/vault_bmc.yml, see vault.yml.example.
+      bmc_admin_password and bmc_compute_password must each be exactly 16
+      alphanumeric characters (X9 BMC limit) and differ. Create group_vars/all/vault_bmc.yml, see vault.yml.example.
     quiet: true
   no_log: true
 
