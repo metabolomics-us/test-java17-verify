@@ -68,4 +68,11 @@ case "$o" in *"-U envuser"*) ok "ipmi-power.sh: env wins over file" ;; *) bad "i
 # The password must never be echoed.
 case "$o$(env -u IPMI_USER -u IPMI_PASSWORD BMC_CREDENTIAL_FILE="$tmp/cred" DRY_RUN=1 bash scripts/ipmi-power.sh status 1 2>&1)" in *filepw*|*envpw*|*adminpw*) bad "a script echoed the password" ;; *) ok "scripts never echo the password" ;; esac
 
+# In a YAML block scalar there is no YAML unescaping, so '\\s' reaches the regex
+# as a literal backslash: measured on the head, it marked every node unregistered.
+if grep -n "\\\\\\\\s'" ansible/roles/warewulf_ipmi/tasks/main.yml ansible/roles/bmc/tasks/*.yml; then
+  bad "double-escaped \\s in a role regex"
+else
+  ok "no double-escaped \\s in the role regexes"
+fi
 [ $fail -eq 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
