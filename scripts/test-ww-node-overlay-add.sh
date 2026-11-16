@@ -78,4 +78,10 @@ for r in flasheic denoise; do
   if grep -q 'wwctl node set --yes' "$f"; then echo "  FAIL: $r still calls wwctl node set directly"; fail=1; else echo "  ok: $r has no direct node set"; fi
 done
 
+# Malformed entries fail loudly instead of guessing (review of #241).
+printf 'nodes:\n  n1:\n    system overlay: foo\n  n2:\n' > "$TMP/odd.conf"
+add "$TMP/odd.conf" n1 bar >/dev/null; eq "scalar system overlay is refused" 1 "$?"
+eq "node with no keys gets just the overlay" "would run: wwctl node set --yes --system-overlays=bar n2" "$(add "$TMP/odd.conf" n2 bar | head -1)"
+add "$TMP/odd.conf" n2 a,b >/dev/null; eq "overlay name with a comma is refused" 2 "$?"
+
 if [ "$fail" -eq 0 ]; then echo "PASS"; else echo "FAILED"; exit 1; fi

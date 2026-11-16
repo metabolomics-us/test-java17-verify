@@ -26,6 +26,8 @@ set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: $0 NODE OVERLAY" >&2; exit 2; }
 NODE="$1" OVERLAY="$2"
 NODESCONF="${NODESCONF:-/etc/warewulf/nodes.conf}"
+# wwctl splits --system-overlays on commas, so a comma would smuggle in a second overlay.
+case "$OVERLAY" in *,*|"") echo "error: overlay name '$OVERLAY' is empty or has a comma" >&2; exit 2 ;; esac
 
 LIST="$(python3 - "$NODESCONF" "$NODE" "$OVERLAY" <<'PY'
 import sys, yaml
@@ -34,7 +36,11 @@ with open(path) as f:
     doc = yaml.safe_load(f)
 if not isinstance(doc, dict) or node not in (doc.get("nodes") or {}):
     sys.exit(f"error: node '{node}' not in {path}")
-cur = doc["nodes"][node].get("system overlay") or []
+entry = doc["nodes"][node] or {}
+cur = entry.get("system overlay") or []
+# Warewulf writes a list; anything else would make `in` a substring test.
+if not isinstance(cur, list) or not all(isinstance(x, str) for x in cur):
+    sys.exit(f"error: node '{node}' system overlay in {path} is not a list of names")
 print("PRESENT" if overlay in cur else ",".join(cur + [overlay]))
 PY
 )"
