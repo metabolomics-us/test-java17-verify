@@ -29,6 +29,15 @@ if git -C "$DIR" rev-parse --git-dir >/dev/null 2>&1 && \
   commit=$(git -C "$DIR" rev-parse HEAD)
   branch=$(git -C "$DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)
   epoch=$(git -C "$DIR" show -s --format=%ct HEAD 2>/dev/null || echo "")
+  # The stamp still owns the delivery facts when it exists. A tree can have history purely because an
+  # rsync handoff copied .git along -- measured on whiteale after a handoff, where `git rev-parse HEAD`
+  # succeeds and would otherwise report mode=git for a tree that arrived by rsync. "Which commit" and
+  # "how did it get here" are different questions; answer each from the source that actually knows.
+  if [ -f "$DIR/.cluster-rev" ]; then
+    mode=$(sed -n 's/^mode=//p' "$DIR/.cluster-rev" | head -1)
+    delivered=$(sed -n 's/^delivered=//p' "$DIR/.cluster-rev" | head -1)
+    source=$(sed -n 's/^source=//p' "$DIR/.cluster-rev" | head -1)
+  fi
 elif [ -f "$DIR/.cluster-rev" ]; then
   origin="stamp"
   commit=$(sed -n 's/^commit=//p' "$DIR/.cluster-rev" | head -1)
@@ -61,7 +70,7 @@ fi
 
 echo "commit=${commit:-unknown}"
 echo "branch=${branch:-unknown}"
-echo "mode=${mode:-$origin}"
+echo "mode=${mode:-unknown}"
 echo "delivered=${delivered:-unknown}"
 echo "source=${source:-unknown}"
 echo "age_days=$age_days"
