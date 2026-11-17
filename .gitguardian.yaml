@@ -1,6 +1,11 @@
-# GitGuardian (ggshield) config.
+# GitGuardian (ggshield) config -- INERT, kept only for anyone who runs ggshield locally.
+# Nothing in CI reads this file. As of 2026-11-17 no GitGuardian status context or check
+# run has ever appeared on this repo (only ci/woodpecker/*), ggshield is not installed,
+# and there are no git hooks, so this file enforces nothing here. The enforced secret gate
+# is .woodpecker/secrets.yml (betterleaks), a required status check -- see
+# docs/runbooks/secret-scanning.md, section "Leaving GitGuardian".
 # Anything whose path contains "test" (any case) is a test credential and is never flagged.
-# Mirrors the filepath exclusion in the GitGuardian dashboard.
+# (Unverified claim, inherited: "mirrors the filepath exclusion in the GitGuardian dashboard".)
 version: 2
 secret:
   ignored_paths:

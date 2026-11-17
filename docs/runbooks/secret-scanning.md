@@ -2,9 +2,11 @@
 
 The PR-time secret gate is **betterleaks**, run by the Woodpecker plugin
 `codeberg.org/woodpecker-plugins/betterleaks`. It replaces the GitGuardian
-(`ggshield`) scan; `.gitguardian.yaml` is still in the repo and the GitGuardian
-dashboard may still be watching the org, so until that is turned off the two
-scanners are independent and can disagree. See "Leaving GitGuardian" below.
+(`ggshield`) scan. `.gitguardian.yaml` is still in the repo but nothing here runs
+it: no GitGuardian status or check run has ever appeared on this repo, `ggshield`
+is not installed, and there are no git hooks. It is inert config, not a control,
+and betterleaks is therefore the only enforced secret gate -- see "Leaving
+GitGuardian" for what was measured and what still needs org-level confirmation.
 
 Two files matter:
 
@@ -196,11 +198,37 @@ workflow log on any PR.
   block"). The residual ways a secret still reaches `main` are the two human ones
   -- an admin merge with `--admin`, and a PR that adds its own
   `.betterleaksignore` line -- plus anything already in history.
-* Admins can bypass it. Both rulesets on `main` list `OrganizationAdmin` and
-  `RepositoryRole` as bypass actors, and `current_user_can_bypass` reads
-  `pull_requests_only`, so `gh pr merge --admin` skips the scan. That policy is
-  pre-existing and was left as found; tightening it is a deliberate decision, not
-  a side effect (commands in the section below).
+* Nobody can bypass it, as of 2026-11-17 14:05. Both rulesets on `main` used to
+  list `OrganizationAdmin` and `RepositoryRole` with `bypass_mode:
+  pull_request`, so `gh pr merge --admin` skipped the scan. Both now read
+  `bypass_actors: []` and `current_user_can_bypass: never`, which means a red
+  `ci/woodpecker/pr/secrets` stops the merge for every account including an org
+  admin. `bypass_mode: pull_request` meant the old bypass applied to PR merges
+  only -- direct pushes to `main` were already refused -- so removing it changed
+  one thing: an admin could no longer merge around a failing check.
+  `required_approving_review_count` is `0`, so no review is demanded in its
+  place, and the `copilot_code_review` rule is `review_on_push: true` (requests a
+  review, does not require a pass) with zero check runs on this repo, so it is
+  inert and cannot strand a PR.
+  The cost is real: **if Woodpecker is down, nothing merges**, and the only way
+  out is to re-add a bypass actor rather than to merge anyway. Restore with a
+  full-object `PUT` (there is no PATCH for rulesets, see the note below):
+
+  ```sh
+  gh api repos/metabolomics-us/fiehnlab-slurm-cluster/rulesets/23895854 > /tmp/rs.json
+  python3 - <<'PY'
+  import json
+  d = json.load(open('/tmp/rs.json'))
+  d['bypass_actors'] = [{"actor_type": "OrganizationAdmin", "bypass_mode": "pull_request"}]
+  json.dump({k: d[k] for k in ("name","target","enforcement","conditions","rules","bypass_actors")
+             if k in d}, open('/tmp/rs-restore.json','w'))
+  PY
+  gh api -X PUT repos/metabolomics-us/fiehnlab-slurm-cluster/rulesets/23895854 \
+    --input /tmp/rs-restore.json
+  ```
+
+  Ruleset 24010281 (`protect main`) was stripped the same way and is restored the
+  same way.
 * `WOODPECKER_DEFAULT_WORKFLOW_LABELS=cluster=hive` does **not** apply to this
   workflow, because it declares its own labels. If someone deletes that `labels:`
   block the workflow would ask for `cluster=hive`, no docker agent advertises
@@ -238,10 +266,13 @@ two real contexts, with no other change. So:
 
 * any rename or move of a file in `.woodpecker/` must come with the same edit to
   ruleset 23895854, in the same change;
-* `PATCH /repos/{o}/{r}/rulesets/{id}` returned 404 on this token while
-  `PUT` worked -- send the full object (`name`, `target`, `enforcement`,
-  `conditions`, `rules`, `bypass_actors`) built from a `GET` of the current
-  ruleset, changing only what you mean to change;
+* There is **no PATCH for rulesets**: `PATCH .../rulesets/23895854` 404s with
+  `documentation_url: .../rest` (a route-level 404, not a permissions error)
+  while `PUT` on the same id returns 200. Measured on 2026-11-17, and note that
+  `gh` does not expand `{placeholder}` in a path -- an unsubstituted `{id}` also
+  404s, which is easy to misread as a token or verb problem. Send the full object
+  (`name`, `target`, `enforcement`, `conditions`, `rules`, `bypass_actors`) built
+  from a `GET` of the current ruleset, changing only what you mean to change;
 * if the gate itself must be removed to unblock a merge, delete nothing: point
   `required_status_checks` at the contexts that actually exist.
 
@@ -259,6 +290,38 @@ ruleset (or add classic protection with `enforce_admins: true`, which is what wa
 trialled and then removed here in favour of one source of truth). Doing that
 means a Woodpecker outage stops all merges, so weigh it against the escape hatch
 of editing the ruleset instead.
+
+### Verified on `main` itself (push leg, 2026-11-17)
+
+The PR leg proved out on other people's branches before it proved out on `main`,
+which is the one that matters: pipeline **195** (`event=push`, `ref=refs/heads/main`, the
+merge commit of #262) finished `success` with **both** workflows present --
+`gates` on agent 11880 and `secrets` on agent **11559**, the docker backend. So
+the trigger pair (`event: pull_request, manual` / `event: push, branch: main`),
+the digest-pinned images, and the auto-loaded baseline all work on `main`, not
+only on a PR ref.
+
+Two branches that predated the file move were synced to `main` the same day
+(#245, #156). #156 went green on both contexts after its `ansible/site.yml`
+conflict was resolved by keeping both sides of an additive conflict (main's
+`docker` and the branch's `chemlake_mcp`, both before `nginx`). #245 reports both
+contexts and `secrets` passes, but its `gates` fails -- and that failure is
+**pre-existing, not from the sync**: its pre-sync pipeline 147 was already red,
+and `main` was green at the same moment. Do not read #245's red as the gate
+malfunctioning.
+
+### Headless log retrieval does not work
+
+Pipeline and workflow metadata come back as JSON, but **step logs do not**: every
+log route variant tried (`/api/repos/34/pipelines/196/logs/...`, slug and numeric
+repo, `?access_token=` and `Authorization: Bearer`) returns the SPA's
+`index.html` with HTTP 200, i.e. the reverse proxy falls through to the frontend
+instead of the API. `woodpecker-cli` is not installed here, and `ssh
+ci.metabolomics.us` fails host-key verification (do not auto-accept it; verify
+the fingerprint out of band). So when a gate fails, this repo currently gives you
+the *status* of every step headlessly and the *reason* only in a browser. Wiring
+up a working log path (known-host entry plus a documented CLI call, or a log
+endpoint that does not fall through) is open work.
 
 ## Proof the gate is live (controls, 2026-11-17)
 
@@ -289,12 +352,34 @@ Two consequences worth internalising:
   in `.betterleaksignore` stops matching and the gate goes red -- the safe
   direction, but expect it and re-derive the file rather than deleting it.
 
-## Leaving GitGuardian
+## Leaving GitGuardian (what is and is not true, 2026-11-17)
 
-`.gitguardian.yaml` (v2 config, path exclusions mirrored from the dashboard) is
-kept for the moment. Before deleting it, confirm what the dashboard actually
-covers -- org-wide push protection versus per-repo PR scans -- because push
-protection is a control this repo does not reproduce: betterleaks runs as a CI
-step after the push, so a secret does reach GitHub before being flagged. If the
-dashboard provides pre-receive blocking, that capability is lost when it is
-disabled and has no equivalent here.
+I earlier justified keeping `.gitguardian.yaml` on the grounds that it preserved
+GitGuardian *push protection*, which CI cannot reproduce. That justification was
+inferred, not checked, and it does not survive checking. Measured here:
+
+* no GitGuardian status context or check run on **any** of the last 100 commits.
+  The only contexts that have ever appeared are `ci/woodpecker/*` (45
+  `pr/woodpecker`, 27 `push/woodpecker`, plus the new `gates`/`secrets`).
+* `ggshield` is not installed on this machine, and the repo has no git hooks
+  (`core.hooksPath` unset, only `.sample` files in the common dir), so nothing
+  here runs it locally either.
+* The org has no repository matching `forward|auth|oauth`, and nothing in
+  `.woodpecker/` references GitGuardian.
+
+So there is **no evidence of any GitGuardian control on this repo, server-side or
+local**. `.gitguardian.yaml` is inert configuration: a v2 exclusion list whose
+comment claims the paths are "mirrored from the GitGuardian dashboard", a
+dashboard nobody here has confirmed exists. Its `**/*[Tt][Ee][Ss][Tt]*` glob is
+also strictly weaker than the betterleaks baseline, which fingerprints individual
+verified non-credentials instead of excluding every path containing "test".
+
+The file is kept anyway, deliberately, because deleting it cannot strengthen
+anything and might break a teammate's local `ggshield` run -- but it must not be
+read as a control, and a header saying so now sits at the top of it. **The only
+enforced secret control on this repo is the betterleaks required check**, which
+runs after the push lands on GitHub and blocks the merge, never the push.
+
+Before anyone re-enables GitGuardian (or trusts it), confirm in the org's Settings
+→ GitHub Apps and the GitGuardian dashboard whether it is installed at all. That
+check needs org-level access this session does not have.
