@@ -33,6 +33,66 @@ whole-lab token, and it is **never** committed or echoed.
 > confirm it is still there before planning a build; if it is gone, the branch
 > must be reconstructed against the pinned version before forward-auth can be
 > switched on at all.
+>
+> **Checked 2026-11-17: it is gone.** See "Is the fork recoverable?" below. The
+> rest of this runbook stays valid as the specification for that reconstruction.
+
+## Is the fork recoverable? No (checked 2026-11-17)
+
+The question the context block above left open -- "confirm it is still there
+before planning a build" -- has now been answered, and the answer is no:
+
+* `ssh whiteale.fiehnlab.ucdavis.edu` (the `woodpecker-ci` host in `~/.ssh/config`,
+  128.120.143.172) reaches the box, and
+  `/home/wohlgemuth/IdeaProjects/woodpecker-forward-auth` **does not exist**.
+* No remnant elsewhere on that host: `find / -maxdepth 5 -name "*forward-auth*"`
+  (excluding `/proc`, `/sys`) returns nothing, and there is no
+  `~/woodpecker*`, `/opt/woodpecker*` or `/usr/local/src/woodpecker*` checkout.
+* No repository either: nothing in the org, and no fork of Woodpecker under the
+  owning user. There is nothing to re-clone or to `git fetch` a branch from.
+* Upstream still cannot substitute for it. Re-checked on `woodpecker-ci/woodpecker`
+  `@main` today: `server/forge/github/github.go` fetches (HTTP 200) with zero
+  occurrences of "forward", and `docker-compose.example` has zero -- consistent
+  with the `v3.20.1` check recorded above. An upgrade will not deliver this.
+* What runs in production is the stock build: `woodpecker-server.service` is
+  `active` and its `ExecStart` is
+  `/usr/bin/apptainer --silent run --containall --no-home
+  /var/lib/woodpecker/images/woodpecker-server-0f31560e29d6.sif` -- the pinned
+  official `v3.20.1` image as an SIF. So the server has never had the option, and
+  `woodpecker_forward_auth` still defaults to `false` and is unset in
+  `group_vars`.
+
+So "enable forward-auth" decomposes into: re-implement the patch against the
+pinned version, build an SIF from it, and only then follow the steps below.
+That is a Go change to the component that decides who may act as whom, and it
+wants its own review -- it is not a runbook edit, and it should not be attempted
+as a side effect of something else.
+
+## The boundary itself is enforced (and why it looks like it is not)
+
+The nginx side is deployed and working, and a probe of it is misleading enough to
+be worth writing down. An anonymous `GET https://ci.metabolomics.us/` returns
+**HTTP 200 with an HTML body**, which at a glance looks like an unauthenticated
+CI UI. It is not:
+
+* the body is oauth2-proxy's sign-in page -- `<title>Sign In</title>`,
+  "Sign in with OpenID Connect", the OAuth2 Proxy logo, 8.5 kB, and **zero**
+  references to the Woodpecker SPA bundle;
+* the cause is `error_page 401 = /oauth2/sign_in` inside `location /`: the bare
+  `=` means the status comes from whatever the handler for `/oauth2/sign_in`
+  returns, and that page returns 200. The internal redirect happened; only the
+  code differs from what one expects;
+* the deployed `nginx -T` for `server_name ci.metabolomics.us` matches the repo:
+  `location /` carries `auth_request /oauth2/auth`, `auth_request_set $email`,
+  and `proxy_set_header X-Auth-Request-Email $email`, while `/api/` and
+  `/proto.` are deliberately left unauthenticated for webhooks and agents;
+* the API is closed: anonymous `/api/repos` and `/api/user` both return 401
+  `User not authorized`, so the server is not in open-access mode and nothing
+  behind that sign-in page is reachable.
+
+Judged on responses alone, `200 + HTML` was the wrong signal to trust here; the
+body and `/api/*` are the signal. Worth re-checking this way if the CI UI ever
+seems "open".
 
 ## Why a scoped token (not the personal one)
 
