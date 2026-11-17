@@ -6,7 +6,7 @@ this goes wrong:
 | what | where | note |
 | --- | --- | --- |
 | `woodpecker_version` | `ansible/roles/woodpecker/defaults/main.yml` | downloads `woodpecker-server_linux_amd64.tar.gz`, but only when `woodpecker_runtime: native` (`tasks/main.yml`); with the apptainer default it is the version the option fixture is named after |
-| `woodpecker_agent_version` | same file | downloads `woodpecker-agent_linux_amd64.tar.gz` in `tasks/dispatcher.yml`, which is what the Slurm dispatcher sbatches one-shot agents with; **must equal** `woodpecker_version` — agent and server speak gRPC and upstream does not support a gap |
+| `woodpecker_agent_version` | same file | downloads `woodpecker-agent_linux_amd64.tar.gz` in `tasks/dispatcher.yml`, which is what the Slurm dispatcher sbatches one-shot agents with; **gated equal** to `woodpecker_version` because drift there is silent — the wire tolerates a gap inside one gRPC proto version, see "Why the agent can lag the server" |
 | `woodpecker_server_image`, `woodpecker_agent_image` | same file | official OCI images, pinned by **index digest**, tags in the comment above each for humans |
 | `woodpecker_slurm_version` | same file | the `metabolomics-us/woodpecker-slurm` commit cloned to `{{ woodpecker_ci_dir }}/runner` on the head (`tasks/dispatcher.yml`), i.e. the code that turns CI requests into `sbatch` agents — separate repo, its own release cycle, do not move it in the same breath unless the agent contract changed |
 
@@ -104,16 +104,89 @@ ansible-playbook site.yml --limit head --tags woodpecker
 Check, in this order, because each one is a different failure mode:
 
 1. `systemctl status woodpecker-server` up, and the logs free of "unknown
-   flag"/"unknown environment variable" and of migration errors.
+   flag"/"unknown environment variable" and of migration errors. The version
+   banner is the check (`starting Woodpecker server with version '3.20.1'`).
 2. Agents connected: the UI's agent list shows the expected agents with the
-   hostnames you expect (the `WOODPECKER_HOSTNAME` change lands here).
+   hostnames you expect (the `WOODPECKER_HOSTNAME` change lands here). If the
+   UI is unreachable, the same list is `select name, backend, version,
+   custom_labels, to_timestamp(last_contact), to_timestamp(last_work)
+   from agents order by last_contact desc` on the `woodpecker` database — that
+   is what the UI reads. An agent's banner is `next-<commit>`, not the tag:
+   `next-3f1bb0bd0d` **is** 3.20.1 (`v3.20.1` = commit `3f1bb0bd0db2`), so
+   compare the commit, never the word "next".
 3. One **unlabelled** pipeline runs, and one pipeline with
    `labels: {backend: docker}` runs on the local Docker agent — this is the
    scheduling behaviour measured on 3.18.1 and it has to be re-measured, not
    assumed, after a minor bump.
 4. A hive job still gets `cluster=hive` and completes on the partition.
-5. Old pipeline logs still open in the UI (`woodpecker_log_store: file` serves
-   from the file store only).
+5. Old pipeline logs still open in the UI. Only where the role default
+   (`file`) applies: the head overrides it with
+   `woodpecker_log_store: database` (`ansible/group_vars/head.yml:35`, because
+   the file store has no retention knob), so on the head history stays readable
+   across an upgrade and this check is about the *other* hosts.
+
+## Deployed on the head: 2026-11-16 22:57:35 PST
+
+`ansible-playbook site.yml --limit head --tags woodpecker` → `ok=23
+changed=7 unreachable=0 failed=0`; handlers restarted `woodpecker-server`,
+`oauth2-proxy-ci` and `woodpecker-agent`. Measured afterwards:
+
+* Unit and image: `woodpecker-server-0f31560e29d6.sif` in the unit; log line
+  `starting Woodpecker server with version '3.20.1'`; no unknown-flag and no
+  migration errors. The only errors in the window were
+  `queue.Done: cannot ack workflow` lines, which appear **before** the restart
+  as well (22:47 vs 22:57) and so are pre-existing, not bump fallout.
+* Agents (queried from the `agents` table): the local Docker agent registered
+  as `kvm-node-12-ci-agent`, backend `docker`, version `next-3f1bb0bd0d`,
+  labels `{"backend":"docker"}` — the `WOODPECKER_HOSTNAME` and
+  `WOODPECKER_AGENT_LABELS` corrections both landed — and its `last_work` moved
+  past the restart, so it executed work on 3.20.1. Six one-shot hive agents
+  registered in the same window with labels `cluster=hive` /
+  `cluster=hive-heavy`.
+* Pipelines started after the restart: 2 success (8 and 12 minutes), 4 still
+  running, no failed steps.
+* Still open from this checklist: check 3's labelled half — a workflow with
+  `labels: {backend: docker}` seen running on the local agent specifically —
+  and the final status of the four pipelines that were in flight. Re-check
+  with the `pipelines` query above rather than trusting this note.
+* Version skew measured, not assumed: the hive agents run the beegfs binary
+  `sha256:303bd91d1fc2…`, which is the official **3.18.1** agent (3.20.1 is
+  `sha256:3df4f4cd21f1…`), and they stayed connected — see "Why the agent can
+  lag the server". `scripts/fetch-agent.sh` in
+  `metabolomics-us/woodpecker-slurm` still defaults its version argument to
+  3.18.1.
+
+Pre-migration dump: `pg_dump --format=custom` of the live server to
+`/root/backups/woodpecker-pre-3.20.1-20261117T063024Z.dump` — 9.9 GB, 156 TOC
+entries including `log_entries` (71,752,097 rows live at dump time). Two copies:
+`/root/backups/` on the head (fast restore) and `~/backups/woodpecker/` on the
+workstation (off-host), the latter verified with `pg_restore --list`.
+
+Getting `main` onto the head without credentials: the deploy checkout has no
+GitHub credential helper, so `git fetch` over https fails with "could not read
+Username". Bundle it instead:
+
+```
+git bundle create /tmp/main.bundle origin/main
+scp /tmp/main.bundle whiteale:~/
+ssh whiteale 'sudo -H git -C /root/cluster fetch ~/main.bundle main:main && sudo -H git -C /root/cluster checkout main'
+```
+
+## Why the agent can lag the server
+
+`cmd/agent/core/agent.go:147-157` makes the **agent** refuse to connect when the
+server's reported gRPC version differs from `agent_rpc.ClientGrpcVersion`, and
+that constant is `proto.Version` (`rpc/proto/version.go`), which is **16 at both
+`v3.18.1` and `v3.20.1`** — so a gap inside one proto version is tolerated on
+the wire, which the 3.18.1 hive agents above demonstrated against a 3.20.1
+server. `woodpecker_agent_version` is still gated equal to `woodpecker_version`
+because it is what the dispatcher downloads for *new* one-shot agents, and drift
+there is invisible until a proto version changes. Move the fetched binary
+deliberately rather than letting it drift:
+
+```
+scripts/fetch-agent.sh clusters/hive.env 3.20.1   # prints the sha256; expect 3df4f4cd21f1…
+```
 
 ## What this bump did (3.18.1 → 3.20.1, 2026-11-17)
 

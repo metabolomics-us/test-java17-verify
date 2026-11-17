@@ -127,8 +127,13 @@ woodpecker_ci_dir: /home/wohlgemuth/woodpecker
 # clone's clusters/whiteale.env.
 woodpecker_ci_secrets_dir: /home/wohlgemuth/.woodpecker-ci
 woodpecker_agent_version: "3.20.1"
-# The agent speaks gRPC to the server and must move with it; the version check in
-# scripts/test-woodpecker-env-options.sh fails if these two drift apart.
+# Kept equal to woodpecker_version by the check in
+# scripts/test-woodpecker-env-options.sh. The wire would tolerate a gap inside
+# one gRPC proto version (rpc/proto/version.go is Version = 16 at both v3.18.1
+# and v3.20.1, and the 3.18.1 hive agents stayed connected to a 3.20.1 server),
+# but this value is what the dispatcher downloads for new one-shot agents, so
+# drift here is invisible until a proto version changes and a whole pool stops
+# scheduling. Move it with the server.
 # The woodpecker-slurm commit the head runs. PINNED, not `main`: agent pool
 # size, CPUs, memory, walltime and the concurrency cap moved into that
 # repo's clusters/whiteale.env, so a floating ref would let a fleet-sizing
