@@ -94,6 +94,95 @@ Judged on responses alone, `200 + HTML` was the wrong signal to trust here; the
 body and `/api/*` are the signal. Worth re-checking this way if the CI UI ever
 seems "open".
 
+## What re-implementing the patch means (measured against the v3.20.1 tree)
+
+The pinned version's source was unpacked from
+`codeload.github.com/woodpecker-ci/woodpecker/tar.gz/refs/tags/v3.20.1` (14,748,181
+bytes, module `go.woodpecker-ci.org/woodpecker/v3`) and read through. Everything
+below is a file:line in that tree, not a sketch.
+
+**Toolchain, first, because it bites.** `go.mod` declares `go 1.27.0`. The control
+Mac had go1.25.0 and whiteale has go1.26.7 with `GOTOOLCHAIN=local`, which refuses
+the build outright. `GOTOOLCHAIN=auto` resolves it: it fetched and ran
+`go version go1.27.0 darwin/arm64`, and `go mod download all` completed with
+`exit=0`. whiteale reaches `proxy.golang.org` (HTTP 200), so building there works
+the same way -- but the unit/`env` there must not keep `GOTOOLCHAIN=local`.
+
+**Where a request becomes a user.** One global middleware, wired at
+`server/router/router.go:51` (`e.Use(session.SetUser())`), implemented at
+`server/router/middleware/session/user.go:42-75`. It parses a JWT
+(`token.UserToken` or `token.SessToken`), on success does `c.Set("user", user)`,
+applies CSRF only when `t.Type == token.SessToken`, and on failure simply calls
+`c.Next()` with no user -- the 401 comes later from `MustUser()`/`MustAdmin()`
+(same file, from line 77). So the forward-auth hook is a fallback in exactly this
+place: after the token path failed, if enabled and the trusted header is present,
+resolve or provision the user and `c.Set("user", u)`.
+
+**The three other sites.**
+
+* `server/api/login.go:123-193` is the normal provisioning path (forge OAuth in,
+  `GetUserByRemoteID` / `GetUserByLogin` out). Header auth needs the equivalent
+  keyed on the asserted email, including an explicit decision about
+  `model.User.Admin` -- it must not inherit "someone who logged in before".
+* `server/forge/github/github.go:149-177` reads `user.RefreshToken` to mint the
+  per-user forge token used for cloning. A header-authenticated user has no OAuth
+  grant, which is precisely the hole
+  `WOODPECKER_FORWARD_AUTH_FORGE_TOKEN` fills: one shared scoped token acting for
+  everyone. That is also why the scoping rules further down are not optional.
+* `cmd/server/flags.go` (706 lines) is where the three option names belong; note
+  this repo's `scripts/test-woodpecker-env-options.sh` asserts their *absence*
+  against the captured stock fixture, so that fixture has to be regenerated from
+  the fork, not deleted.
+
+**Invariants the patch has to hold, each of them testable:**
+
+1. **Fail closed at startup.** `WOODPECKER_FORWARD_AUTH=true` with an empty header
+   name, or enabled without a way to trust it, must refuse to start -- never
+   "accept any header value". (This is the same fail-closed reasoning as the
+   secret gate's missing-ignore-file rule.)
+2. **The header must be unforgeable.** Verified for this deployment: the server
+   listens only on `127.0.0.1:8000` (`ss -ltnp`), nginx is the only way in, and
+   `location /` sets `proxy_set_header X-Auth-Request-Email $email`, which
+   *overwrites* whatever the client sent. Do not assume that survives a host
+   migration -- re-check `ss -ltnp` before enabling, and prefer an additional
+   shared-secret header so a misconfigured proxy cannot silently become an
+   authentication oracle. Measured on the same host while checking: there is a
+   *second* listener on port 8000, `192.168.5.31:8000`, answering
+   `Server: SimpleHTTP/0.6 Python/3.9.25` with a 367-byte directory listing -- not
+   Woodpecker, but LAN-reachable and worth closing on its own merits.
+3. **The asserted identity has to be a verified one.** `X-Auth-Request-Email` is
+   only as trustworthy as oauth2-proxy's upstream claim; if Cognito can hand back
+   an unverified address, header auth becomes account takeover. Bind to the
+   verified-email claim explicitly.
+4. **No silent admin, and no silent account.** Unknown email → refuse, or create
+   a non-admin; never both implicitly.
+5. **CSRF posture stays distinct.** The existing check fires on `SessToken` only.
+   Header-authenticated browser requests carry no session token, so they need
+   their own thinking rather than falling into the unauthenticated-API branch.
+6. **Machine routes untouched.** `/proto.` (agents) and `/api/` (webhooks, token
+   API) are deliberately outside `auth_request`, and agent RPC authenticates
+   separately; the patch must not change any of that, and the anonymous API
+   behaviour recorded above is the regression baseline.
+
+**Build and deploy shape.** whiteale has apptainer 1.5.4-1.el9 and the unit is
+`ExecStart=/usr/bin/apptainer --silent run --containall --no-home --env-file
+/etc/woodpecker/server.env --bind /var/lib/woodpecker
+/var/lib/woodpecker/images/woodpecker-server-0f31560e29d6.sif`. A candidate is
+therefore a *new* SIF file plus a one-line unit edit, and rollback is putting the
+filename back -- keep the stock `0f31560e29d6` image in place as the fallback
+rather than overwriting it.
+
+**Test plan, no mocks.** Drive the real gin router over `httptest` with the real
+store (`server/store/datastore` on sqlite, as the project's own tests do):
+header absent → 401; enabled-but-blank-config → startup error; header present with
+the feature off → 401; on with a valid asserted email → the right user, and
+`/api/user` reports them; unknown email → no account and no admin; a normal
+session-token login still gets CSRF enforced; an agent RPC and a webhook still
+work with no header at all.
+
+**Status: the patch itself is not written.** What exists here is the confirmed
+absence of the old source, the boundary that does work today, and this map.
+
 ## Why a scoped token (not the personal one)
 
 The shared token is effectively a service account: anyone who can authenticate
