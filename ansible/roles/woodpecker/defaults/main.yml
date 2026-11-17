@@ -7,7 +7,13 @@
 # builds (woodpecker_local_agent); the big builds scale out to hive, whose
 # dispatcher runs independently from the woodpecker-slurm clone and needs
 # nothing from this role.
-woodpecker_version: "3.18.1"
+# 3.20.1, not 3.20.0: 3.20.0 shipped an unintended breaking change (upstream
+# #7398, an envsubst dependency bump) and its own release notes say to use
+# 3.20.1. Every option this role writes still exists in the pinned build --
+# scripts/test-woodpecker-env-options.sh checks the env templates against
+# scripts/fixtures/woodpecker-options-3.20.1.json, captured from upstream source,
+# and that fixture shows no option removed or renamed between 3.18.1 and 3.20.1.
+woodpecker_version: "3.20.1"
 woodpecker_host: "https://ci.metabolomics.us"
 #
 # Both are loopback: nginx is the only way in. The matching vhost lives in
@@ -34,6 +40,9 @@ woodpecker_repo_owners:
 # is scheduled on the Docker agent on the head (filter backend=docker), while
 # an unlabelled workflow gets cluster=hive, which only the hive Slurm agents
 # advertise, so the Docker agent never steals the hive dispatcher's work.
+# That was measured on 3.18.1; 3.20.1 renames no option (fixture evidence), but
+# scheduling is behaviour, not an option name, so re-run one labelled and one
+# unlabelled pipeline after the first 3.20.1 converge before trusting it.
 woodpecker_default_workflow_labels:
   - cluster=hive
 woodpecker_data_dir: /var/lib/woodpecker
@@ -117,7 +126,9 @@ woodpecker_ci_dir: /home/wohlgemuth/woodpecker
 # passes on only what the agent needs. Must match WPCI_SECRETS_DIR in the
 # clone's clusters/whiteale.env.
 woodpecker_ci_secrets_dir: /home/wohlgemuth/.woodpecker-ci
-woodpecker_agent_version: "3.18.1"
+woodpecker_agent_version: "3.20.1"
+# The agent speaks gRPC to the server and must move with it; the version check in
+# scripts/test-woodpecker-env-options.sh fails if these two drift apart.
 # The woodpecker-slurm commit the head runs. PINNED, not `main`: agent pool
 # size, CPUs, memory, walltime and the concurrency cap moved into that
 # repo's clusters/whiteale.env, so a floating ref would let a fleet-sizing
@@ -211,11 +222,14 @@ woodpecker_pipeline_default_timeout: 120
 # "native" keeps the old release-binary install for a host without Apptainer.
 woodpecker_runtime: apptainer
 woodpecker_images_dir: "{{ woodpecker_data_dir }}/images"
-# Pinned by index digest; the tag is only for humans. Bump deliberately.
-#   docker.io/woodpeckerci/woodpecker-server:v3.18.1
-woodpecker_server_image: "docker.io/woodpeckerci/woodpecker-server@sha256:58dafbe56bb3529d78b48ee8d56a1f4b0886748763fd04ac23c01cc06c3dd24e"
-#   docker.io/woodpeckerci/woodpecker-agent:v3.18.1
-woodpecker_agent_image: "docker.io/woodpeckerci/woodpecker-agent@sha256:73ee7cc63161b40bfefa4a26eae45c518a09124ab34f7e3c5e781df85e1ba4ac"
+# Pinned by index digest; the tag is only for humans. Bump deliberately, and check
+# the new image's config for the entrypoint the unit templates assume
+# (/bin/woodpecker-server, /bin/woodpecker-agent -- read from the amd64 image config
+# of the v3.20.1 index digests below, created 2026-10-29T19:38:42Z).
+#   docker.io/woodpeckerci/woodpecker-server:v3.20.1
+woodpecker_server_image: "docker.io/woodpeckerci/woodpecker-server@sha256:0f31560e29d67ec4a06d6eeee4bac38d2a2697a6a741b8a0db3998180f3a3517"
+#   docker.io/woodpeckerci/woodpecker-agent:v3.20.1
+woodpecker_agent_image: "docker.io/woodpeckerci/woodpecker-agent@sha256:a7d7299a13add0b3936fa0ac9ed23507fe283a7fc7d9596c4289d7e8206541eb"
 #   quay.io/oauth2-proxy/oauth2-proxy:v7.6.0
 woodpecker_oauth2_proxy_image: "quay.io/oauth2-proxy/oauth2-proxy@sha256:dcb6ff8dd21bf3058f6a22c6fa385fa5b897a9cd3914c88a2cc2bb0a85f8065d"
 
@@ -244,8 +258,8 @@ woodpecker_database_datasource: "{{ woodpecker_data_dir }}/woodpecker.sqlite?_jo
 woodpecker_database_max_connections: 20
 woodpecker_database_idle_connections: 4
 
-# Labels the local Docker agent advertises (FILTER_LABELS), e.g. ["backend=docker"].
-# Empty = it takes only work with no label requirement.
+# Labels the local Docker agent advertises (WOODPECKER_AGENT_LABELS), e.g.
+# ["backend=docker"]. Empty = it takes only work with no label requirement.
 woodpecker_local_agent_labels: []
 
 # false = install and configure everything but do NOT enable or start the

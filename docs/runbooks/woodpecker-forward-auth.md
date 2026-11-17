@@ -9,14 +9,23 @@ whole-lab token, and it is **never** committed or echoed.
 > Context: forward-auth is a **fork** feature. `WOODPECKER_FORWARD_AUTH`,
 > `WOODPECKER_FORWARD_AUTH_HEADER` and `WOODPECKER_FORWARD_AUTH_FORGE_TOKEN` are
 > not upstream options. Checked against the pinned build: `cmd/server/flags.go`
-> at tag `v3.18.1` — the version `woodpecker_version` pins — lists the server's
+> at tag `v3.20.1` — the version `woodpecker_version` pins — lists the server's
 > auth flags as `forge-oauth-client`, `forge-oauth-secret`, `forge-oauth-host`,
 > `session-expires`, `authenticate-public-repos` and `prometheus-auth-token`, and
-> the word "forward" does not appear in that file. And the build in use is the
-> official image: `woodpecker_server_image` pins digest `58dafbe56bb3…`, whose
-> amd64 image config has entrypoint `/bin/woodpecker-server`. The nginx vhost
-> already sets `X-Auth-Request-Email` from oauth2-proxy on the `/` location, which
-> is the trust boundary; the server has to be built to read it.
+> the word "forward" does not appear in that file, and none of the three
+> `WOODPECKER_FORWARD_*` names exists anywhere in the `v3.20.1` tree
+> (`grep -rl 'WOODPECKER_FORWARD_' --include='*.go' --include='*.md' .`: 0 files,
+> same at `v3.18.1`). The bare word "forward" does occur elsewhere in Go source in
+> unrelated senses (7 files at `v3.20.1`, e.g. `cmd/server/server.go`), which is why
+> the assertion is made on the option names: `scripts/test-woodpecker-env-options.sh`
+> fails if any of the three ever appears in the captured fixture.
+> `scripts/test-woodpecker-env-options.sh` asserts that absence from the captured
+> option fixture on every run, so if upstream ever adopts it, the gate says so.
+> And the build in use is the official image: `woodpecker_server_image` pins digest
+> `0f31560e29d6…` (`v3.20.1`), whose amd64 image config has entrypoint
+> `/bin/woodpecker-server`. The nginx vhost already sets `X-Auth-Request-Email`
+> from oauth2-proxy on the `/` location, which is the trust boundary; the server
+> has to be built to read it.
 >
 > The fork checkout named here lives on whiteale under
 > `/home/wohlgemuth/IdeaProjects/woodpecker-forward-auth` (branch

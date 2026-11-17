@@ -7,9 +7,15 @@
 # and every person who passes Cognito is shown Woodpecker's own forge login.
 # From outside that looks exactly like "Cognito stopped working" (see
 # docs/runbooks/woodpecker-forward-auth.md), and nothing in the unit's status
-# says so. Upstream v3.18.1 carries no forward-auth flag: cmd/server/flags.go at
-# that tag ends at forge-oauth-* / session-expires / prometheus-auth-token, and
-# grepping the tag for "forward" returns nothing. Only the fork build ships it.
+# says so. Upstream carries no forward-auth flag: cmd/server/flags.go at v3.18.1
+# and at v3.20.1 ends at forge-oauth-* / session-expires / prometheus-auth-token,
+# and no WOODPECKER_FORWARD_* name exists anywhere in either tree (0 matching
+# files over *.go/*.md at both tags). The bare word "forward" does occur in
+# unrelated code, so the claim is made on the names: the option set of the pinned
+# version is recorded in
+# scripts/fixtures/woodpecker-options-<version>.json and
+# scripts/test-woodpecker-env-options.sh asserts these three names stay absent
+# from it. Only the fork build ships it.
 #
 # So the check is against the build that will actually run, judged from its own
 # `--help`, not against documentation and not against the env file.
