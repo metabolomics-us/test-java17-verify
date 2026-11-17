@@ -185,20 +185,80 @@ workflow log on any PR.
   probes) but plugin 0.1.0 has no setting for it, so CI does not validate or
   revoke. It is server-side env (`BETTERLEAKS_VALIDATE`), not repo-controlled.
 * Uncommitted and unstaged work is not scanned; only `push`/PR events are.
-
-* Uncommitted and unstaged work is not scanned; only `push`/PR events are.
 * Only the two branches/events in `when:` run. A push to a long-lived branch
   other than `main` gets a PR scan only if a PR exists.
 * `.betterleaksignore` and the plugin `settings:` come from the scanned
   repository, so a PR can widen its own baseline. Review every diff to those two
   files as a security change.
 * No alerting outside CI, and no org-wide sweep of repos other than this one.
-* A secret that reaches a *protected* `main` is already merged: Woodpecker scans
-  after the push, and nothing here blocks a push server-side.
+* The gate is **pre-merge**, not pre-push: `ci/woodpecker/pr/secrets` is a
+  required check, so a detected secret blocks the merge (see "What makes the gate
+  block"). The residual ways a secret still reaches `main` are the two human ones
+  -- an admin merge with `--admin`, and a PR that adds its own
+  `.betterleaksignore` line -- plus anything already in history.
+* Admins can bypass it. Both rulesets on `main` list `OrganizationAdmin` and
+  `RepositoryRole` as bypass actors, and `current_user_can_bypass` reads
+  `pull_requests_only`, so `gh pr merge --admin` skips the scan. That policy is
+  pre-existing and was left as found; tightening it is a deliberate decision, not
+  a side effect (commands in the section below).
 * `WOODPECKER_DEFAULT_WORKFLOW_LABELS=cluster=hive` does **not** apply to this
   workflow, because it declares its own labels. If someone deletes that `labels:`
   block the workflow would ask for `cluster=hive`, no docker agent advertises
   it, and the scan would simply never run -- green-by-absence. Keep the block.
+
+## What makes the gate block (branch protection, 2026-11-17)
+
+`main` is governed by **repository rulesets**, not by classic branch protection.
+A `404 Branch not protected` from `/branches/main/protection` therefore does not
+mean unprotected -- ask the right endpoint:
+
+```sh
+gh api repos/metabolomics-us/fiehnlab-slurm-cluster/rulesets \
+  --jq '.[] | "\(.id) \(.name) \(.enforcement)"'
+```
+
+| Ruleset | Rules on `refs/heads/main` |
+| --- | --- |
+| `Woodpecker CI required` (23895854) | `required_status_checks`, strict=true |
+| `protect main` (24010281) | `pull_request`, `non_fast_forward`, `deletion`, `copilot_code_review` |
+
+Since 2026-11-17 the required contexts are `ci/woodpecker/pr/gates` and
+`ci/woodpecker/pr/secrets`, which is what this layout reports. Before that the
+ruleset named `ci/woodpecker/pr/woodpecker`, the context the old root
+`.woodpecker.yml` produced.
+
+**The trap, measured on PR #262.** A required context is derived from the
+workflow *filename*, so moving `.woodpecker.yml` to `.woodpecker/gates.yml`
+renames it. With the ruleset still naming the old context, PR #262 sat at
+`mergeable_state=blocked` **while its head commit reported both new contexts as
+`success`** -- a required check that nothing can report does not fail, it locks,
+and it presents as `blocked` / "Expected: waiting for status", never as red. The
+same commit went to `mergeable_state=clean` as soon as the ruleset pointed at the
+two real contexts, with no other change. So:
+
+* any rename or move of a file in `.woodpecker/` must come with the same edit to
+  ruleset 23895854, in the same change;
+* `PATCH /repos/{o}/{r}/rulesets/{id}` returned 404 on this token while
+  `PUT` worked -- send the full object (`name`, `target`, `enforcement`,
+  `conditions`, `rules`, `bypass_actors`) built from a `GET` of the current
+  ruleset, changing only what you mean to change;
+* if the gate itself must be removed to unblock a merge, delete nothing: point
+  `required_status_checks` at the contexts that actually exist.
+
+Practically: a ruleset that names a stale context is invisible breakage on every
+future PR, and it is a *merge* outage rather than a *CI* outage, so it looks
+nothing like a broken pipeline.
+
+Two draft PRs (#245, #156) branched off the old layout still report only
+`ci/woodpecker/pr/woodpecker`, so they cannot satisfy the new required contexts
+until they are synced with `main` and re-run (`gh pr checkout`, `git merge main`,
+`git push`, or re-run the pipeline).
+
+To make the gate non-bypassable by admins, drop the bypass actors from the
+ruleset (or add classic protection with `enforce_admins: true`, which is what was
+trialled and then removed here in favour of one source of truth). Doing that
+means a Woodpecker outage stops all merges, so weigh it against the escape hatch
+of editing the ruleset instead.
 
 ## Proof the gate is live (controls, 2026-11-17)
 
