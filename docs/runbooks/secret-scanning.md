@@ -229,6 +229,35 @@ workflow log on any PR.
 
   Ruleset 24010281 (`protect main`) was stripped the same way and is restored the
   same way.
+
+**That refusal was tested, not assumed.** PR #265 was branched off the commit
+*before* the last merge to `main`, with a comment in a file `main` had not
+touched, so it conflicted with nothing and violated exactly one rule:
+`strict_required_status_checks_policy` (`mergeable_state=behind`). Same PR, same
+command, both directions:
+
+| `bypass_actors` on 23895854 | `gh pr merge 265 --merge --admin` | outcome |
+| --- | --- | --- |
+| `[]` | refused: `2 of 2 required status checks are expected` | `state=open merged=false` |
+| `[OrganizationAdmin]`, added temporarily | accepted | `state=closed merged=true` |
+
+Bypass was then set back to `[]` and both rulesets re-read `can_bypass=never`.
+
+Two things that test exposed, both worth remembering:
+
+* `GET /repos/{o}/{r}/pulls/{n}/merge` returns **404 in both states**, bypass on
+  and bypass off. It reports mergeability, not who may override policy, so it is
+  not a way to check whether admin bypass is live. The only signal that worked
+  was attempting the merge.
+* The ruleset's fields are `required_status_checks` (a list of `{context}`) and
+  `strict_required_status_checks_policy`. There is no `.checks` and no `.strict`:
+  a `jq` probe for those yields `0` and `null`, which looks exactly like "no
+  checks required, not strict" on a ruleset that requires two checks and is
+  strict. Dump `.rules` rather than guessing field names.
+
+The probe's one-line comment did reach `main` during the bypass-on half of that
+A/B (that is what made the merge succeed), and the PR removing it is the change
+that re-proves ordinary merges still work under `bypass_actors: []`.
 * `WOODPECKER_DEFAULT_WORKFLOW_LABELS=cluster=hive` does **not** apply to this
   workflow, because it declares its own labels. If someone deletes that `labels:`
   block the workflow would ask for `cluster=hive`, no docker agent advertises
