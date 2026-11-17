@@ -140,9 +140,11 @@ changed=7 unreachable=0 failed=0`; handlers restarted `woodpecker-server`,
   as `kvm-node-12-ci-agent`, backend `docker`, version `next-3f1bb0bd0d`,
   labels `{"backend":"docker"}` — the `WOODPECKER_HOSTNAME` and
   `WOODPECKER_AGENT_LABELS` corrections both landed — and its `last_work` moved
-  past the restart, so it executed work on 3.20.1. Six one-shot hive agents
-  registered in the same window with labels `cluster=hive` /
-  `cluster=hive-heavy`.
+  past the restart, so it executed work. That `next-…` string is the correct
+  3.20.1 build, not a dev image -- see "Who updates the hive agent binary" below
+  for the digest/tag/commit proof. Six one-shot hive agents registered in the
+  same window with labels `cluster=hive` / `cluster=hive-heavy`, all reporting
+  3.18.1.
 * Pipelines started after the restart, tallied at 07:45Z: 9 success, 7 still
   running, 1 killed. The killed one (pipeline 15373, repo 120, a
   `pull_request` build) had `checkout`, `structural-gates`, `freshness`,
@@ -155,11 +157,18 @@ changed=7 unreachable=0 failed=0`; handlers restarted `woodpecker-server`,
   `labels: {backend: docker}` seen running on the local agent specifically.
   The agent advertised `{"backend":"docker"}` and `last_work` moved past the
   restart, which shows it took work; it does not show a labelled workflow chose
-  it over a hive agent.
-* Version skew measured, not assumed: the hive agents run the beegfs binary
-  `sha256:303bd91d1fc2…`, which is the official **3.18.1** agent (3.20.1 is
+  it over a hive agent. Attempted on a throwaway branch (`probe/backend-label`,
+  pipeline 15392): the server rejected the config with
+  `yaml: unmarshal errors: line 24: cannot unmarshal !!str into map[string]string`
+  and the branch was deleted afterwards, so the labelled path is still unproven.
+  Reproduce by pushing a branch whose `.woodpecker.yml` asks for that one label
+  and comparing `workflows.agent_id` with the persistent agent's id.
+* Version skew measured, not assumed: the one-shot hive agents report **3.18.1**,
+  a build whose official tarball hashes `sha256:303bd91d1fc2…` (3.20.1 is
   `sha256:3df4f4cd21f1…`), and they stayed connected — see "Why the agent can
-  lag the server". `scripts/fetch-agent.sh` in
+  lag the server". Which *file* they exec is **not** established: a beegfs binary
+  with the 3.18.1 hash exists, but the head does not run the dispatcher that
+  would have placed it (see the next section), so treat the two facts separately. `scripts/fetch-agent.sh` in
   `metabolomics-us/woodpecker-slurm` now defaults to 3.20.1 (PR #29), but
   nothing runs it automatically, so the beegfs binary these agents exec is
   still the 3.18.1 one until someone runs it.
@@ -188,13 +197,62 @@ that constant is `proto.Version` (`rpc/proto/version.go`), which is **16 at both
 `v3.18.1` and `v3.20.1`** — so a gap inside one proto version is tolerated on
 the wire, which the 3.18.1 hive agents above demonstrated against a 3.20.1
 server. `woodpecker_agent_version` is still gated equal to `woodpecker_version`
-because it is what the dispatcher downloads for *new* one-shot agents, and drift
-there is invisible until a proto version changes. Move the fetched binary
+because it is what the dispatcher downloads for *new* one-shot agents -- on hosts
+where `woodpecker_dispatcher` is on, which the head is not, as the next section
+spells out -- and drift there is invisible until a proto version changes. Move the fetched binary
 deliberately rather than letting it drift:
 
 ```
 scripts/fetch-agent.sh clusters/hive.env 3.20.1   # prints the sha256; expect 3df4f4cd21f1…
 ```
+
+### Who updates the hive agent binary: not this repo, as deployed (2026-11-17)
+
+That command is real, and `woodpecker_agent_version` is the right knob, but do
+not read the paragraph above as "a converge moves the hive agents". Measured:
+
+* `ansible/group_vars/head.yml` sets **`woodpecker_dispatcher: false`** ("Hive
+  dispatches its own agents; the whiteale-era Slurm dispatcher stays off"), so
+  `tasks/dispatcher.yml` -- the one place `woodpecker_agent_version` becomes a
+  binary on disk -- does not run on the head.
+* Nothing named `woodpecker_dispatcher*` exists in `systemctl list-units --all
+  '*wpci*'` or in the CI user's crontab; the only dispatcher-ish units are
+  `wpci-docker-pool.service` + its timer, both for the beegfs docker pool.
+* `/mnt/beegfs/home/wohlgemuth/woodpecker/bin/woodpecker-agent` is the official
+  3.18.1 binary (sha256 `303bd91d…`, 60,887,200 bytes, mtime Sep 8 16:38) and
+  its sibling clone `…/woodpecker/runner` sits at `274d700` =
+  `woodpecker-slurm` PR #5 while that repo's main is at PR #29. Whiteale-era
+  leftover, not a live hive path.
+* The path `clusters/hive.env` names (`WPCI_DATA=/quobyte/metabolomicsgrp/it/server/woodpecker`)
+  does not exist on the hive submit host reachable as `fry.fiehnlab.ucdavis.edu`
+  (it answers as `zapp`), so the hive pool's binary was not located from either
+  the head or that host. Treat "the hive agents run X because file Y says so" as
+  unproven; what is proven is the version they *report*.
+* Reported versions, from the server DB (`agents.version` is the agent's own
+  `version.Version`, compiled in, `cli/internal/log/setup.go:41`). Since the
+  06:30:49Z restart, 8 agents registered: 7 one-shot hive agents named
+  `hive-overflow-hive-as-11-3-39-25772507` (pool-node-slurmjob, backend `local`),
+  all **3.18.1**, plus `kvm-node-12-ci-agent` (backend `docker`) reporting
+  **`next-3f1bb0bd0d`**.
+* `next-3f1bb0bd0d` is *not* a stray dev build: `v3.20.1` points at commit
+  `3f1bb0bd0db28e410ad797034d75780116122c91` ("🎉 Release 3.20.1 (#7427)",
+  2026-10-29T19:38:42Z), and the container runs exactly
+  `woodpeckerci/woodpecker-agent@sha256:a7d7299a13ad…` (created
+  2026-10-29T19:38:42Z, the digest Docker Hub serves for the `v3.20.1` tag).
+  Upstream stamps the **server** image with `3.20.1` but the **agent** image with
+  `next-<sha>`. So `agents.version` is a version *string*, not a version
+  guarantee: read it together with the image digest, never instead of it.
+
+So the hive side closes by running the command above where hive's `WPCI_DATA`
+actually lives -- an ops step on the hive submit host, not a converge here -- and
+it is not urgent, because proto 16 is shared and the skew was observed working.
+Two gaps to fix in code, both filed:
+
+* `tasks/dispatcher.yml` guards the binary with `creates: …/bin/woodpecker-agent`,
+  so once a binary exists the version pin is a permanent no-op: bumping
+  `woodpecker_agent_version` silently keeps the old agent. A version bump needs a
+  versioned marker (and a checksum), not file existence.
+* The hive pool needs a binary path that something owns, pins and verifies.
 
 ## What this bump did (3.18.1 → 3.20.1, 2026-11-17)
 
