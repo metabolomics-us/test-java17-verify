@@ -51,8 +51,10 @@ the gate. Two things to know when reproducing:
 * the baseline loads **automatically** from the scan target even without the flag,
   so a local run is never baseline-free unless you remove the file (or scan a
   tree that lacks it) -- measured in "Proof the gate is live" below;
-* match the version, or findings will not agree. Use the version the pinned image
-  embeds (plugin 0.1.0 embeds betterleaks v2.0.0-rc.5) rather than the newest.
+* the authoritative scanner is the pinned image. A locally installed binary is a
+  smoke check only: plugin 0.1.0 embeds betterleaks v2.0.0-rc.5, and rc.5 and rc.7
+  happen to agree on this repo (findings=18 each, identical fingerprints), but the
+  gate is whatever that digest runs.
 
 CI never relies on a developer run; this is for reproducing a failure before
 pushing, and for the controls.
@@ -161,11 +163,20 @@ workflow log on any PR.
   obvious fix and is deliberately not in this PR: prose such as this runbook
   names the markers, so it needs a design decision (file-type scoping or an
   escape hatch) before it stops being a false-positive machine.
-* **The ruleset moves under the pin's feet.** Reproduction is version-sensitive:
-  rc.5 reports 18 findings on `main` where rc.7 reports zero. The image pin
-  freezes the plugin, not the SDK behind an unpinned tag -- which is the other
-  reason `0.1.0@sha256:887abf28...` is pinned. Record the scanner version
-  (`--version`, or the plugin release's `go.mod`) when a baseline changes.
+* **Rules can change under the pin, though not measurably so yet.** Plugin 0.1.0
+  embeds betterleaks v2.0.0-rc.5 (`go.mod` at that tag). Measured on `main`
+  without a baseline, rc.5 and the current rc.7 binary agree exactly: findings=18
+  each, 11 distinct fingerprints, sets identical and equal to the baseline. So no
+  drift is demonstrated here; the digest pin rests on the simpler fact that
+  `latest` is already a different image than `0.1.0` (`7c7fc11c…` vs
+  `887abf28…`), which is enough to make a mutable tag unacceptable for a gate.
+  Record the scanner version when a baseline changes, because rules *may* move in
+  a release nobody tested against this repo.
+* **An earlier draft of this runbook claimed rc.7 reported zero findings where
+  rc.5 reported 18.** That was wrong, and the wrongness is instructive: the zero
+  came from scanning a tree that already contained `.betterleaksignore`, i.e. the
+  auto-loaded baseline above, not from a version difference. Any local scan in
+  this checkout that reports zero deserves the same suspicion as a green CI run.
 * **Compare fingerprints, not counts.** CI reported 30 findings where a local
   `main`-only scan reports 18: the counts depend on which refs the clone has, and
   the plugin "never fetches other refs". The *distinct fingerprint set* is what
