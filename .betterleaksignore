@@ -1,0 +1,62 @@
+# betterleaks baseline -- accepted findings, verified not to be credentials.
+#
+# One SHA-256 fingerprint per line (the fingerprint betterleaks reports for the
+# exact secret value). Read by the `secrets` workflow, see
+# .woodpecker/secrets.yml; docs/runbooks/secret-scanning.md explains how a line
+# gets added here and why each line below is justified.
+#
+# Every line was accepted by recomputing sha256(<value>) and matching it to the
+# fingerprint betterleaks reported at the cited commit, so the classification is
+# tied to the value itself -- not to a path, a line number or a commit message.
+# None of the 11 is a live credential: they are placeholders, template tokens,
+# an Ansible keyword, a public artifact checksum and two synthetic test fixtures.
+#
+# Adding a line here weakens the gate. Treat it like a security-relevant change:
+# rotate first, ignore second (a fingerprint of a short or guessable value can
+# be brute-forced, so ignoring is never a substitute for rotation).
+
+# CHANGE-ME style placeholder in an *.example / plan document
+# 4 fingerprint(s), 15 finding(s), 11 site(s):
+#   ansible/group_vars/all/vault.yml.example:5
+#   ansible/group_vars/all/vault.yml.example:7
+#   ansible/group_vars/all/vault.yml.example:9
+#   ansible/group_vars/all/vault.yml.example:10
+#   ansible/group_vars/all/vault.yml.example:11
+#   ansible/group_vars/all/vault.yml.example:59
+#   ... and 5 more
+c759534ef3fa3cb42022c9e0f3a91da312018aa8995b290848005c52420f0f4e
+367301363baf0cc210b73c3f8b28e25cbe4b424392db08adc64f6d169c998bf6
+a268e47c2aabfd8c9e6eac615564d426d33f08bcd7fd2789315517676987a97f
+442cbf3fdf0f24777036e660c32d6e4b5f7621231bff2754673c5a188a2f614a
+
+# user-data template substitution token, replaced at render time
+# 1 fingerprint(s), 4 finding(s), 4 site(s):
+#   provision/autoinstall/desktop.user-data.tmpl:116
+#   provision/autoinstall/desktop.user-data.tmpl:145
+#   provision/autoinstall/gpu-node.user-data.tmpl:142
+#   provision/autoinstall/gpu-node.user-data.tmpl:166
+4547f2ceeca2db6739fa13063ad0628d99552b80246fae77265f6138f9832499
+
+# literal placeholder word inside a documented postgres:// DSN example
+# 2 fingerprint(s), 3 finding(s), 2 site(s):
+#   ansible/group_vars/all/vault.yml.example:34
+#   ansible/group_vars/all/vault.yml.example:72
+d74ff0ee8da3b9806b18c877dbf29bbde50b5bd8e4dad7a3a725000feb82e8f1
+0be64ae89ddd24e225434de95d501711339baeee18f009ba9b4369af27d30d60
+
+# Ansible user-module keyword (update_password), not a credential
+# 1 fingerprint(s), 2 finding(s), 1 site(s):
+#   ansible/roles/head/tasks/mariadb.yml:33
+67ef018502c5eacfbe1ce4e80b97c0a014ed6cfcc789def4b881d5a9d3288a94
+
+# published release-artifact sha256 integrity pin (public by design)
+# 1 fingerprint(s), 1 finding(s), 1 site(s):
+#   ansible/roles/oauth2_proxy/defaults/main.yml:22
+feb61e7c10a5c3783bfebd8a00f6a4b1b6545c953131d328e67e74fdc8019c66
+
+# synthetic IPMI fixture written to a throwaway temp file by a test script
+# 2 fingerprint(s), 5 finding(s), 2 site(s):
+#   scripts/test-bmc-role.sh:39
+#   scripts/test-bmc-role.sh:43
+047927bd9ba93f62d2a20d0956915b8333357717a702a2775b4d00209759ad00
+3ace841f29227fb0b2f7e5a3c430d0adfd3df62df702eca79fd29edf8e5fc580
