@@ -260,7 +260,6 @@ woodpecker_database_idle_connections: 4
 
 # Labels the local Docker agent advertises (WOODPECKER_AGENT_LABELS), e.g.
 # ["backend=docker"]. Empty = it takes only work with no label requirement.
-# Empty = it takes only work with no label requirement.
 woodpecker_local_agent_labels: []
 
 # false = install and configure everything but do NOT enable or start the

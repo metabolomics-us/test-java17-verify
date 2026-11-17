@@ -5,10 +5,10 @@ this goes wrong:
 
 | what | where | note |
 | --- | --- | --- |
-| `woodpecker_version` | `ansible/roles/woodpecker/defaults/main.yml` | downloads `woodpecker-server_linux_amd64.tar.gz` for `woodpecker_runtime: native`, and is the version the option fixture is named after |
-| `woodpecker_agent_version` | same file | downloads the agent binary; **must equal** `woodpecker_version` — agent and server speak gRPC and upstream does not support a gap |
+| `woodpecker_version` | `ansible/roles/woodpecker/defaults/main.yml` | downloads `woodpecker-server_linux_amd64.tar.gz`, but only when `woodpecker_runtime: native` (`tasks/main.yml`); with the apptainer default it is the version the option fixture is named after |
+| `woodpecker_agent_version` | same file | downloads `woodpecker-agent_linux_amd64.tar.gz` in `tasks/dispatcher.yml`, which is what the Slurm dispatcher sbatches one-shot agents with; **must equal** `woodpecker_version` — agent and server speak gRPC and upstream does not support a gap |
 | `woodpecker_server_image`, `woodpecker_agent_image` | same file | official OCI images, pinned by **index digest**, tags in the comment above each for humans |
-| `woodpecker_slurm_version` | same file | the `metabolomics-us/woodpecker-slurm` commit the head and hive run — separate repo, its own release cycle, do not move it in the same breath unless the agent contract changed |
+| `woodpecker_slurm_version` | same file | the `metabolomics-us/woodpecker-slurm` commit cloned to `{{ woodpecker_ci_dir }}/runner` on the head (`tasks/dispatcher.yml`), i.e. the code that turns CI requests into `sbatch` agents — separate repo, its own release cycle, do not move it in the same breath unless the agent contract changed |
 
 The oauth2-proxy image is unrelated to Woodpecker and does not move with it.
 
@@ -82,6 +82,7 @@ pg_dump --format=custom --file=woodpecker-pre-3.20.1.dump "<the DSN in the vault
 If a host is running the role's default (`woodpecker_database_driver: sqlite3`),
 back up `{{ woodpecker_data_dir }}/woodpecker.sqlite` (plus its `-wal`/`-shm`) with
 the server stopped instead.
+
 Rolling back then means: restore that dump, re-pin the previous digests (they are
 in `git log -p ansible/roles/woodpecker/defaults/main.yml`), converge again. A
 newer server against an old migrated schema is not a supported state, so never
