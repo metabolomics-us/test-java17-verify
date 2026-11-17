@@ -6,11 +6,24 @@ Woodpecker **server** for forge-backed operations on behalf of forward-auth
 users who have no personal GitHub credential. It is **never** a personal,
 whole-lab token, and it is **never** committed or echoed.
 
-> Context: the fork at `/home/wohlgemuth/IdeaProjects/woodpecker-forward-auth`
-> (branch `feat/forward-auth`) adds `WOODPECKER_FORWARD_AUTH` and
-> `WOODPECKER_FORWARD_AUTH_FORGE_TOKEN`. The nginx vhost already sets
-> `X-Auth-Request-Email` from oauth2-proxy on the `/` location, which is the
-> trust boundary.
+> Context: forward-auth is a **fork** feature. `WOODPECKER_FORWARD_AUTH`,
+> `WOODPECKER_FORWARD_AUTH_HEADER` and `WOODPECKER_FORWARD_AUTH_FORGE_TOKEN` are
+> not upstream options. Checked against the pinned build: `cmd/server/flags.go`
+> at tag `v3.18.1` — the version `woodpecker_version` pins — lists the server's
+> auth flags as `forge-oauth-client`, `forge-oauth-secret`, `forge-oauth-host`,
+> `session-expires`, `authenticate-public-repos` and `prometheus-auth-token`, and
+> the word "forward" does not appear in that file. And the build in use is the
+> official image: `woodpecker_server_image` pins digest `58dafbe56bb3…`, whose
+> amd64 image config has entrypoint `/bin/woodpecker-server`. The nginx vhost
+> already sets `X-Auth-Request-Email` from oauth2-proxy on the `/` location, which
+> is the trust boundary; the server has to be built to read it.
+>
+> The fork checkout named here lives on whiteale under
+> `/home/wohlgemuth/IdeaProjects/woodpecker-forward-auth` (branch
+> `feat/forward-auth`). It is not in any org the CI credentials can see, so
+> confirm it is still there before planning a build; if it is gone, the branch
+> must be reconstructed against the pinned version before forward-auth can be
+> switched on at all.
 
 ## Why a scoped token (not the personal one)
 
@@ -85,12 +98,74 @@ The role asserts that a forge token is present whenever
 and writes `WOODPECKER_FORWARD_AUTH_FORGE_TOKEN` into
 `/etc/woodpecker/server.env` with mode `0600` owned by the `woodpecker` user.
 
+## Symptom: "Cognito is broken" — users are shown the GitHub login page
+
+This is the most common way forward-auth failure presents, and Cognito is usually
+innocent. oauth2-proxy can be signing users in correctly while Woodpecker still
+bounces them to its own forge login, because the server was built without the
+forward-auth flags and therefore ignores every setting written into
+`/etc/woodpecker/server.env`. The unit starts clean and says nothing.
+
+Order the checks so the cheapest, most likely cause comes first:
+
+```bash
+# 1. Is forward-auth even switched on?
+sudo -n grep -c FORWARD_AUTH /etc/woodpecker/server.env        # 0 = off; the login page is expected
+
+# 2. If on: can the build that runs actually honour it? (ask the build, not the docs)
+sudo -n /usr/local/bin/woodpecker-server-capability.sh --run \
+    /usr/bin/apptainer exec --containall --no-home \
+    "$(ls /var/lib/woodpecker/images/woodpecker-server-*.sif | head -1)" /bin/woodpecker-server
+#   supported: ...            the build can do it
+#   missing: forward-auth ...  official build: it ignores WOODPECKER_FORWARD_AUTH
+#   cannot-judge: ...          the ask failed (wrong binary, no help output) — fix that first
+
+# 3. Only then look at oauth2-proxy and Cognito.
+sudo -n systemctl is-active oauth2-proxy-ci
+journalctl -u oauth2-proxy-ci --since '-15 min' --no-pager | tail -30
+```
+
+Two traps that send the search the wrong way:
+
+* **A 500 on `/oauth2/callback` is normal for a failed token exchange** in
+  oauth2-proxy 7.x (it replies `Internal Server Error` for every exchange error,
+  including upstream 4xx), and it can arrive in well under a second. It does not
+  by itself mean AWS or the network was involved — read the proxy's own log lines
+  (`Error redeeming code ...`, `Internal error authenticating ...`) before
+  believing the latency.
+* **A headered curl to `/api/*` is not a test of the login flow, and on this
+  vhost it was a hole.** `/api/` carries no `auth_request` — GitHub webhooks
+  arrive with no session, so gating that location stops every build from ever
+  triggering — which means it reaches Woodpecker anonymously no matter what the
+  caller claims. It also forwarded client-supplied identity headers untouched,
+  and a forward-auth build reads `X-Auth-Request-Email` as proof of who the
+  caller is: `POST /api/user/token` would then mint an API token for whichever
+  user the request named. The vhost now clears those headers in every location
+  that cannot authenticate (`proxy_set_header X-Auth-Request-<name> ""`), and
+  `location /` sets the real value from oauth2-proxy's answer to `auth_request`,
+  so only someone who passed Cognito can present an identity.
+  `scripts/test-ci-vhost-identity-headers.sh` fails if either half drifts. To
+  judge behaviour rather than headers, use `/api/user`: it sits behind
+  `session.MustUser()`, so it answers 401 without a Woodpecker session.
+
 ## Enable + verify
 
-1. Build and install the **fork** binary on whiteale (the stock upstream binary
-   has no `WOODPECKER_FORWARD_AUTH` support), then restart `woodpecker-server`.
-2. Converge with `woodpecker_forward_auth=true` and the token as above.
-3. Verify:
+1. Deploy the vhost clearing first. Converge the current `main` (or this branch)
+   so `/api/` stops forwarding caller-supplied `X-Auth-Request-*` headers.
+   Enabling forward-auth on a vhost that still passes them through makes the
+   unauthenticated `/api/` location an identity chooser — see the trap above.
+2. Build the **fork** for the pinned version and put it in front of the server:
+   native — install it as `/usr/local/bin/woodpecker-server` and set
+   `woodpecker_runtime: native`; Apptainer — build an image whose entrypoint is
+   `/bin/woodpecker-server` and pin it by digest in `woodpecker_server_image`.
+   Never a tag: the digest is what makes "which build served CI that night"
+   answerable.
+3. Converge with `woodpecker_forward_auth=true` and the token as above. The role
+   asks the build that will actually run for its own flag list
+   (`roles/woodpecker/files/woodpecker-server-capability.sh`) before it writes
+   anything, and refuses to converge if that build cannot honour the setting —
+   an enabled flag on a build that ignores it is the silent failure above.
+4. Verify:
    - `curl -sI https://ci.metabolomics.us/` with a Cognito cookie → `307`
      to `/forward-auth` → session set, redirect to `/`, **no GitHub login**.
    - As a forward-auth user: repo list loads, webhooks present on CI repos,
