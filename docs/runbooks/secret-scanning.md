@@ -44,9 +44,18 @@ docker run --rm -v "$PWD:/workspace" \
   codeberg.org/woodpecker-plugins/betterleaks:0.1.0@sha256:887abf280c81b3fd2425a17edfd22b944f315ac19822ea07d725d8a36342a2b2
 ```
 
-The CLI takes the same flags as the plugin settings (`--mode`, `--path`,
-`--ignore-file`), so `betterleaks --path .` reproduces the gate. CI never relies
-on a developer run; this is for reproducing a failure before pushing.
+The CLI takes the same flags as the plugin settings (`mode`, `path`,
+`ignore_file`), so `betterleaks git . --ignore-file .betterleaksignore` reproduces
+the gate. Two things to know when reproducing:
+
+* the baseline loads **automatically** from the scan target even without the flag,
+  so a local run is never baseline-free unless you remove the file (or scan a
+  tree that lacks it) -- measured in "Proof the gate is live" below;
+* match the version, or findings will not agree. Use the version the pinned image
+  embeds (plugin 0.1.0 embeds betterleaks v2.0.0-rc.5) rather than the newest.
+
+CI never relies on a developer run; this is for reproducing a failure before
+pushing, and for the controls.
 
 ## When the gate fails
 
@@ -90,7 +99,10 @@ PY
 
 A match whose shape is e.g. `AAAAAA-AA` (`CHANGE-ME`) or `..AAAAAAAAAA.AA.AAAA..`
 (a `@@TEMPLATE@@` token) is a verified non-credential. A match that looks like
-high-entropy mixed case, or no match at all, is **not** a verdict -- escalate.
+high-entropy mixed case, or no match at all, is **not** a verdict -- escalate. To
+go the other way (suspected value -> fingerprint) without retyping anything into
+CI, `echo -n '<value>' | betterleaks fingerprint` prints it directly; with no
+HMAC key configured it equals `sha256(value)`.
 
 Then add the fingerprint to `.betterleaksignore` under a `#` comment naming the
 class and at least one site. `#` comments and blank lines are allowed in that
@@ -138,18 +150,73 @@ workflow log on any PR.
 
 ## Known gaps
 
+* **Allow markers are honored**: `betterleaks:allow` or `gitleaks:allow` on a
+  finding line suppresses it, measured above, and plugin 0.1.0 exposes no setting
+  to turn that off (its whole surface is `mode`, `path`, `revision`,
+  `ignore_file`, `ignore`). So a PR can silence its own finding with a comment.
+  This is not a new class of hole -- a PR can equally append its own fingerprint
+  to `.betterleaksignore`, which the plugin's own docs call out -- but it means
+  the reviewer, not the tool, is the last line: read any diff that adds either
+  marker or a baseline line. A grep-based CI check for added markers is the
+  obvious fix and is deliberately not in this PR: prose such as this runbook
+  names the markers, so it needs a design decision (file-type scoping or an
+  escape hatch) before it stops being a false-positive machine.
+* **The ruleset moves under the pin's feet.** Reproduction is version-sensitive:
+  rc.5 reports 18 findings on `main` where rc.7 reports zero. The image pin
+  freezes the plugin, not the SDK behind an unpinned tag -- which is the other
+  reason `0.1.0@sha256:887abf28...` is pinned. Record the scanner version
+  (`--version`, or the plugin release's `go.mod`) when a baseline changes.
+* **Compare fingerprints, not counts.** CI reported 30 findings where a local
+  `main`-only scan reports 18: the counts depend on which refs the clone has, and
+  the plugin "never fetches other refs". The *distinct fingerprint set* is what
+  matched exactly, so that is what a baseline review should diff.
+* Validation exists in the scanner (`--validate`, `--analyze`, per-rule provider
+  probes) but plugin 0.1.0 has no setting for it, so CI does not validate or
+  revoke. It is server-side env (`BETTERLEAKS_VALIDATE`), not repo-controlled.
+* Uncommitted and unstaged work is not scanned; only `push`/PR events are.
+
 * Uncommitted and unstaged work is not scanned; only `push`/PR events are.
 * Only the two branches/events in `when:` run. A push to a long-lived branch
   other than `main` gets a PR scan only if a PR exists.
 * `.betterleaksignore` and the plugin `settings:` come from the scanned
   repository, so a PR can widen its own baseline. Review every diff to those two
   files as a security change.
-* No credential validation, no revocation, no alerting outside CI, and no
-  org-wide sweep of repos other than this one.
+* No alerting outside CI, and no org-wide sweep of repos other than this one.
+* A secret that reaches a *protected* `main` is already merged: Woodpecker scans
+  after the push, and nothing here blocks a push server-side.
 * `WOODPECKER_DEFAULT_WORKFLOW_LABELS=cluster=hive` does **not** apply to this
   workflow, because it declares its own labels. If someone deletes that `labels:`
   block the workflow would ask for `cluster=hive`, no docker agent advertises
   it, and the scan would simply never run -- green-by-absence. Keep the block.
+
+## Proof the gate is live (controls, 2026-11-17)
+
+"no potential secrets found" is also what an empty or vacuous scan prints, so the
+gate was tested in both directions. Controls ran the standalone scanner at
+**v2.0.0-rc.5** -- the version plugin 0.1.0 embeds (`go.mod` at that tag) -- on
+throwaway clones, never on a branch anyone has to merge. Values were never
+printed (`--redact`).
+
+| Control | Setup | Result |
+| --- | --- | --- |
+| CI, gate as merged | pipeline 190, `mode: git`, baseline present | `no potential secrets found`, step exit 0 |
+| Baseline attribution | clone of `main`, ignore file **removed** | 18 findings, **11 distinct fingerprints -- set-equal to `.betterleaksignore`** |
+| Liveness | same clone + one committed synthetic 40-char key | 19 findings, 12 distinct (11 + the new one) |
+| Baseline is not a blanket mute | same canary clone, baseline present | exactly **1** finding: the canary. Unknown values still fail |
+| Auto-load | one tree, identical refs | no file: 18 -> file present, *no flag*: **0** -> file removed: 18 |
+| Marker bypass | single file, canary line | no marker: 1 -> `# betterleaks:allow`: **0** -> unrelated comment: 1 |
+
+Two consequences worth internalising:
+
+* the ignore file **loads automatically** from the scan target, so any local
+  `betterleaks` run inside this checkout silently applies the baseline. The
+  workflow still passes `ignore_file` explicitly, because that path *fails* when
+  the file is missing while auto-load would simply scan with no baseline;
+* the fingerprint is plain `sha256(value)` **while no HMAC key is configured**
+  (verified: the canary's fingerprint equals the SHA-256 of the value written).
+  If anyone sets `BETTERLEAKS_FINGERPRINT_HMAC_KEY` or `--hmac-key`, every line
+  in `.betterleaksignore` stops matching and the gate goes red -- the safe
+  direction, but expect it and re-derive the file rather than deleting it.
 
 ## Leaving GitGuardian
 
