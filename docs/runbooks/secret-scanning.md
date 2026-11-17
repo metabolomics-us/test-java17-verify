@@ -198,20 +198,46 @@ workflow log on any PR.
   block"). The residual ways a secret still reaches `main` are the two human ones
   -- an admin merge with `--admin`, and a PR that adds its own
   `.betterleaksignore` line -- plus anything already in history.
-* Nobody can bypass it, as of 2026-11-17 14:05. Both rulesets on `main` used to
-  list `OrganizationAdmin` and `RepositoryRole` with `bypass_mode:
-  pull_request`, so `gh pr merge --admin` skipped the scan. Both now read
-  `bypass_actors: []` and `current_user_can_bypass: never`, which means a red
-  `ci/woodpecker/pr/secrets` stops the merge for every account including an org
-  admin. `bypass_mode: pull_request` meant the old bypass applied to PR merges
-  only -- direct pushes to `main` were already refused -- so removing it changed
-  one thing: an admin could no longer merge around a failing check.
+* **Admin bypass is allowed, by decision** (operator call, 2026-11-17 evening).
+  Both rulesets on `main` carry `bypass_actors: [OrganizationAdmin,
+  RepositoryRole]` with `bypass_mode: pull_request`, so `gh pr merge --admin`
+  can land a PR over a red `ci/woodpecker/pr/secrets`. That was the state before
+  this gate existed; it was stripped for a few hours and then restored, because
+  a gate nothing can pass while Woodpecker is down converts a CI incident into a
+  total release freeze, and the alternative escape hatch -- editing the ruleset
+  mid-incident -- is a worse control than an attributable override.
+  `bypass_mode: pull_request` scopes it to PR merges only: direct pushes to
+  `main` are still refused (`pull_request`, `non_fast_forward`, `deletion`), so
+  the bypass never becomes a push path.
+  The enforced statement is therefore: **an ordinary merge cannot land with a red
+  scan; an admin merge can, and it leaves a trace.** Since that path is not
+  prevented, it has to be detected -- which it can be, from the API alone:
+
+  ```sh
+  R=metabolomics-us/fiehnlab-slurm-cluster
+  gh api "repos/$R/pulls?state=closed&per_page=100" --jq \
+    '.[] | select(.merged_at != null) | "\(.number) head=\(.head.sha[0:7]) merged_by=\(.merged_by.login // "?")"'
+  # for each head sha, ask whether the scan was red or never reported when it merged
+  gh api "repos/$R/commits/<head-sha>/status" --jq \
+    '[.statuses[] | select(.context | startswith("ci/woodpecker")) | "\(.context)=\(.state)"]'
+  ```
+
+  A merged PR whose `ci/woodpecker/pr/secrets` on the **head** commit reads
+  `failure` (or `pending` -- a required check that never reported also blocks an
+  ordinary merge, so passing on it was also an override) went in over the gate.
+  Re-scan that commit before deciding it was benign.
   `required_approving_review_count` is `0`, so no review is demanded in its
   place, and the `copilot_code_review` rule is `review_on_push: true` (requests a
   review, does not require a pass) with zero check runs on this repo, so it is
   inert and cannot strand a PR.
-  The cost is real: **if Woodpecker is down, nothing merges**, and the only way
-  out is to re-add a bypass actor rather than to merge anyway. Restore with a
+  `required_approving_review_count` is `0`, so no review is demanded in its
+  place, and the `copilot_code_review` rule is `review_on_push: true` (requests a
+  review, does not require a pass) with zero check runs on this repo, so it is
+  inert and cannot strand a PR.
+  The cost of the chosen posture is the other direction: a red scan *is*
+  mergeable by an admin, so the control leans on the detection recipe above
+  actually being run. To tighten it for a window -- an incident, a migration --
+  drop the actors, and put them back afterwards. Both directions are a
   full-object `PUT` (there is no PATCH for rulesets, see the note below):
 
   ```sh
@@ -219,16 +245,25 @@ workflow log on any PR.
   python3 - <<'PY'
   import json
   d = json.load(open('/tmp/rs.json'))
-  d['bypass_actors'] = [{"actor_type": "OrganizationAdmin", "bypass_mode": "pull_request"}]
+  # tighten for the window:
+  d['bypass_actors'] = []
+  # ...and restore the posture this repo normally runs with:
+  # d['bypass_actors'] = [
+  #   {"actor_type": "OrganizationAdmin", "bypass_mode": "pull_request"},
+  #   {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "pull_request"}]
   json.dump({k: d[k] for k in ("name","target","enforcement","conditions","rules","bypass_actors")
-             if k in d}, open('/tmp/rs-restore.json','w'))
+             if k in d}, open('/tmp/rs-put.json','w'))
   PY
   gh api -X PUT repos/metabolomics-us/fiehnlab-slurm-cluster/rulesets/23895854 \
-    --input /tmp/rs-restore.json
+    --input /tmp/rs-put.json
   ```
 
-  Ruleset 24010281 (`protect main`) was stripped the same way and is restored the
-  same way.
+  Ruleset 24010281 (`protect main`) takes the same edit if the same posture is
+  wanted there. Verify afterwards with
+  `gh api repos/.../rulesets/<id> --jq '{bypass: .bypass_actors, can: .current_user_can_bypass}'`
+  and re-read `.rules` to confirm the required contexts and `strict` survived the
+  round-trip -- a `PUT` writes the whole object, so a truncated body silently
+  removes rules.
 
 **That refusal was tested, not assumed.** PR #265 was branched off the commit
 *before* the last merge to `main`, with a comment in a file `main` had not
@@ -241,7 +276,12 @@ command, both directions:
 | `[]` | refused: `2 of 2 required status checks are expected` | `state=open merged=false` |
 | `[OrganizationAdmin]`, added temporarily | accepted | `state=closed merged=true` |
 
-Bypass was then set back to `[]` and both rulesets re-read `can_bypass=never`.
+Bypass was restored to `[OrganizationAdmin, RepositoryRole]` afterwards, on the
+operator's decision above: both rulesets re-read `can_bypass:
+pull_requests_only`, with required contexts `ci/woodpecker/pr/gates` +
+`ci/woodpecker/pr/secrets` and `strict_required_status_checks_policy: true`
+confirmed intact after the round-trip. The A/B stands as the measurement of what
+those actors actually do.
 
 Two things that test exposed, both worth remembering:
 
@@ -256,8 +296,9 @@ Two things that test exposed, both worth remembering:
   strict. Dump `.rules` rather than guessing field names.
 
 The probe's one-line comment did reach `main` during the bypass-on half of that
-A/B (that is what made the merge succeed), and the PR removing it is the change
-that re-proves ordinary merges still work under `bypass_actors: []`.
+A/B (that is what made the merge succeed), and the PR removing it (#266) merged
+normally, without `--admin`, which is the proof that ordinary merges were
+unaffected by the whole exercise.
 * `WOODPECKER_DEFAULT_WORKFLOW_LABELS=cluster=hive` does **not** apply to this
   workflow, because it declares its own labels. If someone deletes that `labels:`
   block the workflow would ask for `cluster=hive`, no docker agent advertises
@@ -314,11 +355,17 @@ Two draft PRs (#245, #156) branched off the old layout still report only
 until they are synced with `main` and re-run (`gh pr checkout`, `git merge main`,
 `git push`, or re-run the pipeline).
 
-To make the gate non-bypassable by admins, drop the bypass actors from the
-ruleset (or add classic protection with `enforce_admins: true`, which is what was
-trialled and then removed here in favour of one source of truth). Doing that
-means a Woodpecker outage stops all merges, so weigh it against the escape hatch
-of editing the ruleset instead.
+To make the gate non-bypassable by admins, drop the bypass actors from both
+rulesets -- that was done on 2026-11-17 14:05, measured (the A/B above), and
+reverted the same evening: with `current_user_can_bypass: never`, a Woodpecker
+outage stops *every* merge to `main`, including a fix for the outage itself.
+Reverting is a full-object `PUT` per the note above; the required contexts
+(`ci/woodpecker/pr/gates`, `ci/woodpecker/pr/secrets`) and
+`strict_required_status_checks_policy: true` are unchanged either way, so only
+the override path moves. Adding classic branch protection with
+`enforce_admins: true` is the other lever, but do not run both mechanisms at
+once: two sources of truth on one branch is how the stale-context lock in the
+section above happened.
 
 ### Verified on `main` itself (push leg, 2026-11-17)
 
