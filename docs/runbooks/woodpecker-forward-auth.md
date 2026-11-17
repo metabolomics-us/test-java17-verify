@@ -188,3 +188,5 @@ Two traps that send the search the wrong way:
   immediately fail (401), personal-token users are unaffected.
 - Rotate: create a new fine-grained token, re-converge with the new value, then
   delete the old one. Update the expiration reminder.
+
+<!-- probe: branch intentionally left one merge behind main to test whether admin bypass still applies (2026-11-17). Remove me. -->
