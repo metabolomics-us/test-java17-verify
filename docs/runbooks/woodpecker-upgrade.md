@@ -143,18 +143,26 @@ changed=7 unreachable=0 failed=0`; handlers restarted `woodpecker-server`,
   past the restart, so it executed work on 3.20.1. Six one-shot hive agents
   registered in the same window with labels `cluster=hive` /
   `cluster=hive-heavy`.
-* Pipelines started after the restart: 2 success (8 and 12 minutes), 4 still
-  running, no failed steps.
+* Pipelines started after the restart, tallied at 07:45Z: 9 success, 7 still
+  running, 1 killed. The killed one (pipeline 15373, repo 120, a
+  `pull_request` build) had `checkout`, `structural-gates`, `freshness`,
+  `applicability` and `unit-gates` already through, and `ui-gates`
+  reporting `Canceled` 35 minutes *after* the restart — and the 30 minutes
+  **before** the restart contained 19 killed pipelines on their own, so kills
+  are this fleet's normal superseded-PR-cancel pattern, not restart damage.
+  Re-tally with the `pipelines` query above rather than trusting this number.
 * Still open from this checklist: check 3's labelled half — a workflow with
-  `labels: {backend: docker}` seen running on the local agent specifically —
-  and the final status of the four pipelines that were in flight. Re-check
-  with the `pipelines` query above rather than trusting this note.
+  `labels: {backend: docker}` seen running on the local agent specifically.
+  The agent advertised `{"backend":"docker"}` and `last_work` moved past the
+  restart, which shows it took work; it does not show a labelled workflow chose
+  it over a hive agent.
 * Version skew measured, not assumed: the hive agents run the beegfs binary
   `sha256:303bd91d1fc2…`, which is the official **3.18.1** agent (3.20.1 is
   `sha256:3df4f4cd21f1…`), and they stayed connected — see "Why the agent can
   lag the server". `scripts/fetch-agent.sh` in
-  `metabolomics-us/woodpecker-slurm` still defaults its version argument to
-  3.18.1.
+  `metabolomics-us/woodpecker-slurm` now defaults to 3.20.1 (PR #29), but
+  nothing runs it automatically, so the beegfs binary these agents exec is
+  still the 3.18.1 one until someone runs it.
 
 Pre-migration dump: `pg_dump --format=custom` of the live server to
 `/root/backups/woodpecker-pre-3.20.1-20261117T063024Z.dump` — 9.9 GB, 156 TOC
