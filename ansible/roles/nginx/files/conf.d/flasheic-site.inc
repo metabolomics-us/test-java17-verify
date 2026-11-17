@@ -40,7 +40,7 @@ location ~ ^/(viewer|performance|about)(/|$) {
     add_header Cache-Control "no-cache" always;
     include conf.d/flasheic-site-headers.inc;
 }
-location ~ ^/docs/(rest|map-server)(/|$) {
+location ~ ^/docs/(rest|mcp|map-server)(/|$) {
     root /srv/flasheic-site/current;
     try_files $uri /_flasheic_spa_index;
     add_header Cache-Control "no-cache" always;

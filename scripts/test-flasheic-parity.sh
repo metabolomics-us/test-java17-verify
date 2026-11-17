@@ -4,6 +4,7 @@
 # byte-identical to their source in metabolomics-us/flasheic (deploy/whiteale/).
 #
 #   nginx/*              copied from flasheic main 3ea608b
+#   nginx/conf.d/flasheic-site.inc  from flasheic #169 (f137443): SPA route /docs/mcp
 #   overlay/*, telemetry/*  copied from flasheic feat/whiteale-docker-images 697e8e5 (#165)
 #
 # A deliberate refresh is: copy the new files, update the sums below and the
@@ -20,7 +21,7 @@ want = {
  "flasheic_nodes/files/flasheic.service": "c24ca0c9c049ef44da84f1e95f1fd16212c745fa983afdd93f65fae94ba228c7",
  "flasheic_nodes/files/flasheic-tmpfiles.conf": "01ba74a850e44edf8b0125c96c6a28a8fa49318e8901d13c45d7d55feb3feaae",
  "nginx/files/conf.d/flasheic.conf": "a87baedb3038dda10dd0f9b9d6ad165f1861629580afc4fab83177c55106257c",
- "nginx/files/conf.d/flasheic-site.inc": "3324e523afec93de31a230cadabf19f229c18fc9600df00ccd1658713432b47d",
+ "nginx/files/conf.d/flasheic-site.inc": "b5b5c004022ebf939166a4f5d90bb3857a2f185244fd8c5cb0c791f9786cb8e1",
  "nginx/files/conf.d/flasheic-site-headers.inc": "056901cfc49789d856b917811e2ad7d172acc06ba7b43d286e66a600cfb63c9b",
  "nginx/files/conf.d/flasheic-ratelimit.conf": "4987717f48f713a0a85e8562108b6b5113f5b0efcd2aabf4158ef84a66ac7abd",
  "nginx/files/conf.d/flasheic-admin.inc": "28ec79f0de45076031def709d8fb901b38c042eeebc623bab05c86538301e207",
