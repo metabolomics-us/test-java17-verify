@@ -11,10 +11,15 @@ cd "$ROOT" || exit 1
 python3 - <<'PY'
 import sys, yaml
 tasks = yaml.safe_load(open("ansible/roles/nginx/tasks/main.yml"))
+names = [t.get("name") for t in tasks]
 by = {t.get("name"): t for t in tasks}
 bad = 0
 def chk(name, want):
     global bad
+    if names.count(name) != 1:
+        print(f"  FAIL: {name}: expected exactly one task, found {names.count(name)}")
+        bad = 1
+        return
     got = by[name].get("check_mode")
     ok = got is False if want is False else got is not False
     print(f"  {'ok' if ok else 'FAIL'}: {name}: check_mode={got!r}")
