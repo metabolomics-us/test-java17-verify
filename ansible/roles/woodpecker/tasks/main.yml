@@ -76,6 +76,47 @@
     - restart oauth2-proxy-ci
   when: woodpecker_runtime == 'apptainer'
 
+# forward-auth on a build that does not know the setting is silent: the env file
+# is written, the server starts clean, the flag is ignored, and everyone who
+# passes Cognito is handed Woodpecker's own forge login -- which reads as
+# "Cognito is broken" (docs/runbooks/woodpecker-forward-auth.md). So before any
+# of that is written, the build that will actually serve CI is asked for its own
+# flag list. A build cannot be judged from documentation, and a check that is
+# skipped when the build is wrong is the check that was missing.
+- name: Deploy the forward-auth build check
+  ansible.builtin.copy:
+    src: woodpecker-server-capability.sh
+    dest: /usr/local/bin/woodpecker-server-capability.sh
+    mode: "0755"
+  when: woodpecker_forward_auth | bool
+
+# Run as the user the unit runs as, against the runtime the unit uses, so the
+# answer describes the server that will start rather than some other binary.
+- name: Ask the server build which forward-auth flags it supports
+  ansible.builtin.command:
+    cmd: /usr/local/bin/woodpecker-server-capability.sh --run {{ woodpecker_server_capability_exec }}
+  register: woodpecker_capability
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ 'woodpecker' if woodpecker_runtime == 'apptainer' else 'root' }}"
+  when: woodpecker_forward_auth | bool and not ansible_check_mode
+
+# rc 1 is "this build ignores forward-auth"; rc 2 is "could not ask it" (no
+# binary, no help output) -- neither may converge into a half-authenticated CI.
+- name: Refuse to enable forward-auth on a build that cannot honour it
+  ansible.builtin.assert:
+    that: woodpecker_capability.rc | default(2) == 0
+    fail_msg: >-
+      {{ woodpecker_capability.stdout | default('cannot-judge: the build was not asked (check mode?)') }}
+      -- WOODPECKER_FORWARD_AUTH would be written to /etc/woodpecker/server.env and ignored, which
+      shows every Cognito user the GitHub login page. Build the fork, pin it with
+      woodpecker_server_image (digest, not tag), and converge again;
+      docs/runbooks/woodpecker-forward-auth.md.
+    success_msg: "{{ woodpecker_capability.stdout | default('') }}"
+    quiet: true
+  when: woodpecker_forward_auth | bool
+
 - name: Config directory
   ansible.builtin.file:
     path: /etc/woodpecker
