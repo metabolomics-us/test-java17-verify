@@ -153,16 +153,26 @@ changed=7 unreachable=0 failed=0`; handlers restarted `woodpecker-server`,
   **before** the restart contained 19 killed pipelines on their own, so kills
   are this fleet's normal superseded-PR-cancel pattern, not restart damage.
   Re-tally with the `pipelines` query above rather than trusting this number.
-* Still open from this checklist: check 3's labelled half — a workflow with
-  `labels: {backend: docker}` seen running on the local agent specifically.
-  The agent advertised `{"backend":"docker"}` and `last_work` moved past the
-  restart, which shows it took work; it does not show a labelled workflow chose
-  it over a hive agent. Attempted on a throwaway branch (`probe/backend-label`,
-  pipeline 15392): the server rejected the config with
-  `yaml: unmarshal errors: line 24: cannot unmarshal !!str into map[string]string`
-  and the branch was deleted afterwards, so the labelled path is still unproven.
-  Reproduce by pushing a branch whose `.woodpecker.yml` asks for that one label
-  and comparing `workflows.agent_id` with the persistent agent's id.
+* Closed from this checklist: check 3's labelled half -- a workflow with
+  `labels: {backend: docker}` seen running on the docker agent specifically.
+  Proven on 2026-11-17 in **pipelines 188 and 189** (repo 34, branch
+  `ci/probe-docker-label-routing`): `workflows.agent_id` was **11559**
+  (`kvm-node-12-ci-agent`, `backend=docker`, capacity 8) both times, and the
+  `route-proof` step passed in 3-4 s. The earlier `probe/backend-label` attempt
+  failed only because `labels:` was written as a string, not a map. Two things
+  the probe established beyond the assignment itself:
+
+  * a workflow declaring **any** label of its own gets no
+    `WOODPECKER_DEFAULT_WORKFLOW_LABELS` (`cluster=hive`) -- see
+    `pipeline/frontend/builder/builder.go:201-205` at v3.20.1 -- which is why a
+    `backend: docker` request schedules at all; and
+  * `whiteale-docker-9905` carries `{"!backend":"docker","cluster":"hive"}` and
+    is correctly excluded, so the label is a requirement, not a preference.
+
+  Reproduce with `SELECT p.number, w.agent_id, a.name FROM pipelines p JOIN
+  workflows w ON w.pipeline_id=p.id JOIN agents a ON a.id=w.agent_id WHERE
+  p.repo_id=34 AND p.number IN (188,189);` against the server database, or read
+  the `secrets` workflow that now depends on this routing daily.
 * Version skew measured, not assumed: the one-shot hive agents report **3.18.1**,
   a build whose official tarball hashes `sha256:303bd91d1fc2…` (3.20.1 is
   `sha256:3df4f4cd21f1…`), and they stayed connected — see "Why the agent can

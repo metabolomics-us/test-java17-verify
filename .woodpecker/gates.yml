@@ -1,5 +1,15 @@
 # Woodpecker CI (ci.metabolomics.us) -- the fiehnlab-slurm-cluster gate.
 #
+# Workflow 1 of 2 in this directory. Woodpecker runs every file in .woodpecker/
+# as its own workflow and ignores a root .woodpecker.yml once the directory
+# exists, so a workflow that needs a different runner lives here instead of in
+# one overloaded file. Workflow 2 (.woodpecker/secrets.yml) scans for secrets on
+# a docker agent. Each workflow posts its own commit status whose context is
+# `ci/woodpecker/<event>/<workflow>`, where <workflow> is derived from the FILE
+# PATH (pipeline/frontend/builder/builder.go:91, `Name: SanitizePath(y.Name)`) --
+# there is no `name:` key in the workflow schema, so renaming this file renames
+# the check. Hence: `ci/woodpecker/pr/gates` and `ci/woodpecker/pr/secrets`.
+#
 # Runs scripts/test-all.sh (the repo's own pre-merge gate) on a pinned
 # toolchain; see ops/ci/woodpecker-gates.sh for exactly what is and is not
 # checked. It needs NO secrets: the Ansible vault is never decrypted in CI.
@@ -26,6 +36,8 @@ when:
 
 skip_clone: true
 
+# Explicit labels replace WOODPECKER_DEFAULT_WORKFLOW_LABELS (=cluster=hive)
+# rather than adding to it -- see the note in .woodpecker/secrets.yml.
 labels:
   cluster: hive
 
