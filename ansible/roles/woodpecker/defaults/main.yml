@@ -258,7 +258,8 @@ woodpecker_database_datasource: "{{ woodpecker_data_dir }}/woodpecker.sqlite?_jo
 woodpecker_database_max_connections: 20
 woodpecker_database_idle_connections: 4
 
-# Labels the local Docker agent advertises (FILTER_LABELS), e.g. ["backend=docker"].
+# Labels the local Docker agent advertises (WOODPECKER_AGENT_LABELS), e.g.
+# ["backend=docker"]. Empty = it takes only work with no label requirement.
 # Empty = it takes only work with no label requirement.
 woodpecker_local_agent_labels: []
 
