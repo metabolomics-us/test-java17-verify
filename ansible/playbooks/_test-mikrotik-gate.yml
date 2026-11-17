@@ -1,0 +1,18 @@
+---
+# Fixture for scripts/test-mikrotik-opt-in.sh. Converges the real monitoring role and
+# lets --tags mikrotik_inventory select the task file under test, so the opt-in decision
+# is made by Ansible through the same role entry point site.yml uses — not by a
+# reimplementation in shell, and not by importing the task file out of role context
+# (which would silently drop roles/monitoring/defaults and test a different config).
+#
+# Check mode, local connection, and an inventory copy with no group_vars beside it, so
+# the encrypted vault is never loaded and the credential is whatever -e says it is. The
+# cases here stop at the gate (a debug message or an assert), so nothing can reach the
+# tasks that would install a collector.
+- name: MikroTik inventory opt-in gate
+  hosts: all
+  connection: local
+  gather_facts: false
+  become: false
+  roles:
+    - monitoring

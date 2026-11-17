@@ -18,16 +18,37 @@
     group: "{{ node_exporter_textfile_group }}"
     mode: "3775"
 
+- name: Explain that the network inventory is opted out
+  ansible.builtin.debug:
+    msg: >-
+      MikroTik DHCP/neighbor inventory is disabled (mikrotik_inventory_enabled=false),
+      so no collector is installed and no credential is written. To turn it on: restore
+      vault_mikrotik_monitor_password, set mikrotik_inventory_known_hosts to verified
+      OpenSSH host keys for MAIN and each configured SAC, then set
+      mikrotik_inventory_enabled=true. SNMP collectors are independent of this.
+  when: not (mikrotik_inventory_enabled | bool)
+
 - name: Explain missing network inventory credential
   ansible.builtin.debug:
     msg: >-
-      MikroTik DHCP/neighbor inventory is not configured. Restore the existing
-      monitor credential as vault_mikrotik_monitor_password and provide verified
+      MikroTik DHCP/neighbor inventory is enabled but has no credential. Restore the
+      existing monitor credential as vault_mikrotik_monitor_password and provide verified
       mikrotik_inventory_known_hosts. SNMP collectors are independent.
-  when: vault_mikrotik_monitor_password | default('') | length == 0
+  when:
+    - mikrotik_inventory_enabled | bool
+    - vault_mikrotik_monitor_password | default('') | length == 0
 
+# Opt-in, and deliberately not "the credential exists". vault_mikrotik_monitor_password
+# is a committed encrypted value in group_vars/all/main.yml, so keying the gate on it
+# meant every `--tags monitoring` convergence of the head ran the assert below and aborted
+# the play while mikrotik_inventory_known_hosts had no value — which took the certificate
+# expiry probe, Grafana and Prometheus work down with it (2026-11-16, head kvm-node-12).
+# Enabling the feature is now an explicit, reviewable decision; scripts/test-mikrotik-opt-in.sh
+# pins all four states.
 - name: Provision read-only MikroTik inventory
-  when: vault_mikrotik_monitor_password | default('') | length > 0
+  when:
+    - mikrotik_inventory_enabled | bool
+    - vault_mikrotik_monitor_password | default('') | length > 0
   block:
     - name: Require pinned SSH host keys
       ansible.builtin.assert:
