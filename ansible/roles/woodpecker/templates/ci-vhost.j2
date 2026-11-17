@@ -19,7 +19,11 @@
 # is also how it obtains the token it uses to list repos, register
 # webhooks, clone and post statuses. GitHub therefore stays underneath,
 # but only as a one-time authorisation per user -- the recurring login is
-# this one.
+# this one. A forward-auth build (WOODPECKER_FORWARD_AUTH, the fork in
+# docs/runbooks/woodpecker-forward-auth.md) drops that last login: Cognito is
+# then the only sign-in, and X-Auth-Request-Email becomes the whole proof of
+# identity -- so every location that cannot authenticate the caller has to clear
+# that header instead of forwarding whatever the client sent.
 upstream woodpecker_grpc { server {{ woodpecker_grpc_addr }}; }
 
 server {
@@ -63,7 +67,10 @@ server {
         proxy_set_header Content-Length "";
     }
 
-    # Agents. No auth_request: see the note above.
+    # Agents. No auth_request: see the note above. Identity headers are not
+    # cleared here because there is nothing to clear: an agent authenticates with
+    # WOODPECKER_AGENT_TOKEN in gRPC metadata and the server reads no HTTP header
+    # on this path.
     location /proto. {
         grpc_pass grpc://woodpecker_grpc;
         # Agent gRPC streams can be idle in the server->agent direction for the
@@ -83,6 +90,20 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
+        # No auth_request here (webhooks arrive with no session), so nothing in
+        # this location can say who the caller is -- and nginx forwards client
+        # headers as they arrive. A forward-auth build reads X-Auth-Request-Email
+        # as proof of identity, so an anonymous request to /api/user could name
+        # any user it liked, and /api/user/token would hand out that user's API
+        # token. Cleared to "" so the caller cannot choose its own identity;
+        # `location /` below sets the real value from oauth2-proxy's answer.
+        # proxy_set_header does not inherit into a location that declares its
+        # own, so this belongs here and not at server level. Enforced by
+        # scripts/test-ci-vhost-identity-headers.sh.
+        proxy_set_header X-Auth-Request-Email "";
+        proxy_set_header X-Auth-Request-User "";
+        proxy_set_header X-Auth-Request-Groups "";
+        proxy_set_header X-Auth-Request-Preferred-Username "";
         proxy_buffering off;
         proxy_read_timeout 3600s;
     }

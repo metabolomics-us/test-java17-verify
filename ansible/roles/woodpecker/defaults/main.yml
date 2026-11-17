@@ -75,7 +75,16 @@ woodpecker_grpc_secret: ""
 # Only the browser surface is gated. The nginx role's vhost leaves
 # /proto.* (agents, gRPC) and /api/* (webhooks, token API) open, because
 # neither has a session and gating them breaks the agent and every build
-# trigger respectively.
+# trigger respectively. Because /api/* is open, it must never pass on an
+# identity header the caller supplied: a forward-auth build trusts
+# X-Auth-Request-Email as proof of who the request is from, so the vhost
+# clears those headers wherever there is no auth_request to establish them
+# (scripts/test-ci-vhost-identity-headers.sh holds that line).
+#
+# "GitHub cannot be swapped out" describes the OFFICIAL build. The forward-auth
+# fork (woodpecker_forward_auth below, docs/runbooks/woodpecker-forward-auth.md)
+# does swap it out for the proxy's identity plus one shared forge token, which
+# is why enabling it requires both that build and that header clearing.
 woodpecker_oauth2_proxy: true
 woodpecker_oauth2_listen: "127.0.0.1:4181"
 woodpecker_oidc_issuer: "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0PCp"
@@ -132,8 +141,12 @@ woodpecker_trusted_clone:
 # always what expires first and GitHub is authorised once per person.
 woodpecker_session_expires: 720h
 # Forward-auth: trust the oauth2-proxy identity header so Cognito is the only
-# login and GitHub OAuth is never shown. OFF by default; requires the fork
-# that ships WOODPECKER_FORWARD_AUTH.
+# login and GitHub OAuth is never shown. OFF by default, and enabling it takes
+# two things the official build/vhost do not provide: the fork that ships
+# WOODPECKER_FORWARD_AUTH (the role asks the running build for its own flag list
+# and refuses to write the env file without it) and the vhost clearing
+# X-Auth-Request-* on the locations that have no auth_request, so an anonymous
+# /api/* call cannot pick the identity it wants to be.
 woodpecker_forward_auth: false
 # Shared forge token the server uses for forge-backed operations (repo listing,
 # webhooks, statuses) on behalf of forward-auth users who have no personal
@@ -205,6 +218,21 @@ woodpecker_server_image: "docker.io/woodpeckerci/woodpecker-server@sha256:58dafb
 woodpecker_agent_image: "docker.io/woodpeckerci/woodpecker-agent@sha256:73ee7cc63161b40bfefa4a26eae45c518a09124ab34f7e3c5e781df85e1ba4ac"
 #   quay.io/oauth2-proxy/oauth2-proxy:v7.6.0
 woodpecker_oauth2_proxy_image: "quay.io/oauth2-proxy/oauth2-proxy@sha256:dcb6ff8dd21bf3058f6a22c6fa385fa5b897a9cd3914c88a2cc2bb0a85f8065d"
+
+# How to ask the build that will actually serve CI for its own flag list, for
+# the forward-auth capability gate in tasks/main.yml. The entrypoint inside the
+# pinned server image is `/bin/woodpecker-server` (read from the image config of
+# the amd64 manifest above, not assumed), and --containall keeps the host's
+# environment out of the answer the same way the unit's ExecStart does.
+# Forward-auth needs a build that carries WOODPECKER_FORWARD_AUTH, which the
+# official image does not: point woodpecker_server_image at the fork build
+# (docs/runbooks/woodpecker-forward-auth.md) before enabling it.
+woodpecker_server_capability_exec: >-
+  {{ '/usr/bin/apptainer exec --containall --no-home '
+     ~ woodpecker_images_dir ~ '/woodpecker-server-'
+     ~ (woodpecker_server_image | regex_replace('^.*@sha256:', ''))[:12] ~ '.sif /bin/woodpecker-server'
+     if woodpecker_runtime == 'apptainer'
+     else '/usr/local/bin/woodpecker-server' }}
 
 # ── database ──────────────────────────────────────────────────────────────
 # sqlite3 is the standalone default. Production uses the shared PostgreSQL on
