@@ -72,6 +72,10 @@
       | map('regex_replace', '^', '--allow ') | join(' ') }}
   register: nginx_conf_d_plan
   changed_when: false
+  # Read-only planner (it only prints keep/purge/refuse lines), so it must run
+  # under --check: skipped, nginx_conf_d_plan has no stdout_lines and the assert
+  # below fails the whole check run. The removal task stays check-aware.
+  check_mode: false
   # 0 = nothing to refuse, 3 = there are files it will not touch. Anything else
   # is a broken invocation (an empty --managed list, for instance, which would
   # mean the checkout ships no vhosts at all) and must stop the run.
