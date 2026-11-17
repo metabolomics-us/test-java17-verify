@@ -125,7 +125,9 @@ Check, in this order, because each one is a different failure mode:
 * Fixture `scripts/fixtures/woodpecker-options-3.20.1.json` captured; option sets
   compared against `v3.18.1` (nothing removed or renamed).
 * The two dead option names above corrected.
-* Still not affected: forward-auth remains fork-only — `grep -ci forward` over the
-  whole `v3.20.1` tree returns nothing, and the option fixture asserts that the
-  three `WOODPECKER_FORWARD_AUTH*` names are absent from the official build, so
-  issue #254 stays open after this bump.
+* Still not affected: forward-auth remains fork-only — no `WOODPECKER_FORWARD_*`
+  name exists anywhere in the `v3.20.1` tree (0 matching files over `*.go`/`*.md`,
+  same at `v3.18.1`), and the option fixtures assert that the three
+  `WOODPECKER_FORWARD_AUTH*` names are absent from the official build, so issue #254
+  stays open after this bump. (The bare word "forward" appears in 7 unrelated `.go`
+  files, which is why the gate checks names, not words.)

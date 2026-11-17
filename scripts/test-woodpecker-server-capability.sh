@@ -5,10 +5,12 @@
 # on a stock upstream build is a SILENT NO-OP. The server starts cleanly, the
 # flag is unknown to it, and everyone who reaches ci.metabolomics.us through
 # Cognito then lands on Woodpecker's own GitHub login page -- which reads as
-# "Cognito broke" while Cognito is doing its job. Upstream v3.18.1 has no
-# forward-auth flag at all (checked: cmd/server/flags.go at tag v3.18.1 lists
+# "Cognito broke" while Cognito is doing its job. Upstream has no forward-auth
+# flag at all (checked at v3.18.1 and v3.20.1: cmd/server/flags.go lists
 # forge-oauth-client, session-expires, authenticate-public-repos, ... and no
-# "forward"), so only the fork build can honour it.
+# "forward"; and no WOODPECKER_FORWARD_* name appears in any *.go/*.md file of
+# either tag), so only the fork build can honour it. The assertion is on the names,
+# not on the word "forward", which occurs in unrelated code.
 #
 # The tool under test judges the build that will actually run, from
 # `<server binary> --help`. Everything decided here is tested offline against
@@ -21,7 +23,9 @@ fail=0
 [ -f "$S" ] || { echo "FAIL: $S missing"; exit 1; }
 
 # Help text as upstream v3.18.1 prints it (flag names from cmd/server/flags.go
-# at that tag), with none of the forward-auth flags.
+# at that tag), with none of the forward-auth flags. The flag-name set is identical
+# at v3.20.1 -- compared through the captured option fixtures in
+# scripts/fixtures/ -- so this text stays representative of the pinned build.
 STOCK_HELP='NAME:
    woodpecker-server - Woodpecker CI server
 
