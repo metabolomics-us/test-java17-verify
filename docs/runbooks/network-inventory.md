@@ -45,8 +45,22 @@ Set `mikrotik_inventory_known_hosts` to verified OpenSSH host keys for
 independently authenticated router console. The collector rejects unknown or
 changed keys. A fresh network keyscan alone does not establish trust.
 
-The monitoring role's `tasks/mikrotik_inventory.yml` skips reconfiguration without
-the vault credential; it does not remove an existing installation. With it, the role restores the original Paramiko dependency, an
+Enabling the collector takes all three, in this order, because a partial enable must not
+install a collector that cannot authenticate or cannot verify the router it talks to:
+
+1. `vault_mikrotik_monitor_password` — the credential, in the vault.
+2. `mikrotik_inventory_known_hosts` — verified host keys, as above.
+3. `mikrotik_inventory_enabled: true` — the switch, in host/group vars, never on the
+   command line.
+
+`mikrotik_inventory_enabled` defaults to `false`. It is a variable rather than "does the
+credential exist" because `vault_mikrotik_monitor_password` is a committed encrypted value
+that may be present but unusable: keying the gate on its existence made the host-key assert
+run on every `--tags monitoring` convergence and abort the play — certificate probe,
+Grafana and Prometheus included — while no pinned keys existed (2026-11-16). The role still
+never removes an existing installation.
+
+`tasks/mikrotik_inventory.yml` with all three set restores the original Paramiko dependency, an
 unprivileged collector, a root-only environment file and a five-minute timer.
 `mikrotik_inventory_main_host` defaults to `192.168.5.1`;
 `mikrotik_inventory_sac_host` defaults to `10.10.22.2` and can explicitly be empty
