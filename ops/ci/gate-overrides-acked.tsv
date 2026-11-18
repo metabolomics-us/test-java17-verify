@@ -1,0 +1,20 @@
+# Overrides reviewed and accepted, one per line: PR<TAB>context<TAB>notes.
+#
+# gate-override-audit.py reports a merge whose required check was not `success` on the
+# PR head commit. Most such merges will turn out to be legitimate -- an admin merge
+# during a Woodpecker outage is exactly the escape hatch the operator kept bypass for
+# on 2026-11-17 (docs/runbooks/secret-scanning.md) -- and an audit that stays red
+# forever gets ignored, which is how a real override starts shipping unnoticed.
+# This file is how a reviewed merge stops being an open finding.
+#
+# Acknowledging is not deleting. Acknowledged overrides are still printed, under an
+# `ack` label, and still counted in the summary, because "we looked at it and accepted
+# it" is the record the bypass policy is premised on. The notes column should say WHY
+# it was acceptable and what was checked afterwards -- for a secret-scan override, the
+# re-scan that was run over the range, or the finding that the diff touched no secret.
+#
+# A malformed line makes the whole audit exit non-zero rather than being skipped: one
+# typo here must not quietly un-flag an override.
+#
+# Empty by design. Nothing has been reviewed and accepted by a human yet; the
+# findings the audit reports stand open until someone with the context signs them off.
