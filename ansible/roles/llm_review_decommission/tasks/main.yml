@@ -12,17 +12,19 @@
 # The nginx vhost is removed by the nginx role's conf.d purge (the file is no
 # longer shipped), not here.
 
-# `failed_when` only swallows "unit not found": a real failure to stop still stops.
-- name: Stop and disable the llm-review unit (absent is fine)
+# Stop only while the unit file is still there; once it is gone the unit is
+# unknown to systemd and there is nothing to stop. A real failure to stop fails.
+- name: Look for the llm-review unit file
+  ansible.builtin.stat:
+    path: /etc/systemd/system/llm-review.service
+  register: llm_review_decom_unit_stat
+
+- name: Stop and disable the llm-review unit
   ansible.builtin.systemd:
     name: llm-review
     state: stopped
     enabled: false
-  register: llm_review_decom_unit
-  failed_when:
-    - llm_review_decom_unit.failed | default(false)
-    - "'Could not find the requested service' not in (llm_review_decom_unit.msg | default(''))"
-    - "'not found' not in (llm_review_decom_unit.msg | default(''))"
+  when: llm_review_decom_unit_stat.stat.exists
 
 - name: Remove the llm-review unit file
   ansible.builtin.file:
