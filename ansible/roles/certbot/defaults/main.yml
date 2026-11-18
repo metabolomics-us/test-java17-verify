@@ -77,5 +77,4 @@ certbot_webroot_lineages:
   - grafana.metabolomics.us
   - masswiki.mcp.metabolomics.us
   - mcp.metabolomics.us
-  - review.metabolomics.us
   - viking.metabolomics.us
