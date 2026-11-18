@@ -202,4 +202,10 @@ checkout) — only `SRC_MODE=git` clones, and the head has no GitHub credentials
 **boots hardened** (the kickstart `%post` writes the SSH policy and installs fail2ban; the common +
 head roles keep them converged): key-only from outside, password allowed only for **non-root from
 the `.5` fabric**, **root key-only everywhere**, and **fail2ban** bans repeat offenders
-(`fail2ban-client status sshd`). Rotate the bootstrap `admin` password after first login.
+(`fail2ban-client status sshd`). The `admin` account is **key-only**: the kickstart stores no
+password and locks the account in `%post`, so the `.5`-fabric `PasswordAuthentication yes` has
+nothing to satisfy for it. In with the cluster key
+(`ssh -i ~/.ssh/fiehnlab_cluster_ed25519 admin@192.168.5.31`). If an iKVM/SOL console login needs a
+password, set one deliberately at that moment (`sudo passwd admin`) rather than carrying one in the
+kickstart — a committed crypt(3) hash is the offline-attack artifact even when the plaintext is
+absent (#269; `scripts/test-kickstart-credentials.sh` fails the gate if one reappears).
