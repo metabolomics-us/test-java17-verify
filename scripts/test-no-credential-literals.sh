@@ -142,11 +142,28 @@ if not names:
     print("FAIL\tfile-list\ttracked file list is empty -- refusing to report clean")
     sys.exit(0)
 
+# Anything this scan does not open has to be named. `git ls-files` includes mode-120000
+# entries (ansible/inventory/{group_vars,host_vars} are symlinks onto directories whose
+# files are tracked under their own paths) and nothing here may treat "not opened" as
+# "checked" -- that is the same silence that let three scans in this review report a clean
+# result over a directory nobody had written to. The byte cap is env-overridable so the
+# self-test can prove the skip is reported instead of trusting it never happens.
+MAX_BYTES = int(os.environ.get("CRED_SCAN_MAX_BYTES", str(64 * 1024 * 1024)))
+
 findings, suppressed, scanned = 0, 0, 0
+skipped = []
 for name in names:
     p = root / name
+    if p.is_symlink() and p.resolve().is_dir():
+        skipped.append((name, "symlink onto a directory, whose files are tracked under their own paths"))
+        continue
     try:
         if not p.is_file():
+            skipped.append((name, "not a regular file"))
+            continue
+        size = p.stat().st_size
+        if size > MAX_BYTES:
+            skipped.append((name, f"{size} bytes exceeds CRED_SCAN_MAX_BYTES={MAX_BYTES}"))
             continue
         raw = p.read_bytes()
     except OSError as e:
@@ -168,11 +185,16 @@ for name in names:
                 findings += 1
                 print(f"FAIL\t{name}:{lineno}\tiscrypted-literal: a stored hash, not a render-time value: {text[:80].strip()}")
 
+if skipped:
+    listed = "; ".join(f"{n} ({why})" for n, why in skipped[:12])
+    more = f" (+{len(skipped) - 12} more)" if len(skipped) > 12 else ""
+    print(f"INFO\tskipped\t{len(skipped)} entries not opened, so not certified: {listed}{more}")
 if scanned == 0:
     print("FAIL\tscanned\t0 readable files matched -- refusing to report clean")
 elif findings == 0:
     print(f"OK\tscanned\t{scanned} tracked files, 0 credential literals"
-          + (f", {suppressed} allowlisted" if suppressed else ""))
+          + (f", {suppressed} allowlisted" if suppressed else "")
+          + (f", {len(skipped)} skipped above" if skipped else ""))
 else:
     print(f"INFO\ttotal\t{findings} finding(s) over {scanned} files, {suppressed} allowlisted")
 PY
@@ -269,6 +291,16 @@ if [ "${false_pos:-0}" -eq 0 ]; then
   ok "render-time injection, @@TOKEN@@ and shell positional noise all pass (no false positive)"
 else
   bad "checker rejected compliant render-time patterns (${false_pos} findings) — fix the checker, not the templates"
+fi
+
+# a file the scan cannot open must be named, never silently passed over: force the case by
+# shrinking the byte cap, so "skipped" is a claim this test has observed rather than one it
+# hopes is vacuous.
+tiny_out="$(CRED_SCAN_MAX_BYTES=40 scan dir "$tmp")"
+if printf '%s' "$tiny_out" | grep -q 'skipped'; then
+  ok "a file too large for the cap is reported as skipped, not counted as clean"
+else
+  bad "CRED_SCAN_MAX_BYTES=40 produced no 'skipped' line -- unread files are being passed over in silence: ${tiny_out:-nothing}"
 fi
 
 # fail-closed: an empty directory must not read as clean
