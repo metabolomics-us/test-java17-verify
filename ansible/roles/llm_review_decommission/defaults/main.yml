@@ -1,7 +1,0 @@
----
-# Same values as roles/certbot/defaults; repeated because role defaults are not
-# shared between roles.
-llm_review_decom_certbot_user: certbot
-llm_review_decom_certbot_config_dir: /etc/letsencrypt
-llm_review_decom_certbot_wrapper: /usr/local/sbin/certbot-apptainer
-llm_review_decom_cert_name: review.metabolomics.us
