@@ -226,10 +226,37 @@ workflow log on any PR.
   `failure` (or `pending` -- a required check that never reported also blocks an
   ordinary merge, so passing on it was also an override) went in over the gate.
   Re-scan that commit before deciding it was benign.
-  `required_approving_review_count` is `0`, so no review is demanded in its
-  place, and the `copilot_code_review` rule is `review_on_push: true` (requests a
-  review, does not require a pass) with zero check runs on this repo, so it is
-  inert and cannot strand a PR.
+
+  That recipe is scripted, because a control that depends on someone remembering to
+  hand-page through 250 merged PRs does not get run:
+
+  ```sh
+  ops/ci/gate-override-audit.py --since 2026-11-10 \
+    --acked ops/ci/gate-overrides-acked.tsv      # exit 1 = an unreviewed override
+  ```
+
+  It reports three distinct things, and keeping them distinct is the whole design:
+  **override** (the control was in force and was not green), **no-CI** (nothing
+  Woodpecker-shaped ran on that head at all, a coverage gap rather than a walk-past)
+  and **uncontrolled** (the merge predates the control, so there was nothing to
+  override). Reading the last two as overrides is not a theoretical worry: the first
+  version of this audit reported 86 overrides across 52 PRs, all of them invented, by
+  assuming today's check names had always existed. `ci/woodpecker/pr/secrets` began
+  2026-11-17T21:31:32Z and `ci/woodpecker/pr/gates` the same moment; before the split
+  the merge gate was `ci/woodpecker/pr/woodpecker`, because the context name comes
+  from the workflow file path. `ops/ci/required-contexts.tsv` declares when each
+  control came into force, and the format is a full timestamp for a reason -- a
+  bare date there made every merge in the 21 hours before the scan's first run look
+  like an override.
+
+  What it currently finds over all history (`--since 2026-09-01`, 120 merged PRs):
+  three merges that landed with the gate reporting `failure` on the head commit --
+  #187, #200, #197, all `ci/woodpecker/pr/woodpecker=failure`, all before the bypass
+  actors existed, so they went in with the ruleset of the day reporting red -- one
+  no-CI gap (#196), 76 clean, and 40 uncontrolled merges from before the ruleset was
+  created 2026-09-23T18:58:45Z. `ops/ci/gate-overrides-acked.tsv` is deliberately
+  empty: those three have not been reviewed and accepted by anyone, and acknowledging
+  is a human act with a reason in the notes column.
   `required_approving_review_count` is `0`, so no review is demanded in its
   place, and the `copilot_code_review` rule is `review_on_push: true` (requests a
   review, does not require a pass) with zero check runs on this repo, so it is

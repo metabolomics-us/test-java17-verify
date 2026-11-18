@@ -1,0 +1,55 @@
+# When each CI control came into force on main, and under which check-run name.
+#
+# gate-override-audit.py asks, for a PR merged at time T, which controls were in
+# force at T. A control with no row covering T is reported `uncontrolled`, never as
+# an override. That distinction is not cosmetic. The first version of this audit
+# hard-coded today's names over a window from 2026-10-25 and reported 86 overrides
+# across 52 PRs, every one fiction, because `ci/woodpecker/pr/secrets` did not exist
+# until 2026-11-17 and the merge gate was not called `pr/gates` until the same day;
+# before the split the check was `ci/woodpecker/pr/woodpecker`, the context name
+# being derived from the workflow file path. An audit that buries three real findings
+# under eighty false ones is worse than no audit, because the reader learns to skip it.
+#
+# FORMAT: purpose<TAB>context<TAB>YYYY-MM-DDTHH:MM:SSZ (inclusive; bare YYYY-MM-DD is
+# accepted and read as midnight). Comments are '#' lines. Use the full timestamp: a
+# bare date put the secret scan's boundary 21 hours before its first observed run and
+# fabricated eight overrides for merges earlier on that same day. Timestamps are
+# compared as strings in Zulu form, so they must be normalised and same-shaped.
+# The audit EXITS NON-ZERO on a malformed, unparseable or empty row instead of
+# skipping it, so a workflow rename cannot silently switch a control off while the
+# audit keeps printing verdict=clean. If you rename a .woodpecker/*.yml, or change
+# required_status_checks.contexts on a ruleset, change this table in the same PR.
+#
+# A purpose may list several names across time, and the audit counts the purpose
+# satisfied if ANY name in force at T reports success -- during the split both the
+# old and the new context could legitimately appear, and demanding the newest name
+# alone would flag ordinary merges.
+#
+# EVIDENCE FOR THE DATES. Not guessed from file-add commits (that is what produced
+# the 86 false positives: .woodpecker/gates.yml was ADDED by 415b4ef on 2026-11-10,
+# but that merge's own head predates the file, and the split that made the context
+# names stick landed 2026-11-17). These are first-observed dates, taken by reading the
+# commit status of the head of every PR merged into main (252 PRs) and recording the
+# earliest merged head on which each context appears:
+#
+#   ci/woodpecker/pr/woodpecker  2026-09-23T18:58:36Z
+#       corroborated from a second, independent source: ruleset 23895854 "Woodpecker
+#       CI required" reports created_at 2026-09-23T18:58:45Z, nine seconds later.
+#   ci/woodpecker/pr/secrets     2026-11-17T21:31:32Z  (#262, the betterleaks split)
+#   ci/woodpecker/pr/gates       2026-11-17T21:31:32Z  (#262)
+#       Both rulesets report updated_at 2026-11-17T22:55:12Z, when their required
+#       contexts were switched to these two names. The workflow therefore existed 84
+#       minutes before the ruleset demanded it, and using the earlier of the two dates
+#       is the conservative choice: it can only over-inspect, never under-inspect. The
+#       audit over that window found no merges, so the difference is currently academic
+#       -- if a merge ever appears there, expect one finding whose context was built but
+#       not yet required, and read the ruleset timestamps before calling it an override.
+#
+# The woodpecker row is a lower bound, not a birth certificate: it is the earliest
+# merged head in this repo that still carries the context. Merges before 2026-09-23
+# are reported `uncontrolled`, which is the honest label for "this repo may have had a
+# gate we can no longer see in the API", rather than either inventing a control or
+# pretending there was none.
+merge gates	ci/woodpecker/pr/woodpecker	2026-09-23T18:58:36Z
+merge gates	ci/woodpecker/pr/gates	2026-11-17T21:31:32Z
+secret scan	ci/woodpecker/pr/secrets	2026-11-17T21:31:32Z
