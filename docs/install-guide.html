@@ -723,11 +723,26 @@ checkout) — only <code>SRC_MODE=git</code> clones, and the head has no GitHub 
 <strong>boots hardened</strong> (the kickstart <code>%post</code> writes the SSH policy and installs fail2ban; the common +
 head roles keep them converged): key-only from outside, password allowed only for <strong>non-root from
 the <code>.5</code> fabric</strong>, <strong>root key-only everywhere</strong>, and <strong>fail2ban</strong> bans repeat offenders
-(<code>fail2ban-client status sshd</code>). Rotate the bootstrap <code>admin</code> password after first login.</p></div></section>
+(<code>fail2ban-client status sshd</code>). The <code>admin</code> account is <strong>key-only</strong>: the kickstart stores no
+password and locks the account in <code>%post</code>, so the <code>.5</code>-fabric <code>PasswordAuthentication yes</code> has
+nothing to satisfy for it. In with the cluster key
+(<code>ssh -i ~/.ssh/fiehnlab_cluster_ed25519 admin@192.168.5.31</code>). If an iKVM/SOL console login needs a
+password, set one deliberately at that moment (<code>sudo passwd admin</code>) rather than carrying one in the
+kickstart — a committed crypt(3) hash is the offline-attack artifact even when the plaintext is
+absent (#269; <code>scripts/test-kickstart-credentials.sh</code> fails the gate if one reappears).</p></div></section>
 <section class="step" id="step-03"><header class="step-head"><div class="step-no">03</div><div class="step-meta"><h2>Converge the Head</h2><span class="where p-head">head</span></div></header><div class="prose"><p>With the repo at <code>/root/cluster</code> on the head, run Ansible to configure the full control
 plane: Warewulf, Slurm, BeeGFS management daemon, dnsmasq proxyDHCP, monitoring, and the
 compute image build + node registration.</p>
 <p>All commands in this step run on the <strong>head node</strong> as root.</p>
+<blockquote>
+<p><strong>Do not "fix" reachability with <code>-e ansible_host=…</code>.</strong> If <code>192.168.5.31</code> is not routable from
+where you are sitting, run the converge <strong>on</strong> the head (<code>bootstrap/handoff.sh</code> puts the tree there
+for exactly this reason, and the head can SSH to itself over the fabric). An <code>ansible_host</code> override
+is a host variable for <strong>every</strong> host in the run, not just yours: <code>monitoring</code>'s <code>node</code> job builds one
+target per member of <code>groups['cluster']</code> from <code>hostvars[h].ansible_host</code>, so a single override made
+the head four targets and the storage tier none — ~11 h with no BeeGFS node metrics, invisible in the
+converge output. See issue #228; the role now asserts the render matches inventory.</p>
+</blockquote>
 <h2>1. Move to the Ansible directory</h2>
 <pre><code class="language-bash"># Run from: head
 cd /root/cluster/ansible
