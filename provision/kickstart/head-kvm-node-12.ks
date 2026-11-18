@@ -7,10 +7,20 @@ keyboard us
 timezone America/Los_Angeles --utc
 rootpw --lock
 # Local admin account for console/recovery + sudo (root stays key-only SSH).
-# Password is SHA-512 hashed (plaintext "changeme" not committed) — CHANGE AFTER FIRST LOGIN.
-user --name=admin --groups=wheel --gecos="Cluster Admin" --iscrypted --password=$6$YkLgiqlV6PG0ZusV$nhuf7p8O/KVzzVcPnKwtqmS0z65/AbXb9vtsY66n5EEoc4ZMHdAttP5yFw9dgOJw89ncg5meWQ9KMYW/Ji5wc.
+# NO PASSWORD IS STORED HERE, and the previous arrangement must not come back.
+# The old line carried a crypt(3) SHA-512 hash and a comment reasoning that this
+# was safe because the plaintext was not committed. That is backwards: the hash is
+# the artifact an offline attack needs, glibc SHA-512-crypt at 5000 rounds falls to
+# a dictionary run on commodity hardware, and this file's audience is wider than
+# any password deserves — it is fetched unauthenticated across the cluster fabric
+# while a head node installs, and read by everyone who can read the repo plus every
+# clone, fork and CI cache of it. See metabolomics-us/fiehnlab-slurm-cluster#269;
+# scripts/test-kickstart-credentials.sh fails the build if a hash reappears.
+# admin is therefore key-only, authorised by the same cluster key root uses.
+user --name=admin --groups=wheel --gecos="Cluster Admin"
 # Filled 2026-06-09: dedicated cluster key (priv on workstation); gateway+DNS = .1 router
 sshkey --username=root "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOmSiTTnqe3Dpnzr/BJBtFZ9CvLZymmwXVbJge06pXEG fiehnlab-cluster-root 20260608"
+sshkey --username=admin "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOmSiTTnqe3Dpnzr/BJBtFZ9CvLZymmwXVbJge06pXEG fiehnlab-cluster-root 20260608"
 network --device=0c:c4:7a:6b:70:db --bootproto=dhcp --hostname=kvm-node-12 --onboot=yes
 
 # Install source over the network (works from a boot/minimal ISO too; reaches the
@@ -129,6 +139,14 @@ Match Address 192.168.5.0/24
     PermitRootLogin prohibit-password
 SSHEOF
 chmod 600 /etc/ssh/sshd_config.d/99-hardening.conf
+
+# admin has no password by design (see the header note). Lock it explicitly rather
+# than relying on anaconda's default, so the Match-block "PasswordAuthentication
+# yes" from the .5 fabric can never be satisfied by an empty or default hash. Path
+# in is the cluster key: `ssh admin@kvm-node-12`. If a serial/iKVM console login is
+# ever needed for recovery, set one deliberately at that moment:
+#   sudo passwd admin
+usermod -L admin
 
 # --- fail2ban (best-effort; a transient repo blip falls through to the Ansible converge) ---
 if dnf -y install epel-release && dnf -y install fail2ban; then
