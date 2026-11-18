@@ -89,9 +89,6 @@
     # The pre-Cognito OpenViking on :8090 that viking-portal still falls back
     # to: an Apptainer image run as its own unprivileged account, never root.
     - { role: openviking, tags: [openviking, viking] }
-    # One-shot removal of the retired review.metabolomics.us service. After
-    # certbot, whose wrapper it uses to delete the lineage.
-    - { role: llm_review_decommission, tags: [llm_review] }
 
 - name: Cluster users (head accounts + live Warewulf users overlay)
   hosts: head
