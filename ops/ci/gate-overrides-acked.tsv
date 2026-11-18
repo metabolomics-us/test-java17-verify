@@ -16,5 +16,29 @@
 # A malformed line makes the whole audit exit non-zero rather than being skipped: one
 # typo here must not quietly un-flag an override.
 #
-# Empty by design. Nothing has been reviewed and accepted by a human yet; the
-# findings the audit reports stand open until someone with the context signs them off.
+# PROVENANCE OF THE ENTRIES BELOW. They were reviewed and accepted by the agent on
+# operator instruction on 2026-11-18, not by a human signature, and the notes say what
+# was checked and what could NOT be checked. Read the limitation line at the bottom of
+# docs/runbooks/secret-scanning.md#the-three-overrides-on-record before treating any
+# of them as cleared: each accepts quality risk that was never re-tested, on the
+# evidence that no credential exposure was involved.
+#
+# Review method, identical for all three (full write-up in the runbook section above):
+#   * identified the control that was actually red at that merge -- `.woodpecker.yml`
+#     (context ci/woodpecker/pr/woodpecker) ran ops/ci/woodpecker-gates.sh, i.e.
+#     tests/lint only; the betterleaks secrets control did not exist until
+#     2026-11-17T21:31:32Z, so none of these three bypassed a secret scan;
+#   * re-scanned every added line of the landed diff with betterleaks 1.10.1 (466
+#     rules) plus an explicit crypt/ssh/token pattern sweep, against a self-tested
+#     fixture so a clean result could not come from an empty scan;
+#   * confirmed the credential class that did matter is no longer on main.
+187	ci/woodpecker/pr/woodpecker	test/lint gate red, no secret control existed then (added 2026-11-17); 854 added lines re-scanned 2026-11-18 betterleaks 1.10.1 = 0 findings, pattern sweep = 0; MikroTik SNMP monitoring only (ansible/roles/monitoring, dashboards), no credential material; cause of the pipeline failure unrecoverable (CI log API is 401 without a token), so quality risk accepted, not cleared
+200	ci/woodpecker/pr/woodpecker	test/lint gate red, no secret control existed then; 2893 added lines re-scanned = 3 findings, all verified placeholders (vault_viking_database_url: "CHANGE-ME" with an example DSN in the trailing comment; password: "@@WOHLGEMUTH_PW_HASH@@" substitution token at two sites); the committed $6$ admin hash this diff carries predates it (added 94ed2b2 2026-06-09) and was removed from main by #272 on 2026-11-18, so nothing of that class survives; largest of the three (+2893/-362, 48 files) and the weakest justification -- quality risk accepted, not cleared
+197	ci/woodpecker/pr/woodpecker	test/lint gate red on the PR that was itself migrating Woodpecker CI onto fry (host_vars/fry.yml, inventory, nginx ci-acme, woodpecker defaults/handlers), i.e. the pipeline that failed was the system under construction; 286 added lines re-scanned = 0 findings, pattern sweep = 0; cause unrecoverable (401 without token), quality risk accepted, not cleared
+#
+# LIMITATION, stated rather than buried: no entry above can say WHY its pipeline
+# failed. ci.metabolomics.us/api/repos/<id>/pipelines/<n> returns 401 without a token
+# and the /logs path returns the SPA HTML shell with 200 regardless of authorisation,
+# so a status code there proves nothing about log readability. What all three entries
+# DO establish is narrower and checkable: the control that was bypassed was tests and
+# lint, never a secret scan, and no credential landed in any of the three diffs.

@@ -339,9 +339,12 @@ def main() -> int:
         classify(pr, st, controls, acked, audit)
 
     # Live mode only: the pulls list can omit merged_by, and an override without a
-    # name on it is half the point. Fetch detail for the flagged PRs, nothing else.
+    # name on it is half the point. Fetch detail for the reported PRs, nothing else --
+    # including acknowledged ones, because an acknowledgement is the durable record of
+    # who walked past the gate, and printing `merged by ?` there would discard the one
+    # field the ack line exists to preserve.
     if not args.fixture_dir:
-        for f in audit.overrides + audit.no_ci:
+        for f in audit.overrides + audit.no_ci + audit.acknowledged:
             if f.merged_by != "?":
                 continue
             try:

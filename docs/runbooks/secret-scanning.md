@@ -486,3 +486,91 @@ runs after the push lands on GitHub and blocks the merge, never the push.
 Before anyone re-enables GitGuardian (or trusts it), confirm in the org's Settings
 → GitHub Apps and the GitGuardian dashboard whether it is installed at all. That
 check needs org-level access this session does not have.
+
+## The three overrides on record
+
+`ops/ci/gate-overrides-acked.tsv` carries three acknowledged merges. They are the only
+overrides in the repo's history — the audit finds 3 in 121 merged PRs — and each was
+reviewed on 2026-11-18 on operator instruction, by the agent, not by a human signature.
+The distinction is recorded in the file's own header, because an ack that reads like a
+human sign-off is a worse record than no ack.
+
+**What the red gate was.** All three are `ci/woodpecker/pr/woodpecker`, the single
+`.woodpecker.yml` pipeline that ran `ops/ci/woodpecker-gates.sh`: tests and lint. The
+betterleaks workflow did not exist until `2026-11-17T21:31:32Z` (see
+`ops/ci/required-contexts.tsv`), so **none of these three bypassed a secret scan**. That
+is the single most important fact in this section, and it is what the ack accepts: quality
+risk that was never re-tested, not credential exposure.
+
+**What was re-checked.** Every added line of each landed diff (`git diff <merge>^1
+<merge> -U0`), scanned with betterleaks 1.10.1 (466 rules) and an explicit
+crypt/ssh/token pattern sweep:
+
+| PR | added lines | betterleaks | class of what it changed |
+|---|---|---|---|
+| #187 | 854 | 0 findings | MikroTik SNMP monitoring (role files, dashboards) |
+| #200 | 2893 | 3 findings, all placeholders | gpu/desktop autoinstall, rescue-os, head auth |
+| #197 | 286 | 0 findings | the Woodpecker-on-fry migration itself |
+
+The three #200 findings are `vault_viking_database_url: "CHANGE-ME"` (the
+`generic-credential-uri` hit is the example DSN in the trailing comment), and
+`password: "@@WOHLGEMUTH_PW_HASH@@"` at two sites — a substitution token, not a value.
+
+**The one item that mattered, and why it is not attributed to these merges.** #200's diff
+carries a committed `$6$` hash for the wheel `admin`. Pickaxe says the salt entered the
+tree in `94ed2b2` (2026-06-09, "add local admin user 'diego' to head kickstart"), five
+months *before* the override, and it left in `578c72c` (#272, 2026-11-18). `git grep
+'\$6\$[A-Za-z0-9./]{8,}' origin/main` now returns one hit, inside
+`scripts/test-kickstart-credentials.sh`, where it is a planted test fixture. So the
+credential class survives nowhere on `main` — but it sat there for five months, which is
+the point of the next section.
+
+**Limitation, stated rather than buried.** No ack can say *why* its pipeline failed.
+`ci.metabolomics.us/api/repos/<id>/pipelines/<n>` returns **401** without a token, and the
+`/logs` path returns the SPA HTML shell with **200** regardless of authorisation — so a
+status code there proves nothing about log readability, and it took reading the body to
+find that out. #187's pipeline (`repos/22/pipeline/43`) predates the repo migration and
+returns 404: that log is gone, not merely private. The acks therefore rest on "no
+credential landed", which is checkable, and explicitly not on "the failure was benign".
+
+### The scanner does not detect the class that actually sat here for five months
+
+That is worth stating plainly, because it is counter-intuitive — and it is **not a new
+finding**. `scripts/test-kickstart-credentials.sh` already records it in its own header:
+"ci/woodpecker/pr/secrets passed that file, and correctly so: betterleaks looks for
+credential-shaped tokens and entropy, and a bare `$6$…` hash is neither"
+(metabolomics-us/fiehnlab-slurm-cluster#269 ask 4). What follows is an independent
+re-measurement of that claim, done while reviewing the overrides, not its discovery. The
+local betterleaks build ships 466 rules; a fixture containing a `$6$rounds=655360$…` SHA-512 crypt hash, a
+`$y$j9T$…` yescrypt hash, a `$2b$12$…` bcrypt hash, a bare `AKIA…` key id, an `xoxb-`
+token and a `BEGIN OPENSSH PRIVATE KEY` header produced **2 findings**: `github-pat` (the
+`ghp_` value) and `generic-api-key`. None of the crypt(3) forms, and no rule id in the
+resolved config matches `crypt|shadow|htpasswd|passwd|hash`. The rules are vendor-shaped:
+they look for known provider token formats, not for a POSIX password hash in a kickstart.
+
+Two consequences:
+
+* **Do not read the table above as "the secrets gate would have caught it anyway."** It
+  probably would not have. The kickstart hash is not evidence that a scan was missed; it
+  is evidence that the scan has no rule for that shape.
+* The `secrets` workflow runs the upstream plugin's embedded SDK, which may carry more
+  rules than this build, so the claim is not proven against CI — only against the local
+  engine. Until it is proven, the control must not depend on that engine for this class.
+
+So the control no longer depends on that engine for this class.
+`scripts/test-no-credential-literals.sh` — auto-discovered by `scripts/test-all.sh`, so it
+runs in `ci/woodpecker/*/gates` with no new dependency — checks three structural shapes
+over **every tracked file**: crypt(3) literals by hash id (`$1$ $2a$ $2b$ $2y$ $5$ $6$ $7$
+$ar97$ $y$`, including the `rounds=N$` form), PEM/OpenSSH private-key blocks, and
+`--iscrypted --password=<literal>` where the value is neither a Jinja expression nor an
+`@@SUBSTITUTION@@` token. The allowlist is per *(path, pattern-id)* with a written reason,
+and its only entry is the planted fixture inside `test-kickstart-credentials.sh`.
+
+Measured on 2026-11-18: **539 tracked files, 0 findings, 1 allowlisted.** Its self-test
+plants five classes and requires all five to be caught, requires a compliant
+Jinja/`@@TOKEN@@`/`$1$2` file to pass, and requires an *empty* target to fail rather than
+report clean. That self-test is what caught the first version of the crypt pattern matching
+none of the real formats — every genuine crypt string is `$id$[rounds$]salt$hash`, so a
+character class without `$` misses the `rounds=` and bcrypt-cost forms entirely. The same
+self-test discipline exists because the first three scans run during this review each
+reported "no leaks found" against a directory that had not been written to.
