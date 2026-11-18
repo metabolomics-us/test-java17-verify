@@ -1,6 +1,0 @@
----
-- name: restart llm-review
-  ansible.builtin.systemd:
-    name: llm-review
-    state: restarted
-    daemon_reload: true

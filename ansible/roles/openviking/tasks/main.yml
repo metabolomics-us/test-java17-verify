@@ -34,7 +34,7 @@
     comment: "openviking (Apptainer, unprivileged)"
   register: openviking_account
 
-# See the llm_review role: in --check the account is only predicted.
+# In --check the account is only predicted, not created.
 - name: Decide whether the account can be named yet
   ansible.builtin.set_fact:
     openviking_account_ready: "{{ not (ansible_check_mode and openviking_account is changed) }}"
