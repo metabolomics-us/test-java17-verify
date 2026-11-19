@@ -1,0 +1,95 @@
+# Woodpecker CI -- scheduled gate-override audit. Workflow 3 of 3; see gates.yml for
+# the toolchain gate and secrets.yml for the secret scan.
+#
+# WHAT IT DOES. Runs ops/ci/gate-override-audit.py over the PRs merged into main, and
+# publishes the result to one tracking issue (create/update/close) through
+# ops/ci/gate-override-audit-notify.py. Docs: docs/runbooks/secret-scanning.md.
+#
+# WHY IT IS ON A SCHEDULE AT ALL. main's rulesets allow `gh pr merge --admin`, so a
+# red check can be walked past by design -- the trade buys the ability to fix a CI
+# outage during a CI outage. That makes detection the control, and detection that
+# nobody runs is not detection. Three merges (#187, #200, #197) sat unexamined for
+# weeks precisely because reading this report was a manual errand.
+#
+# WHY CRON AND NOT A PR TRIGGER. The question the audit answers is about main, and it
+# can only be answered after a merge. A PR-time audit cannot see a merge that has not
+# happened yet, so the schedule is not laziness -- it is the only place the question
+# has a truth value.
+#
+# THE FAILURE THIS DESIGN WORRIES ABOUT. A scheduled job that stops running emits
+# nothing, and nothing is byte-identical to "clean". Two things answer it: the issue
+# is updated on EVERY conclusive run including clean ones, so the timestamp is the
+# proof of life; and a red cron run is visible in the same UI as the overrides. What
+# cron cannot do is report its own absence -- Woodpecker cannot tell you that
+# Woodpecker did not fire. The follow-up (#240, next PR) makes `gates` fail when the
+# last recorded run goes stale, which turns every PR into the watchdog. Until that
+# lands, "the cron stopped" is detectable only by opening the tracking issue and
+# reading its timestamp; that is stated here rather than pretended otherwise.
+#
+# TRIGGER: CRON ONLY, DELIBERATELY. No pull_request, no push. This workflow writes to
+# the repo's issues with a real token; a PR-triggered workflow must never be able to
+# drive that token, because PR content is attacker-influenced and the issue body is
+# rendered to every watcher of the repo. scripts/test-gate-override-audit-notify.sh
+# asserts this file keeps the trigger block cron-only.
+#
+# OPERATOR SETUP -- NOT YET DONE, AND NOTHING HERE CAN DO IT
+#
+#  1. Create the Woodpecker secret, lowercased by the server:
+#         woodpecker-cli secret add --repository metabolomics-us/fiehnlab-slurm-cluster \
+#             --name gate_audit_token --value <fine-grained PAT>
+#     The token needs `contents: read` (clone) and `issues: read/write` on this repo
+#     only. Not the classic PAT with repo-wide admin: this job runs on a timer with no
+#     human watching it, so its credentials should be the smallest that answer the
+#     question, and a scheduled job should never hold merge rights.
+#  2. Enable a cron entry for this repo in the Woodpecker UI or via
+#         POST /api/repos/{repo}/crons {"name":"gate-override-audit","schedule":"@daily"}
+#     which needs a Woodpecker admin token. Until BOTH steps are done this file is
+#     inert: it exists, parses, and never runs. Do not treat its presence as coverage.
+#
+# Exec-host notes (image:, skip_clone, $$ for a literal shell variable, labels
+# replacing rather than adding to the server defaults) are in gates.yml.
+
+when:
+  - event: [cron]
+
+skip_clone: true
+
+labels:
+  cluster: hive
+
+steps:
+  - name: checkout
+    image: bash
+    commands:
+      - 'set -eu'
+      - 'test -r /etc/woodpecker-git-credentials || { echo "the job staged no forge credential" >&2; exit 1; }'
+      - 'git init -q -b "${CI_COMMIT_BRANCH:-main}" .'
+      - 'git remote add origin "https://github.com/${CI_REPO}.git"'
+      - 'git fetch --no-tags --depth=1 origin "$CI_COMMIT_SHA"'
+      - 'git checkout -q FETCH_HEAD'
+
+  - name: toolchain
+    image: bash
+    commands:
+      - 'set -eu'
+      # The hive exec agent runs inside one fixed Apptainer image whose contents this
+      # repo has never enumerated. Printed every run so "python3 is not in there" is a
+      # line in a log rather than a mystery on a Sunday.
+      - 'echo "python: $(command -v python3 || echo MISSING) $(python3 -V 2>&1 || true)"'
+      - 'echo "gh    : $(command -v gh || echo "MISSING (not needed; notify.py speaks REST)")"'
+      - 'test -x ops/ci/gate-override-audit-notify.py || test -r ops/ci/gate-override-audit-notify.py'
+
+  - name: audit
+    image: bash
+    secrets:
+      - GATE_AUDIT_TOKEN
+    commands:
+      - 'set -eu'
+      # --since auto reads the window start from ops/ci/required-contexts.tsv, i.e. the
+      # date the earliest required check came into force (2026-09-23). Not a hardcoded
+      # date: 2026-11-10, when today's context name began, skips #187/#197/#200 entirely
+      # and reports a clean 39 PRs. The window is not a rolling lookback either -- after
+      # an outage the first run must still see what the missed runs would have. collect()
+      # refuses to audit a history it had to cut short, so a too-small --max is an error
+      # rather than a quieter audit.
+      - 'python3 ops/ci/gate-override-audit-notify.py --since auto --max 300 --triggered-by "cron ($CI_PIPELINE_SOURCE)"'
