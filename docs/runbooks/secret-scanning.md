@@ -604,8 +604,14 @@ audit no-ci-gaps: updated #277          # second run: no second issue, no commen
   `Last run:` timestamp. That timestamp is the proof of life; the comment is not.
 * A comment is posted only when the finding set changes, so a daily run cannot bury
   the signal. The body holds the current state, so nothing is lost by staying quiet.
-* The issue is closed only on a conclusive clean run, and reopened only by the
-  notifier. An operator who closes a green tracker is not fought over.
+* **Nothing here ever closes it.** A clean run updates the body and leaves the issue
+  open. The first revision closed the tracker on a clean sweep, which was wrong in a way
+  only visible from the other side: `Last run:` lives in that body, so closing it on the
+  first quiet week removed the only record that the audit runs at all, and "clean for a
+  month" became indistinguishable from "the cron died in its sleep" — the exact confusion
+  #277 was created to prevent. Closing is a human act; `find_tracking_issue()` reads open
+  issues only, so a closed tracker is respected, and a later finding opens a fresh one
+  rather than reopening a settled conversation.
 * `#187`, `#197`, `#200` appear under *Acknowledged* and stay listed: acknowledging is
   recording, not deleting.
 

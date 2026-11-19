@@ -33,10 +33,10 @@ for f in ops/ci/gate-override-audit-notify.py ops/ci/gate-override-audit.py \
   [ -s "$f" ] && ok "$f present" || bad "$f missing or empty"
 done
 
-# 2. The unit cases: verdicts, close-on-clean, re-ping only on change, provenance.
+# 2. The unit cases: verdicts, never-close, re-ping only on change, provenance.
 unit_out=$(python3 ops/ci/test-gate-override-audit-notify.py 2>&1)
 if echo "$unit_out" | grep -q "^OK$"; then
-  ok "unit cases pass (verdict, close-on-clean, never-close-on-inconclusive, provenance)"
+  ok "unit cases pass (verdict, never-close, never-close-on-inconclusive, provenance)"
 else
   bad "unit cases failed -- full output, not a tail:"
   echo "$unit_out"

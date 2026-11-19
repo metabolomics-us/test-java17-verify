@@ -11,8 +11,9 @@ conclusive run, including the clean ones, because the timestamp is the control.
 WHAT IT DOES. Collects the same GitHub API shapes the auditor documents (pulls.json plus
 statuses/<head-sha>.json), replays them through gate-override-audit.py, and reconciles ONE
 tracking issue: create it if absent, update it every run, comment only when the set of
-unacknowledged findings changes (so a recurring finding does not re-ping daily), and close
-it when an audit comes back clean.
+unacknowledged findings changes (so a recurring finding does not re-ping daily). It never
+closes the tracker: the issue body carries `Last run:`, and a closed issue is a record
+nothing updates, which makes "clean for weeks" look identical to "never ran".
 
 WHY IT TALKS TO GITHUB ITSELF INSTEAD OF SHELLING OUT TO `gh`. The auditor uses `gh`,
 which owns its token, and that is right for a human at a keyboard. The hive exec agent
@@ -27,9 +28,9 @@ implementation of the classification, the control-in-force table, and the ack ha
 Two live paths would drift, and the drift would show up as a quieter audit.
 
 FAIL CLOSED. A missing token, an HTTP failure, an unparsable response, more than one open
-tracking issue, or an inconclusive auditor run exits non-zero. An inconclusive audit never
-closes the issue: "could not look" must not become "all clear", and an issue that closes
-because the API hiccuped is worse than one that stays open.
+tracking issue, or an inconclusive auditor run exits non-zero. Nothing here ever closes the
+tracker: "could not look" must not become "all clear", and a clean sweep must not remove the
+timestamp that proves the sweep happened.
 
 PROVENANCE IS PRINTED, NOT IMPLIED. The issue body states that this run was made by an
 agent on a schedule and that no human reviewed this output -- an acknowledgement that
@@ -282,23 +283,28 @@ def body(report: dict[str, Any], repo: str, triggered_by: str = "schedule: CI cr
 
 
 def decide(existing: dict[str, Any] | None, verdict: str, new_hash: str) -> tuple[str, bool]:
-    """(action, comment) for one run. Pure, so the close-on-clean rule is testable.
+    """(action, comment) for one run. Pure, so the never-close rule is testable.
 
-    Close ONLY on a conclusive clean audit. An inconclusive run must leave a previously
-    open issue open: a transient API failure closing the record of a live override would
-    turn the reporting tool into the thing it reports.
+    Nothing this function returns can close the tracker: an inconclusive run must not
+    silence it, and a clean run must not delete the only timestamp proving the audit ran.
+    Closing is a human act on this issue.
     """
     if existing is None:
         return ("none", False) if verdict == "clean" else ("create", True)
     found = re.search(r"findings-hash:\s*([0-9a-f]{8,})", str(existing.get("body", "")))
     old = found.group(1) if found else ""
-    if verdict == "clean":
-        return ("close", True)
     if verdict == "inconclusive":
         # Always ping. findings_hash covers the finding set, and an inconclusive report
         # carries an empty set, so a run that could not see hashes exactly like a run that
         # saw nothing to report. Silence is the failure this whole file exists to avoid.
         return ("update", True)
+    # Clean updates the tracker and leaves it OPEN. An earlier revision closed it on a
+    # clean sweep, which destroyed the one artefact that proves the audit is still
+    # running: the tracker's body carries `Last run:`, and a closed issue is updated by
+    # nobody. A report whose silence is indistinguishable from its own absence is exactly
+    # the failure this file is about, so the record stays open and says "clean" instead.
+    # A human may still close it; find_tracking reads open issues only, and a later
+    # finding starts a fresh tracker rather than reopening a closed conversation.
     return ("update", old != new_hash)
 
 
@@ -355,9 +361,6 @@ def publish(gh: GitHub, repo: str, text: str, report: dict[str, Any], verdict: s
             summary = ("**Audit inconclusive** -- it could not read every check it needed, so "
                        "this is not an all-clear. " + summary)
         gh.call("POST", f"/repos/{repo}/issues/{number}/comments", {"body": summary})
-    if action == "close":
-        gh.call("PATCH", f"/repos/{repo}/issues/{number}", {"state": "closed"})
-        return f"updated and closed #{number} (clean audit)"
     return f"updated #{number}" + (" and commented (finding set changed)" if comment else "")
 
 

@@ -151,6 +151,30 @@ printf '102\tci/woodpecker/pr/gates\toutage admin-merge, re-ran clean\n103\tci/w
 python3 "$AUDIT" --fixture-dir "$fix" --required "$req" --acked "$tmp/acked2.tsv" >/dev/null 2>&1 \
   && ok "exit 0 once every override is reviewed and recorded" || no "exit non-zero with all overrides acknowledged"
 
+echo "--- a reviewed no-CI gap closes out without becoming an override"
+# A no-CI gap is the one finding class history can never repair: CI did not run on that
+# head and no re-scan changes it. If acknowledging one were impossible the tracker would
+# sit open forever over a 2026-09-25 webhook gap, and a tracker that is always red is a
+# tracker that gets read as noise -- which is how a real override ships.
+printf '102\tci/woodpecker/pr/gates\toutage admin-merge, re-ran clean\n103\tci/woodpecker/pr/secrets\tres-scanned, clean\n109\tci/woodpecker/pr/secrets\tres-scanned, clean\n106\tci/woodpecker/*\tCI could not have run: no webhook existed when this head was pushed\n' > "$tmp/acked3.tsv"
+out3="$(python3 "$AUDIT" --fixture-dir "$fix" --required "$req" --acked "$tmp/acked3.tsv" 2>&1)"; rc3=$?
+echo "$out3" | grep -qE 'ack[[:space:]]+#106' \
+  && ok "an acknowledged no-CI gap is listed under ack, like an override" \
+  || no "no-CI acknowledgement ignored: $(echo "$out3" | grep '#106' || echo '(no #106 line at all)')"
+echo "$out3" | grep -qE 'no-CI[[:space:]]+#106' \
+  && no "an acknowledged no-CI gap is still counted as an open gap" \
+  || ok "acknowledged no-CI gap is not counted open"
+{ [ "$rc3" -eq 0 ] && echo "$out3" | grep -q 'no_ci=0 acknowledged=4' && echo "$out3" | grep -q 'verdict=clean'; } \
+  && ok "with every finding reviewed the audit says verdict=clean and exits 0" \
+  || no "expected verdict=clean / exit 0, got exit $rc3: $(echo "$out3" | tail -1)"
+# The ack for a no-CI gap must NOT be able to launder an override: same fixture, the
+# no-CI line removed, and the red-gate merges have to come back.
+printf '106\tci/woodpecker/*\tno webhook existed when this head was pushed\n' > "$tmp/acked4.tsv"
+out4="$(python3 "$AUDIT" --fixture-dir "$fix" --required "$req" --acked "$tmp/acked4.tsv" 2>&1)"; rc4=$?
+{ [ "$rc4" -eq 1 ] && echo "$out4" | grep -q 'overrides=3 no_ci=0'; } \
+  && ok "acking the no-CI gap leaves the three real overrides red -- one key cannot silence the others" \
+  || no "ack scope wrong (exit $rc4): $(echo "$out4" | tail -1)"
+
 echo "--- refusing to report a success it did not earn"
 python3 "$AUDIT" --fixture-dir "$tmp/nosuchdir" --required "$req" >/dev/null 2>&1; rc=$?
 [ "$rc" -ne 0 ] && ok "missing fixture dir exits non-zero ($rc), not green" \
