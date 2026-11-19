@@ -611,6 +611,21 @@ merge and cannot certify a pipeline. Two zero-CI heads stay `no-ci-gaps`, and a 
 where CI ran keeps the ordinary reading: the rule is all-of-N with N >= 3, never a bare count,
 so it cannot drift with the size of the audit window.
 
+**The freshness rule exists and is not yet enforcing (2026-11-19, #279).** `ops/ci/audit-staleness.py`
+decides whether a recorded audit timestamp is older than grace (default 45 days for a `@daily`
+schedule) and exits 1 if it is not fresh -- including when the timestamp is missing, empty,
+unparseable, written without a UTC offset, or in the future relative to `now`. It is deliberately
+**not wired into `gates`**, for two reasons: the source of the timestamp is still undecided (a
+heartbeat file the cron commits to main, versus reading #277 over an API that is 404 without a
+token on a private repo), and a freshness check that lands before the cron does reddens every PR
+at once. Until then, staleness is still a human reading `Last run:` on #277, and that is the
+known gap, not an oversight. Try it by hand:
+
+```
+python3 ops/ci/audit-staleness.py --last-run-iso 2026-09-01T00:00:00Z   # exit 1, "stale", and the command to run
+python3 scripts/test-audit-staleness.sh                                 # 21 cases, all injected `now`
+```
+
 ### What the issue is for
 
 * The body is rewritten on **every** conclusive run, clean included, and carries a
