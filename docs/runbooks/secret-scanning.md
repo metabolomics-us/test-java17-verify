@@ -574,3 +574,101 @@ none of the real formats — every genuine crypt string is `$id$[rounds$]salt$ha
 character class without `$` misses the `rounds=` and bcrypt-cost forms entirely. The same
 self-test discipline exists because the first three scans run during this review each
 reported "no leaks found" against a directory that had not been written to.
+
+## Who tells ops (the scheduled override audit, 2026-11-19)
+
+Detection that a gate was walked past is worthless if reading the report is a manual
+errand. Three merges sat unexamined for weeks that way. So the auditor now runs on a
+schedule and publishes to one tracking issue: `.woodpecker/audit.yml` →
+`ops/ci/gate-override-audit-notify.py` → issue labelled `gate-override-audit`.
+
+`ops/ci/gate-override-audit.py` is unchanged and still the classifier. The notifier
+collects pulls and per-head commit statuses from the REST API into the auditor's
+documented `--fixture-dir` shape, replays the real auditor as a subprocess, and
+publishes. No `gh` dependency: the hive exec agent's container image is fixed by the
+server and this repo has never enumerated its contents, so the notifier uses only
+Python's standard library, and the workflow prints its toolchain every run so a missing
+interpreter is a line in a log rather than a mystery.
+
+Measured on `main` at `a618cbe` (live API, `--dry-run` then two real runs):
+
+```
+collected=93 prs_audited=93 api_failures=0 overrides=0 no_ci=1 acknowledged=3
+audit no-ci-gaps: created #277
+audit no-ci-gaps: updated #277          # second run: no second issue, no comment
+```
+
+### What the issue is for
+
+* The body is rewritten on **every** conclusive run, clean included, and carries a
+  `Last run:` timestamp. That timestamp is the proof of life; the comment is not.
+* A comment is posted only when the finding set changes, so a daily run cannot bury
+  the signal. The body holds the current state, so nothing is lost by staying quiet.
+* The issue is closed only on a conclusive clean run, and reopened only by the
+  notifier. An operator who closes a green tracker is not fought over.
+* `#187`, `#197`, `#200` appear under *Acknowledged* and stay listed: acknowledging is
+  recording, not deleting.
+
+### Two things the first draft got wrong, and the fixes are tests now
+
+* **The window skipped the history it existed to report.** With `--since 2026-11-10` —
+  the date today's `ci/woodpecker/pr/gates` context began — the run reported a clean
+  39 PRs, zero acknowledged, and never saw #187/#197/#200, which merged 2026-09-24
+  through 2026-10-10. `--since auto` now reads the start from `ops/ci/required-contexts.tsv`,
+  the date the earliest control came into force (2026-09-23): 93 PRs, 3 acknowledged.
+  A test asserts the derived window starts on or before #187's merge.
+* **`statuses queried 0` on a run that had just read 93 of them.** The auditor counts
+  only its own queries; in replay mode the caller did the fetching. Reporting the
+  auditor's zero would read as "nothing was looked at". The notifier now reports what
+  it fetched.
+* Related: `--max` is a page cap, and reaching it silently would drop the oldest part
+  of the window. `collect()` now stops with an error instead of auditing less than it
+  claimed.
+
+### Provenance is stated in the body, not implied
+
+Every body says who triggered the run (`--triggered-by`, which CI passes as
+`$CI_PIPELINE_SOURCE`) and that **no human reviewed the output**. The notifier never
+writes `ops/ci/gate-overrides-acked.tsv`, and a test asserts no code path writes the
+ack ledger: an agent that acks its own findings closes the one loop nobody is supposed
+to close. The two first runs above were manual and say so in the issue.
+
+### Not enabled, and nothing in this repo can enable it
+
+The workflow is inert until an operator does both of these:
+
+1. `woodpecker-cli secret add --repository metabolomics-us/fiehnlab-slurm-cluster
+   --name gate_audit_token --value <fine-grained PAT>` — `contents: read` plus
+   `issues: read/write` on this repo only. Not the admin PAT: this job runs on a timer
+   with nobody watching, so it must not hold merge rights.
+2. Create the cron entry (`@daily`) for the repo, which needs a Woodpecker admin token.
+
+Until then the file parses and never runs. Do not read its presence as coverage.
+Without a token the notifier exits 2 naming the secret, so a renamed secret is a red
+pipeline and not a "clean" report.
+
+### The limit of this design, stated
+
+A scheduled job that stops running emits nothing, and nothing is byte-identical to
+"clean". Woodpecker cannot report that Woodpecker did not fire. Until the follow-up
+lands, "the cron stopped" is detectable only by opening the tracker and reading its
+timestamp. The next change inverts the burden: commit a heartbeat and have `gates` fail
+when the last recorded run goes older than the schedule plus grace, so every PR becomes
+the watchdog and a silent scheduler cannot survive a merge. That needs one design
+decision — where the heartbeat lives — because a per-PR commit to a fixed path on a
+branch cannot be read off the base without writing to a shared ref, which
+`--admin` merges already make contentious. Fleet alerting is still separately unresolved
+in #239: no Alertmanager exists, so this issue is a destination for *this* report only,
+not for `FleetJobFailedCritical` or cert expiry.
+
+### Running it by hand
+
+```bash
+export GATE_AUDIT_TOKEN=<fine-grained PAT>      # contents:read, issues:rw, this repo
+python3 ops/ci/gate-override-audit-notify.py --since auto --dry-run   # writes nothing
+python3 ops/ci/gate-override-audit-notify.py --since auto --max 300   # publishes
+bash scripts/test-gate-override-audit-notify.sh                      # the offline cases
+```
+
+`--dry-run` still fails closed on a missing token. A dry run that prints a clean report
+after a typo in `--repo` means nothing: check the PR count in the summary line.
