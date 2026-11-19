@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -376,6 +377,71 @@ def publish(gh: GitHub, repo: str, text: str, report: dict[str, Any], verdict: s
     return f"updated #{number}" + (" and commented (finding set changed)" if comment else "")
 
 
+def load_heartbeat():
+    """Load ops/ci/audit-heartbeat.py as a module, or raise why not.
+
+    Loaded by path rather than imported: these two scripts ship together in ops/ci and run
+    on an agent whose interpreter has no installed package for this repo.
+    """
+    hb_path = AUDITOR.parent / "audit-heartbeat.py"
+    if not hb_path.is_file():
+        raise RuntimeError(f"heartbeat writer not found at {hb_path}")
+    spec = importlib.util.spec_from_file_location("audit_heartbeat", hb_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load heartbeat writer from {hb_path}")
+    module = importlib.util.module_from_spec(spec)
+    # Registered before exec: @dataclass and some typing constructs resolve annotations
+    # through sys.modules, and a module missing from it raises at import time.
+    sys.modules["audit_heartbeat"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def write_heartbeat(args: argparse.Namespace, report: dict[str, Any], verdict: str,
+                    outcome: str, hb) -> None:
+    """Push this run's timestamp to the heartbeat branch via ops/ci/audit-heartbeat.py.
+
+    Delegated rather than reimplemented: the writer owns the fail-closed rules (refuses to
+    rewind a newer timestamp, verifies the stored value by reading it back) and they are
+    tested there. This function supplies what only the notifier knows -- the verdict, the
+    provenance, and which tracker issue was written to.
+    """
+    # The tracker is found by label, so its number is only known from what publish did;
+    # `created #277` / `updated #277`. Recording the label instead of guessing a number
+    # keeps the heartbeat honest when the number is not in hand.
+    match = re.search(r"#(\d+)", outcome or "")
+    tracker = f"{args.repo}#{match.group(1)}" if match else f"{args.repo} label:{LABEL}"
+
+    if args.dry_run:
+        print(f"  heartbeat: dry-run, nothing written to {args.heartbeat_branch}")
+        return
+
+    branch = hb.guard_branch(args.heartbeat_branch)
+    body = hb.build_payload(
+        ran_at=report["ran_at"],
+        verdict=verdict,
+        status="ok",
+        triggered_by=args.triggered_by,
+        tracker=tracker,
+        branch=branch,
+    )
+    api = hb.GitHub(os.environ.get("API_BASE_URL", "https://api.github.com"), args.repo,
+                    args.token)
+    sha, existing = api.read("audit-heartbeat.json", branch)
+    if hb.would_rewind(existing, report["ran_at"]):
+        raise RuntimeError(
+            f"branch {branch} already records {existing!r}, newer than this run's "
+            f"{report['ran_at']!r}; refusing to rewind the heartbeat (runner clock skew)"
+        )
+    if existing:
+        body["sha"] = sha
+    api.write("audit-heartbeat.json", body)
+    _, stored = api.read("audit-heartbeat.json", branch)
+    if stored != report["ran_at"]:
+        raise RuntimeError(f"wrote {report['ran_at']!r} but the branch now reports {stored!r}")
+    print(f"  heartbeat: {args.repo}@{branch} ran_at={report['ran_at']} verdict={verdict}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default="metabolomics-us/fiehnlab-slurm-cluster")
@@ -393,10 +459,32 @@ def main() -> int:
                          "a manual run must say so -- provenance is stated, never implied")
     ap.add_argument("--heartbeat-out", type=Path, default=None,
                     help="write {ran_at, verdict, ...} for the freshness check in gates")
+    ap.add_argument("--heartbeat", action=argparse.BooleanOptionalAction, default=False,
+                    help="push the heartbeat to the audit-heartbeat branch after publishing; "
+                         "the branch, not main, because `protect main` would need a ruleset "
+                         "bypass on a timer-held credential -- see ops/ci/audit-heartbeat.py")
+    ap.add_argument("--heartbeat-branch", default="audit-heartbeat")
     args = ap.parse_args()
 
     if not AUDITOR.is_file():
         die(f"auditor not found at {AUDITOR}")
+    # Checked before any work, not at the end: publishing a tracker update and *then*
+    # discovering the heartbeat cannot be written would leave the run half-done in the one
+    # way that matters -- the issue looks refreshed while the freshness signal stays dead.
+    hb = None
+    if args.heartbeat:
+        if not args.dry_run and not args.token:
+            die("--heartbeat needs GATE_AUDIT_TOKEN (contents:write on this repo only); "
+                "nothing was collected and nothing was published. The heartbeat branch is "
+                "written only by a run that could also write it.")
+        try:
+            hb = load_heartbeat()
+            # Same guard the writer uses, run here so an unusable target is rejected before
+            # a tracker update goes out -- duplicating the reason string is how the two
+            # places would drift and one of them stops refusing main.
+            hb.guard_branch(args.heartbeat_branch)
+        except Exception as exc:  # noqa: BLE001 - a refused target is a refusal, not a crash
+            die(f"--heartbeat cannot be honoured: {exc}")
     if args.since == "auto":
         args.since = earliest_control(args.required)
     gh = GitHub(args.token)
@@ -423,6 +511,19 @@ def main() -> int:
 
     outcome = publish(gh, args.repo, body(report, args.repo, args.triggered_by), report, verdict, args.dry_run)
     print(f"audit {verdict}: {outcome}")
+    if args.heartbeat:
+        # A heartbeat that fails to be written must fail the pipeline. It is the only signal
+        # that the schedule fired, so swallowing its errors recreates the invisibility the
+        # heartbeat exists to remove. Code 3, not 1 or 2, because those already mean "the
+        # audit found findings" and "the audit could not see"; conflating them would make a
+        # broken heartbeat look like a verdict.
+        try:
+            write_heartbeat(args, report, verdict, outcome, hb)
+        except Exception as exc:  # noqa: BLE001 - any failure is an operational failure
+            print(f"HEARTBEAT FAILED ({type(exc).__name__}): {exc}", file=sys.stderr)
+            print("  the audit ran but the freshness signal was not written; gates will treat "
+                  "the last run as stale until this is fixed", file=sys.stderr)
+            return 3
     print(f"  collected={collected} prs_audited={report['prs_audited']} "
           f"api_failures={report['api_failures']} overrides={len(report['overrides'])} "
           f"no_ci={len(report['no_ci'])} acknowledged={len(report['acknowledged'])}")

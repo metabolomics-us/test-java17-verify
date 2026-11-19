@@ -40,10 +40,17 @@
 #  1. Create the Woodpecker secret, lowercased by the server:
 #         woodpecker-cli secret add --repository metabolomics-us/fiehnlab-slurm-cluster \
 #             --name gate_audit_token --value <fine-grained PAT>
-#     The token needs `contents: read` (clone) and `issues: read/write` on this repo
-#     only. Not the classic PAT with repo-wide admin: this job runs on a timer with no
-#     human watching it, so its credentials should be the smallest that answer the
-#     question, and a scheduled job should never hold merge rights.
+#     The token needs `contents: read` (clone), `issues: read/write` (the tracker) and
+#     `contents: write` (the heartbeat file) on THIS repo only. Not the classic PAT with
+#     repo-wide admin: this job runs on a timer with no human watching it, so its
+#     credentials should be the smallest that answer the question, and a scheduled job
+#     should never hold merge rights. `contents: write` sounds alarming next to that rule
+#     and is not the same thing: the heartbeat is pushed to the `audit-heartbeat` branch
+#     through the Contents API, and the `protect main` ruleset (include:[refs/heads/main],
+#     bypass OrganizationAdmin/RepositoryRole) still refuses this token a direct write to
+#     main. ops/ci/audit-heartbeat.py additionally refuses `--branch main` outright, so
+#     making main the target requires a deliberate code change plus a bypass grant, not a
+#     one-line flag edit.
 #  2. Register the schedule, which is the step nobody did and the reason this file has
 #     never run. The schedule is declared in ops/ci/scheduled-jobs.tsv; reconcile the
 #     server to it with
@@ -107,4 +114,10 @@ steps:
       # an outage the first run must still see what the missed runs would have. collect()
       # refuses to audit a history it had to cut short, so a too-small --max is an error
       # rather than a quieter audit.
-      - 'python3 ops/ci/gate-override-audit-notify.py --since auto --max 300 --triggered-by "cron ($CI_PIPELINE_SOURCE)"'
+      # --heartbeat writes the proof-of-life timestamp to the audit-heartbeat branch, which
+      # is what #279 will read from `gates` (no secret in PR pipelines: the branch is
+      # fetchable with the clone credential this job already stages). A heartbeat that fails
+      # to be written exits 3 -- distinct from 1=findings and 2=inconclusive -- because the
+      # heartbeat is the only signal that the schedule fired, and swallowing its failure
+      # would recreate the silence this whole mechanism exists to remove.
+      - 'python3 ops/ci/gate-override-audit-notify.py --since auto --max 300 --triggered-by "cron ($CI_PIPELINE_SOURCE)" --heartbeat'
