@@ -170,12 +170,28 @@ sys.modules["gate-override-audit-notify"] = mod
 spec.loader.exec_module(mod)
 hb = mod.load_heartbeat()
 assert hb.DEFAULT_BRANCH == "audit-heartbeat", hb.DEFAULT_BRANCH
+
+# Exercise the notifier's heartbeat path in dry-run mode. Without this, the body of
+# write_heartbeat() runs only inside an unattended cron, which is where a NameError would
+# have been discovered -- in a run nobody was watching, of the job that reports on nobody
+# watching. The dry-run branch returns before any network call, so this stays offline.
+import argparse
+args = argparse.Namespace(heartbeat=True, heartbeat_branch="audit-heartbeat", dry_run=True,
+                         repo="metabolomics-us/fiehnlab-slurm-cluster", token="")
+mod.write_heartbeat(args, {"ran_at": "2026-11-19T05:33:00Z"}, "inconclusive",
+                    "updated #277", hb)
 print(hb.DEFAULT_BRANCH)
 PY
 seam="$(python3 "$tmp/seam.py" "$ROOT" 2>&1)"; rc=$?
-[ "$rc" -eq 0 ] && [ "$seam" = "audit-heartbeat" ] \
+# tail -1, not equality on the whole capture: the script now prints the notifier's dry-run
+# line before its own marker.
+{ [ "$rc" -eq 0 ] && [ "$(echo "$seam" | tail -1)" = "audit-heartbeat" ] \
   && ok "the notifier can load the writer by path (the seam the cron depends on)" \
-  || no "import seam broken (exit $rc): $seam"
+  || no "import seam broken (exit $rc): $seam"; }
+echo "$seam" | grep -q 'nothing written to audit-heartbeat' \
+  && ok "write_heartbeat() runs dry without contacting anything (the body a cron would hit)" \
+  || no "write_heartbeat dry-run path did not run: $seam"
+echo "$seam" | grep -qi 'api.github.com' && no "a dry-run named a live API host" || ok "no API host in dry-run output"
 
 echo
 echo "audit-heartbeat: $pass passed, $failn failed"
