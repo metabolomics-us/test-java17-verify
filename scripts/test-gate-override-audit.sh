@@ -175,6 +175,61 @@ out4="$(python3 "$AUDIT" --fixture-dir "$fix" --required "$req" --acked "$tmp/ac
   && ok "acking the no-CI gap leaves the three real overrides red -- one key cannot silence the others" \
   || no "ack scope wrong (exit $rc4): $(echo "$out4" | tail -1)"
 
+echo "--- all-zero CI coverage is inconclusive, not N coverage gaps on a green run"
+# WHY THIS CASE EXISTS. no_ci exits 0 by design: one gap says a check was not in a
+# position to block anything. But if the Woodpecker webhook dies, heads sit at
+# "Expected", and the documented 2026-11-17 escape hatch (gh pr merge --admin so an
+# outage cannot freeze the fix for the outage) turns that into N no-CI findings and a
+# PASSING pipeline. "Nothing we looked at ever ran CI" is a statement about the
+# auditor's sight, so it has to be inconclusive. Threshold is all-of-N with N>=3, never
+# a bare count, so the rule does not depend on how big the window happens to be.
+mk_dead() {  # $1 = dir, $2 = how many heads with zero CI status, $3 = optional green extra
+  mkdir -p "$1/statuses"; : > "$1/pulls.json"
+  local i sha n
+  for i in $(seq 1 "$2"); do
+    n=$((900 + i)); sha="$(printf 'd%.0f' "$i")ead$(printf '%033d' "$i")00000000000000000000000000000"
+    sha="${sha:0:40}"
+    printf '{"statuses":[]}' > "$1/statuses/$sha.json"
+    if [ -s "$1/pulls.json" ]; then printf ',\n' >> "$1/pulls.json"; fi
+    printf '{"number":%d,"title":"docs: dead window %d","state":"closed","merged_at":"2026-11-18T1%d:00:00Z","base":{"ref":"main"},"merged_by":{"login":"erin"},"head":{"sha":"%s"}}' "$n" "$i" "$i" "$sha" >> "$1/pulls.json"
+  done
+  if [ "${3:-}" = "green" ]; then
+    printf ',\n{"number":950,"title":"docs: CI ran and passed","state":"closed","merged_at":"2026-11-18T19:00:00Z","base":{"ref":"main"},"merged_by":{"login":"frank"},"head":{"sha":"cafe000000000000000000000000000000000001"}}' >> "$1/pulls.json"
+    printf '{"statuses":[{"context":"ci/woodpecker/pr/gates","state":"success"},{"context":"ci/woodpecker/pr/secrets","state":"success"}]}' > "$1/statuses/cafe000000000000000000000000000000000001.json"
+  fi
+  printf '[' > /tmp/_pfx && cat "$1/pulls.json" >> /tmp/_pfx && printf '\n]' >> /tmp/_pfx && mv /tmp/_pfx "$1/pulls.json"
+}
+mk_dead "$tmp/dead3" 3
+outd="$(python3 "$AUDIT" --fixture-dir "$tmp/dead3" --required "$req" 2>&1)"; rcd=$?
+echo "$outd" | sed 's/^/    /'
+[ "$rcd" -eq 2 ] && ok "every audited head zero-CI exits 2, not 0" \
+                 || no "all-zero CI exit $rcd, expected 2 -- a dead webhook must not read as a pass"
+echo "$outd" | grep -q 'verdict=inconclusive' && ok "all-zero CI reports verdict=inconclusive" \
+              || no "all-zero CI verdict was not inconclusive: $(echo "$outd" | grep verdict= || echo '(no summary)')"
+echo "$outd" | grep -qE 'reason=[^ ]*zero-ci-status' && ok "names the rule that fired (reason=...zero-ci-status)" \
+              || no "no reason given for the inconclusive verdict -- readers will hunt for it"
+echo "$outd" | grep -q 'verdict=no-ci-gaps' && no "all-zero CI still reports no-ci-gaps" || ok "does not mislabel a dead pipeline as ordinary coverage gaps"
+
+mk_dead "$tmp/dead2" 2
+out2d="$(python3 "$AUDIT" --fixture-dir "$tmp/dead2" --required "$req" 2>&1)"; rc2d=$?
+{ [ "$rc2d" -eq 0 ] && echo "$out2d" | grep -q 'verdict=no-ci-gaps'; } \
+  && ok "two zero-CI heads stay no-ci-gaps/exit 0: the rule needs N>=3, not a bare count" \
+  || no "threshold wrong at N=2 (exit $rc2d): $(echo "$out2d" | tail -1)"
+
+mk_dead "$tmp/mixed" 3 green
+outm="$(python3 "$AUDIT" --fixture-dir "$tmp/mixed" --required "$req" 2>&1)"; rcm=$?
+{ [ "$rcm" -eq 0 ] && echo "$outm" | grep -q 'verdict=no-ci-gaps' && ! echo "$outm" | grep -q 'zero-ci-status'; } \
+  && ok "CI that ran on SOME heads stays no-ci-gaps/exit 0: the rule is all-zero, not many" \
+  || no "mixed population mishandled (exit $rcm): $(echo "$outm" | tail -1)"
+
+# Acking every gap must not launder a dead pipeline: the acks speak to individual merges,
+# not to the claim "CI ran somewhere in this window".
+{ printf '901\tci/woodpecker/*\tack A\n902\tci/woodpecker/*\tack B\n903\tci/woodpecker/*\tack C\n'; } > "$tmp/ackdead.tsv"
+outad="$(python3 "$AUDIT" --fixture-dir "$tmp/dead3" --required "$req" --acked "$tmp/ackdead.tsv" 2>&1)"; rcad=$?
+{ [ "$rcad" -eq 2 ] && echo "$outad" | grep -q 'verdict=inconclusive' && echo "$outad" | grep -q 'no_ci=0 acknowledged=3'; } \
+  && ok "all gaps acknowledged still exits 2 -- acks cannot certify a pipeline that never ran" \
+  || no "acknowledgement laundering possible (exit $rcad): $(echo "$outad" | tail -1)"
+
 echo "--- refusing to report a success it did not earn"
 python3 "$AUDIT" --fixture-dir "$tmp/nosuchdir" --required "$req" >/dev/null 2>&1; rc=$?
 [ "$rc" -ne 0 ] && ok "missing fixture dir exits non-zero ($rc), not green" \

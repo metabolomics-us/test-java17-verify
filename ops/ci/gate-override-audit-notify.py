@@ -224,7 +224,10 @@ def body(report: dict[str, Any], repo: str, triggered_by: str = "schedule: CI cr
         "clean": "No unacknowledged overrides. Every PR merged since the audit window was green",
         "no-ci-gaps": "Coverage gaps, no overrides",
         "overrides-found": "OVERRIDES FOUND: merges landed while a required check was not green",
-        "inconclusive": "INCONCLUSIVE: the audit could not read every check it needed",
+        # Not "could not read every check": a dead-CI window reads fine and finds nothing,
+        # which is a different doubt with the opposite remedy. The reason line below the
+        # stats carries which one it is; the headline only claims what both share.
+        "inconclusive": "INCONCLUSIVE: this window cannot be cleared",
     }.get(verdict, verdict)
     lines = [
         f"## {headline}",
@@ -234,6 +237,13 @@ def body(report: dict[str, Any], repo: str, triggered_by: str = "schedule: CI cr
         f"API failures {report['api_failures']} · clean {report['clean']} · "
         f"uncontrolled {report['uncontrolled']}",
         "",
+    ]
+    if verdict == "inconclusive":
+        # "Inconclusive" alone makes the reader guess whether the API was rude or CI is
+        # dead. Those need opposite responses, so the auditor's reason goes in the body.
+        lines += [f"**Why inconclusive:** `{report.get('reason', 'not reported by the auditor')}`",
+                  ""]
+    lines += [
         f"> **Provenance.** This body is written by `ops/ci/gate-override-audit-notify.py`,",
         f"> triggered by **{triggered_by}**, and **no human reviewed this output**. It is a report",
         "> to be read, not an acknowledgement that anything was. An acknowledgement here means a",
@@ -358,8 +368,10 @@ def publish(gh: GitHub, repo: str, text: str, report: dict[str, Any], verdict: s
                    f"acknowledged. Body updated at `{report['ran_at']}` by the scheduled audit "
                    f"(unattended, unreviewed).")
         if verdict == "inconclusive":
-            summary = ("**Audit inconclusive** -- it could not read every check it needed, so "
-                       "this is not an all-clear. " + summary)
+            summary = ("**Audit inconclusive** -- "
+                       f"`{report.get('reason', 'no reason reported')}` -- so this is not an "
+                       "all-clear, and it stays open on purpose: a closed tracker is "
+                       "indistinguishable from a cron that stopped running. " + summary)
         gh.call("POST", f"/repos/{repo}/issues/{number}/comments", {"body": summary})
     return f"updated #{number}" + (" and commented (finding set changed)" if comment else "")
 

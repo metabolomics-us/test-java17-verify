@@ -76,6 +76,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_REQUIRED = REPO_ROOT / "ops" / "ci" / "required-contexts.tsv"
 CI_PREFIX = "ci/woodpecker/"
 
+# All-zero coverage needs at least this many audited heads before it flips the verdict.
+# "All of N" with N=1 is a coin flip and N=2 could be two unrelated docs branches; below
+# three the signal is too weak to call the pipeline dead, and the ordinary no-ci-gaps
+# reading stands. The threshold is a FRACTION of what was examined, never a bare count,
+# so it cannot drift with the size of the audit window.
+ALL_ZERO_MIN = 3
+
 
 @dataclass(frozen=True)
 class Control:
@@ -106,6 +113,11 @@ class Audit:
     api_failures: int = 0
     prs_audited: int = 0
     statuses_queried: int = 0
+    # Heads WITH at least one ci/woodpecker/* status vs heads with none, counted
+    # separately from the finding lists: an acknowledged no-CI gap leaves no_ci, and the
+    # all-zero question is about what ran, not about what is still unreviewed.
+    heads_ci_ran: int = 0
+    heads_zero_ci: int = 0
 
 
 def die(msg: str) -> None:
@@ -252,6 +264,10 @@ def classify(pr: dict[str, Any], st: dict[str, str], controls: list[Control],
         audit.uncontrolled += 1
         return
     ci_ran = any(ctx.startswith(CI_PREFIX) for ctx in st)
+    if ci_ran:
+        audit.heads_ci_ran += 1
+    else:
+        audit.heads_zero_ci += 1
     number = int(pr["number"])
 
     if not ci_ran:
@@ -354,7 +370,19 @@ def main() -> int:
                 pass  # stays "?": the finding stands, the name is what could not be established
 
     ran_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    verdict = ("inconclusive" if audit.api_failures
+    # "Nothing we examined ever ran CI" is a statement about this audit's sight, not about
+    # the merges. It arrives as a wall of no_ci findings on a run that would otherwise
+    # exit 0 -- which is exactly what a dead webhook plus the documented --admin escape
+    # hatch looks like (operator decision 2026-11-17: admin-merge during a CI outage so
+    # the outage cannot freeze the fix for the outage). Inconclusive, with the reason
+    # printed, because the next reader has to be told WHICH doubt this is.
+    ci_dead = audit.heads_zero_ci >= ALL_ZERO_MIN and audit.heads_ci_ran == 0
+    reasons: list[str] = []
+    if audit.api_failures:
+        reasons.append("api-failures")
+    if ci_dead:
+        reasons.append(f"all-{audit.heads_zero_ci}-audited-heads-had-zero-ci-status")
+    verdict = ("inconclusive" if reasons
                else "overrides-found" if audit.overrides
                else "no-ci-gaps" if audit.no_ci else "clean")
 
@@ -369,6 +397,8 @@ def main() -> int:
             "controls": [c.__dict__ for c in controls],
             "prs_audited": audit.prs_audited, "statuses_queried": audit.statuses_queried,
             "api_failures": audit.api_failures, "verdict": verdict,
+            "reason": "|".join(reasons) or "none",
+            "heads_ci_ran": audit.heads_ci_ran, "heads_zero_ci": audit.heads_zero_ci,
             "overrides": [f.__dict__ for f in audit.overrides],
             "no_ci": [f.__dict__ for f in audit.no_ci],
             "acknowledged": [f.__dict__ for f in audit.acknowledged],
@@ -386,9 +416,10 @@ def main() -> int:
               f"api_failures={audit.api_failures} clean={audit.clean} "
               f"uncontrolled={audit.uncontrolled} overrides={len(audit.overrides)} "
               f"no_ci={len(audit.no_ci)} acknowledged={len(audit.acknowledged)} "
-              f"verdict={verdict}")
+              f"heads_ci_ran={audit.heads_ci_ran} heads_zero_ci={audit.heads_zero_ci} "
+              f"verdict={verdict} reason={'|'.join(reasons) or 'none'}")
 
-    if audit.api_failures:
+    if audit.api_failures or ci_dead:
         return 2
     if audit.overrides:
         return 1

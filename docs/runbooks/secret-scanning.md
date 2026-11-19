@@ -598,6 +598,19 @@ audit no-ci-gaps: created #277
 audit no-ci-gaps: updated #277          # second run: no second issue, no comment
 ```
 
+**When the audit is the thing that failed.** A `no_ci` finding exits 0 on purpose: one head
+with no CI status means nothing was in a position to block, not that a gate was walked past.
+But a dead webhook leaves every head sitting at `Expected`, and the standing operator decision
+of 2026-11-17 -- admin-merge past a stalled CI during an outage, so an outage cannot freeze the
+fix for the outage -- converts that into a wall of no-CI findings on a run that exits **0**.
+"Nothing we examined ever ran CI" is a statement about the audit's sight, so it is reported as
+one: when **every** audited head has zero `ci/woodpecker/*` status and at least three heads were
+audited, the verdict is `inconclusive`, `reason=all-N-audited-heads-had-zero-ci-status`, exit
+code 2. Acknowledging every gap in the window does not change it, because an ack speaks for a
+merge and cannot certify a pipeline. Two zero-CI heads stay `no-ci-gaps`, and a single head
+where CI ran keeps the ordinary reading: the rule is all-of-N with N >= 3, never a bare count,
+so it cannot drift with the size of the audit window.
+
 ### What the issue is for
 
 * The body is rewritten on **every** conclusive run, clean included, and carries a

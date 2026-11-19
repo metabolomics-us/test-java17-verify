@@ -181,6 +181,43 @@ class NotifyTests(unittest.TestCase):
             self.assertEqual(report["verdict"], "clean")
             self.assertEqual([f["number"] for f in report["acknowledged"]], [102])
 
+    def test_all_zero_ci_coverage_pings_with_the_reason_that_fired(self):
+        # Three merged heads, none with a single ci/woodpecker/* status: the shape a dead
+        # webhook leaves behind once someone admin-merges past the stall. Must not reach
+        # the tracker as "coverage gaps, fine", and the body has to say which doubt it is.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fix = fixture(root / "dead",
+                          [pr(901, "d1", "2026-11-18T11:00:00Z", "erin"),
+                           pr(902, "d2", "2026-11-18T12:00:00Z", "erin"),
+                           pr(903, "d3", "2026-11-18T13:00:00Z", "erin")],
+                          {"d1": {}, "d2": {}, "d3": {}})
+            acks = root / "acks.tsv"
+            acks.write_text("# PR\tcontext\tnotes\n")
+            report, code = notify.run_auditor(fix, "2026-11-10", HERE / "required-contexts.tsv", acks)
+            self.assertEqual(code, 2)
+            self.assertEqual(report["verdict"], "inconclusive")
+            self.assertIn("zero-ci-status", report["reason"])
+            text = notify.body(report, REPO)
+            self.assertIn("all-3-audited-heads-had-zero-ci-status", text)
+            # And acknowledging every gap in the window still cannot certify the pipeline.
+            acks.write_text("901\tci/woodpecker/*\tack\n902\tci/woodpecker/*\tack\n"
+                            "903\tci/woodpecker/*\tack\n")
+            report, code = notify.run_auditor(fix, "2026-11-10", HERE / "required-contexts.tsv", acks)
+            self.assertEqual((code, report["verdict"]), (2, "inconclusive"))
+            self.assertEqual(report["no_ci"], [])
+
+    def test_only_an_inconclusive_run_explains_itself(self):
+        # The reason line is for doubt, not decoration: a clean body must not carry one.
+        clean = {"ran_at": "2026-11-19T00:00:00Z", "since": "2026-09-23", "verdict": "clean",
+                 "prs_audited": 12, "statuses_queried": 12, "api_failures": 0, "clean": 12,
+                 "uncontrolled": 0, "overrides": [], "no_ci": [], "acknowledged": [],
+                 "reason": "none"}
+        text = notify.body(clean, REPO)
+        self.assertNotIn("Why inconclusive", text)
+        dead = dict(clean, verdict="inconclusive", reason="all-3-audited-heads-had-zero-ci-status")
+        self.assertIn("all-3-audited-heads-had-zero-ci-status", notify.body(dead, REPO))
+
     def test_a_history_cut_short_by_max_is_fatal_not_a_smaller_audit(self):
         inside = [{"updated_at": "2026-11-20T00:00:00Z"}] * 5
         notify.guard_truncation(inside, "2026-11-10", 50)  # cap not reached: fine
