@@ -81,12 +81,21 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(action, "update")
         self.assertTrue(comment, "a run that could not look must say so, loudly")
 
-    def test_only_a_conclusive_clean_audit_closes(self):
-        open_issue = {"number": 7, "body": "<!-- findings-hash: aaaa1111bbbb -->"}
-        self.assertEqual(notify.decide(open_issue, "clean", "eeee3333ffff"), ("close", True))
-        self.assertEqual(notify.decide(None, "clean", "eeee3333ffff"), ("none", False),
-                         "a clean audit must not create an issue nobody needs")
-
+    def test_a_clean_audit_updates_but_never_closes_the_tracker(self):
+        # The tracker body carries `Last run:`. Closing it on a clean sweep would remove
+        # the only artefact proving the audit still runs -- the absence-vs-clean confusion
+        # this whole file exists to prevent, self-inflicted.
+        open_issue = {"number": 7, "state": "open",
+                      "body": "x\n<!-- findings-hash: aaaa1111bbbb -->"}
+        action, comment = notify.decide(open_issue, "clean", notify.findings_hash(
+            {"overrides": [], "no_ci": []}))
+        self.assertEqual(action, "update")
+        self.assertTrue(comment)  # finding set changed: say so once
+        # A second clean run with the same (empty) set updates silently.
+        clean_issue = {"number": 7, "state": "open", "body": "x\n<!-- findings-hash: "
+                       + notify.findings_hash({"overrides": [], "no_ci": []}) + " -->"}
+        self.assertEqual(notify.decide(clean_issue, "clean", notify.findings_hash(
+            {"overrides": [], "no_ci": []})), ("update", False))
     def test_comment_happens_when_the_finding_set_changes_not_every_run(self):
         same = notify.findings_hash({"overrides": [{"number": 9, "context": "ci/woodpecker/pr/gates"}],
                                      "no_ci": [], "acknowledged": []})

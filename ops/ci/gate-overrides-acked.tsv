@@ -1,5 +1,10 @@
 # Overrides reviewed and accepted, one per line: PR<TAB>context<TAB>notes.
 #
+# A `no ci/woodpecker/* status on this head` coverage gap may be acked the same way, with
+# context `ci/woodpecker/*`: state why CI could not have run (a webhook gap, a merge
+# predating the ruleset), because that class of finding cannot be repaired by history and
+# an audit that can never go quiet is an audit that stops being read.
+#
 # gate-override-audit.py reports a merge whose required check was not `success` on the
 # PR head commit. Most such merges will turn out to be legitimate -- an admin merge
 # during a Woodpecker outage is exactly the escape hatch the operator kept bypass for
@@ -42,3 +47,4 @@
 # so a status code there proves nothing about log readability. What all three entries
 # DO establish is narrower and checkable: the control that was bypassed was tests and
 # lint, never a secret scan, and no credential landed in any of the three diffs.
+196	ci/woodpecker/*	no CI on this head is not a walk-past: head pushed 2026-09-25T21:42:56Z, and the only webhook on the repo was created 2026-10-05T18:03:21Z, so no pipeline could fire for it; #195 (head 2026-09-25T17:17:54Z) and #198/#199 (heads 2026-10-05, after) all carry ci/woodpecker/pr/woodpecker=success, so the gap is a ten-day window, not this PR. Merged 2026-10-09T20:35:54Z, 38 days before ruleset 'Woodpecker CI required' (updated 2026-11-17) made a never-reported check block an ordinary merge. Content is per-owner read-only forge tokens; the PR body records all three tokens refused write with 'Resource not accessible by personal access token'. Risk accepted by the operator who merged (berlinguyinca); this line written 2026-11-19 by an agent from the evidence cited, not by the person who merged. Class follow-up: #281 (all-zero CI coverage must read inconclusive, not as N coverage gaps).
