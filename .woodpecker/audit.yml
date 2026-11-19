@@ -21,10 +21,13 @@
 # is updated on EVERY conclusive run including clean ones, so the timestamp is the
 # proof of life; and a red cron run is visible in the same UI as the overrides. What
 # cron cannot do is report its own absence -- Woodpecker cannot tell you that
-# Woodpecker did not fire. The follow-up (#240, next PR) makes `gates` fail when the
-# last recorded run goes stale, which turns every PR into the watchdog. Until that
-# lands, "the cron stopped" is detectable only by opening the tracking issue and
-# reading its timestamp; that is stated here rather than pretended otherwise.
+# Woodpecker did not fire. The follow-up (#279) makes `gates` fail when the last recorded
+# run goes stale, which turns every PR into the watchdog; its judge landed as
+# ops/ci/audit-staleness.py and is deliberately UNWIRED, because a freshness check with no
+# cron refreshing its timestamp would redden every PR in the repository the day it is
+# switched on. Until #280 registers this schedule and #279 wires the judge, "the cron
+# stopped" is detectable only by opening the tracking issue and reading its timestamp; that
+# is stated here rather than pretended otherwise.
 #
 # TRIGGER: CRON ONLY, DELIBERATELY. No pull_request, no push. This workflow writes to
 # the repo's issues with a real token; a PR-triggered workflow must never be able to
@@ -41,10 +44,22 @@
 #     only. Not the classic PAT with repo-wide admin: this job runs on a timer with no
 #     human watching it, so its credentials should be the smallest that answer the
 #     question, and a scheduled job should never hold merge rights.
-#  2. Enable a cron entry for this repo in the Woodpecker UI or via
-#         POST /api/repos/{repo}/crons {"name":"gate-override-audit","schedule":"@daily"}
-#     which needs a Woodpecker admin token. Until BOTH steps are done this file is
-#     inert: it exists, parses, and never runs. Do not treat its presence as coverage.
+#  2. Register the schedule, which is the step nobody did and the reason this file has
+#     never run. The schedule is declared in ops/ci/scheduled-jobs.tsv; reconcile the
+#     server to it with
+#         WOODPECKER_TOKEN=... python3 ops/ci/woodpecker-cron-ensure.py --apply
+#     (read-only plan without --apply; it prints the diff against the server and never
+#     deletes an undeclared schedule). Underneath, that is
+#         POST /api/repos/{repo}/cron {"name":"gate-override-audit","schedule":"@daily"}
+#     The route is `/cron`, singular, and the field is `schedule` -- both read from the
+#     source of the version actually serving us (v3.20.1: server/router/api.go,
+#     server/model/cron.go), because `/crons` or `scheduler` returns 400 and a 400 at a
+#     terminal is how "the cron is broken again" starts. Permission needed is the server's
+#     MustPush on the repo, not necessarily admin: use the smallest account that has it.
+#     Until BOTH steps are done this file is inert: it exists, parses, and never runs. Do
+#     not treat its presence as coverage. `--check-triggers` runs in gates (via
+#     scripts/test-woodpecker-cron-ensure.sh), so the declaration cannot quietly point at a
+#     workflow that would ignore it.
 #
 # Exec-host notes (image:, skip_clone, $$ for a literal shell variable, labels
 # replacing rather than adding to the server defaults) are in gates.yml.

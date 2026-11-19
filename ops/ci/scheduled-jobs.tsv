@@ -1,0 +1,16 @@
+# The schedule lives here, not in someone's memory of a Woodpecker UI tab.
+#
+# WHY A FILE. #280 exists because `.woodpecker/audit.yml` was reviewed, merged and green,
+# and never ran: the `@daily` entry is a row in Woodpecker's database, created by a hand in
+# a browser, and nothing in this repository said it should exist. A schedule you cannot
+# `git log` is a schedule that silently disappears at the next rebuild.
+#
+# WHY THE WORKFLOW COLUMN. A cron entry triggers an event; whether anything runs is decided
+# by the workflow's own `when:` block. A cron pointing at a pull_request-only workflow fires
+# on time, matches nothing, and reports success forever. So the declaration names the file
+# it expects to run, and `--check-triggers` reads that file's triggers instead of trusting
+# the name.
+#
+# Columns are TAB separated: name, schedule (Woodpecker/robfig cron spec: @daily, @hourly,
+# "30 4 * * *"), branch, workflow path. Blank lines and lines starting with # are ignored.
+gate-override-audit	@daily	main	.woodpecker/audit.yml
