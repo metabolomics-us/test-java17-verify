@@ -1,0 +1,28 @@
+# {{ ansible_managed }}
+# The tag comes from {{ insight_dir }}/.env (INSIGHT_TAG), written only by
+# /usr/local/sbin/insight-deploy; `docker compose` refuses to start without it.
+name: insight
+services:
+  insight:
+    image: {{ insight_image_name }}:${INSIGHT_TAG:?run insight-deploy first}
+    restart: unless-stopped
+    read_only: true
+    user: "{{ insight_uid }}:{{ insight_gid }}"
+    ports:
+      - "127.0.0.1:{{ insight_host_port }}:8080"   # loopback only; nginx fronts it
+    volumes:
+      - insight-data:/data
+      - {{ insight_dir }}/config.yaml:/app/config.yaml:ro
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "5"
+
+volumes:
+  insight-data:

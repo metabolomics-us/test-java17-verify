@@ -1,0 +1,73 @@
+---
+# insight-service as a compose project in /opt/insight. See defaults/main.yml
+# and docs/runbooks/insight-service.md.
+
+- name: Check Docker and the compose plugin are installed
+  ansible.builtin.command: docker compose version
+  register: insight_compose_version
+  changed_when: false
+  check_mode: false
+
+- name: Project directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ insight_dir }}", mode: "0755" }
+    - { path: "{{ insight_state_dir }}", mode: "0700" }
+
+- name: Container config (no secrets)
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: "{{ insight_dir }}/config.yaml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Recreate insight container
+
+- name: Compose project
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ insight_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Recreate insight container
+
+# Generated here and never leaves the host; register its public half as a
+# READ-ONLY deploy key on metabolomics-us/wcmc-data-portal-llm.
+- name: GitHub deploy key (read-only on metabolomics-us/wcmc-data-portal-llm)
+  community.crypto.openssh_keypair:
+    path: "{{ insight_state_dir }}/github_ed25519"
+    type: ed25519
+    comment: "whiteale insight-deploy (read-only)"
+    owner: root
+    group: root
+    mode: "0600"
+  register: insight_github_key
+
+- name: Pin github.com's host key
+  ansible.builtin.copy:
+    src: github_known_hosts
+    dest: "{{ insight_state_dir }}/github_known_hosts"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy and rollback wrapper
+  ansible.builtin.template:
+    src: insight-deploy.j2
+    dest: /usr/local/sbin/insight-deploy
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Say which public key to register on GitHub
+  ansible.builtin.debug:
+    msg: >-
+      Read-only deploy key for metabolomics-us/wcmc-data-portal-llm:
+      {{ insight_github_key.public_key }}
+  when: insight_github_key.changed

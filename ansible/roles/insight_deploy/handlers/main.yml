@@ -1,0 +1,11 @@
+---
+# Only when a release was already rolled out (.env names its tag). Before the
+# first `insight-deploy` there is nothing to recreate.
+- name: Recreate insight container
+  ansible.builtin.shell: |
+    set -e
+    test -f {{ insight_dir }}/.env || exit 0
+    cd {{ insight_dir }} && docker compose up -d --wait --wait-timeout 120
+  args:
+    executable: /bin/bash
+  changed_when: true

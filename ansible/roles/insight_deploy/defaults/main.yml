@@ -1,0 +1,34 @@
+---
+# insight-service (https://insight.metabolomics.us, internal only): a Docker
+# compose project in /opt/insight on the head, behind the nginx vhost
+# roles/nginx/files/conf.d/insight.conf. See docs/runbooks/insight-service.md.
+#
+# The image is built ON the head from metabolomics-us/wcmc-data-portal-llm (the
+# same shape as flasheic_deploy: a read-only GitHub deploy key generated on the
+# host, a root wrapper, the commit re-derived from origin/main), tagged by
+# commit so a rollback is "the previous tag". Nothing here builds during a
+# converge: `insight-deploy` does, on purpose.
+insight_dir: /opt/insight
+insight_state_dir: /var/lib/insight-deploy
+insight_repo: git@github.com:metabolomics-us/wcmc-data-portal-llm.git
+insight_image_name: insight-service
+# How many old image tags to keep besides the running and previous ones.
+insight_keep_images: 3
+
+# uid/gid the image runs as (Dockerfile: addgroup -g 10001, USER 10001:10001).
+insight_uid: 10001
+insight_gid: 10001
+
+# Loopback port the container is published on. The nginx vhost hard-codes the
+# same number (scripts/test-insight-service.sh fails if they drift). Chosen
+# 2026-11-20: 8080/8090/8091 are taken on the head, 18570-18573 are the
+# inferweave benchmark, 18580 was free in `ss -ltn` and is outside the kernel's
+# ephemeral range (32768-60999), so no outgoing connection can ever take it.
+insight_host_port: 18580
+
+# The container's config (mounted over /app/config.yaml). listen_addr is the
+# in-container address; the host publishes it on 127.0.0.1 only. There is NO
+# service key: every caller authenticates with their own gateway key, so this
+# role holds no secret at all.
+insight_gateway_url: https://llm.metabolomics.us
+insight_default_model: deepseek_v4-flash-modality-text-quant-mxfp4

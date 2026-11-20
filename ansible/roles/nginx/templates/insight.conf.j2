@@ -1,0 +1,121 @@
+# /etc/nginx/conf.d/insight.conf   on kvm-node-12 (whiteale, 128.120.143.172)
+#
+# {{ ansible_managed }}
+# Rendered by the nginx role (templates/insight.conf.j2). Edits on the host are
+# overwritten, and a conf.d file the role does not ship is deleted
+# (nginx_conf_d_purge; this one is listed in nginx_templated_vhosts).
+#
+# insight.metabolomics.us: the insight-service web UI and API (metabolomics-us/
+# wcmc-data-portal-llm), a container on 127.0.0.1:{{ insight_host_port }}
+# (roles/insight_deploy). PUBLIC: the service authenticates every caller with
+# their own llm.metabolomics.us gateway key (passed through and validated
+# against the gateway), isolates jobs per key, and nginx rate limits per client
+# address. Names are prefixed `insight_` (upstream/map/geo/zone names share one
+# global namespace across conf.d).
+#
+# Optional network gate. $insight_allowed is 1 for a permitted client. With
+# insight_allowed_networks empty (the default) the gate is open to everyone;
+# set it to a list of CIDRs and every other client gets 403 on :80 and on every
+# :443 location except /healthz. Example for "UC Davis + private only":
+#   insight_allowed_networks: [127.0.0.1/32, 10.0.0.0/8, 172.16.0.0/12,
+#                              192.168.0.0/16, 128.120.0.0/16, 169.237.0.0/16]
+# (128.120/16 = ARIN UCDAVIS, 169.237/16 = UCDAVIS2; NOT 168.150/16, which is
+# the Davis Community Network.) IPv6 clients match only `default`, so a closed
+# gate denies them all: there is no UC IPv6 allow-list. $remote_addr is the real
+# client address: whiteale carries 128.120.143.172 directly and nothing sits in
+# front of nginx (no real_ip_header / set_real_ip_from anywhere).
+geo $insight_allowed {
+{% if insight_allowed_networks | length == 0 %}
+    default           1;
+{% else %}
+    default           0;
+{% for net in insight_allowed_networks %}
+    {{ "%-17s" | format(net) }} 1;
+{% endfor %}
+{% endif %}
+}
+
+# One page load fans out ~25 requests at once (shell, assets, models, up to 20 job
+# lookups), so the burst must stay above that or a normal load gets 429.
+limit_req_zone $binary_remote_addr zone=insight_req:10m rate={{ insight_rate_limit }};
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name insight.metabolomics.us;
+
+    # Certificates are issued by DNS-01 (certbot role, Route53), so no ACME
+    # location is needed here; :80 only redirects.
+    location / {
+        if ($insight_allowed = 0) {
+            return 403;
+        }
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name insight.metabolomics.us;
+
+    # Issued by the certbot role (DNS-01). The nginx role refuses to ship this
+    # file until the lineage exists; see docs/runbooks/insight-service.md.
+    ssl_certificate     /etc/letsencrypt/live/insight.metabolomics.us/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/insight.metabolomics.us/privkey.pem;
+    include conf.d/tls-common.inc;
+
+    # Slightly above the service's 8 MiB prompt cap so the service answers an
+    # over-limit body itself instead of nginx's bare 413.
+    client_max_body_size 9m;
+
+    # Prompts are user data: log the request line only, never bodies. The
+    # Authorization header carrying the caller's key is not logged either
+    # (the default log format has no header fields).
+    access_log /var/log/nginx/insight.access.log;
+    error_log  /var/log/nginx/insight.error.log;
+
+    # Server level only: an add_header inside a location would replace these.
+    # No HSTS: tls-common.inc leaves it to each vhost, and committing this name
+    # to HSTS (and its cache lifetime) is the owner's call, not this change's;
+    # add it here once that is decided. server_tokens is not turned off: no
+    # other vhost or the global nginx.conf sets it, and it is a global setting.
+    add_header X-Frame-Options DENY always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy same-origin always;
+
+    # Liveness: open to everyone even when the gate is closed (monitors, load
+    # checks), still rate limited.
+    location = /healthz {
+        limit_req zone=insight_req burst=10 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:{{ insight_host_port }};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+    }
+
+    location / {
+        if ($insight_allowed = 0) {
+            return 403;
+        }
+        limit_req zone=insight_req burst={{ insight_rate_burst }} nodelay;
+        limit_req_status 429;
+
+        proxy_pass http://127.0.0.1:{{ insight_host_port }};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        # OVERWRITE, never append: a client-supplied X-Forwarded-For would
+        # otherwise choose its own identity in the service's logs.
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # Jobs stream for a long time; do not buffer them.
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+        proxy_cache off;
+    }
+}

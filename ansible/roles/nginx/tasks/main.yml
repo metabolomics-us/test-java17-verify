@@ -39,6 +39,42 @@
     force: false
   notify: reload nginx
 
+# A vhost whose certificate does not exist makes `nginx -t` fail, and a file
+# left in conf.d fails every later reload AND the next boot's start, taking all
+# the other vhosts with it. So a vhost that names a not-yet-issued certificate
+# is not shipped until the lineage exists: converge the certbot role first
+# (site.yml runs it before this role). In --check nothing was issued, so this
+# only warns, letting the diff be reviewed before the first rollout.
+- name: Which certificates the gated vhosts need
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/live/{{ item }}/fullchain.pem"
+  register: nginx_prereq_cert_stat
+  loop: "{{ nginx_prereq_certs }}"
+
+- name: Refuse to ship a vhost before its certificate exists
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: >-
+      /etc/letsencrypt/live/{{ item.item }}/fullchain.pem does not exist, and
+      conf.d ships a vhost that needs it; nginx -t would fail and so would the
+      next reload and boot. Issue it first: ansible-playbook site.yml --tags
+      certbot (see docs/runbooks/insight-service.md).
+    quiet: true
+  loop: "{{ nginx_prereq_cert_stat.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not ansible_check_mode
+
+- name: Warn that a gated vhost's certificate is not issued yet (check mode)
+  ansible.builtin.debug:
+    msg: >-
+      {{ item.item }} has no certificate yet; a real run refuses to ship its
+      vhost until `--tags certbot` has issued it.
+  loop: "{{ nginx_prereq_cert_stat.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: ansible_check_mode and not item.stat.exists
+
 - name: Ship conf.d
   ansible.builtin.copy:
     src: conf.d/
@@ -46,6 +82,16 @@
     owner: root
     group: root
     mode: "0644"
+  notify: reload nginx
+
+- name: Render templated vhosts
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/nginx/conf.d/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ nginx_templated_vhosts }}"
   notify: reload nginx
 
 - name: Find files in conf.d that this role does not ship
@@ -64,8 +110,9 @@
     # (rc 127, the first real converge after #230). test-nginx-purge-plan-cmd.sh.
     cmd: >-
       {{ role_path }}/files/conf-d-purge-plan.py
-      {{ lookup('ansible.builtin.fileglob', role_path ~ '/files/conf.d/*', wantlist=True)
-      | map('basename') | map('quote') | map('regex_replace', '^', '--managed ') | join(' ') }}
+      {{ (lookup('ansible.builtin.fileglob', role_path ~ '/files/conf.d/*', wantlist=True)
+      | map('basename') | list + nginx_templated_vhosts)
+      | map('quote') | map('regex_replace', '^', '--managed ') | join(' ') }}
       {{ nginx_live_conf_d.files | map(attribute='path') | list
       | map('quote') | map('regex_replace', '^', '--live ') | join(' ') }}
       {{ nginx_conf_d_purge_allow | list | map('quote')

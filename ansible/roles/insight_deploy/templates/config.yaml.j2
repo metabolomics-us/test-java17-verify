@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+# Mounted read-only over /app/config.yaml (the image's default is
+# docs/deploy/config.container.yaml in metabolomics-us/wcmc-data-portal-llm).
+# No service key: callers authenticate with their own gateway key.
+gateway_url: {{ insight_gateway_url }}
+listen_addr: 0.0.0.0:8080
+jobs_dir: /data/jobs
+web_dir: /app/web
+workers: 2
+stall_timeout: 15m
+probe_ttl: 10m
+ladder: [32000, 56000, 96000]
+default_model: {{ insight_default_model }}

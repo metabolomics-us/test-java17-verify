@@ -34,3 +34,28 @@ nginx_conf_d_purge_allow: []
 # Bearer token hive's Prometheus presents on /hive-remote-write (grafana vhost).
 # The same value goes in $L/monitoring/secrets/remote-write-token on hive.
 nginx_hive_remote_write_token: "{{ vault_hive_remote_write_token | default('') }}"
+
+# Certificates (lineage names under /etc/letsencrypt/live) that a shipped vhost
+# references and that the certbot role issues. The role refuses to copy conf.d
+# while any is missing, so `nginx -t` never fails on an absent certificate.
+# Only list names issued by certbot_dns_certs; the long-standing vhosts are not
+# gated here because their lineages predate this check.
+nginx_prereq_certs:
+  - insight.metabolomics.us
+
+# conf.d files this role RENDERS from templates/ (not shipped from files/conf.d).
+# Listed so the purge planner treats them as managed.
+nginx_templated_vhosts:
+  - insight.conf
+
+# insight.metabolomics.us. Public by default: the service authenticates callers
+# with their own gateway key. A non-empty list of CIDRs closes the gate to those
+# networks only (403 elsewhere, /healthz excepted); IPv6 is then denied.
+insight_allowed_networks: []
+# Per-client-address limit (requests/second). One page load fans out ~25
+# requests, so the burst must stay above that.
+insight_rate_limit: 5r/s
+insight_rate_burst: 60
+# Must equal the port roles/insight_deploy publishes (same default there;
+# scripts/test-insight-service.sh checks they match).
+insight_host_port: 18580

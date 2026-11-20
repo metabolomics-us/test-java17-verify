@@ -1,0 +1,109 @@
+#!/bin/bash
+# {{ ansible_managed }}
+#
+# insight-deploy [<ref>] | --rollback | --status      (run as root)
+#
+#   <ref>       a branch name (default: main) or a 40-hex commit sha. The commit
+#               is re-derived from GitHub and must be reachable from origin/main.
+#   --rollback  go back to the previous release's image tag (no rebuild).
+#   --status    print the running tag, the previous tag and the container state.
+#
+# Builds {{ insight_image_name }}:<first 12 hex of the commit> from a clean `git
+# archive` export (the clone is never built in place), records it in
+# {{ insight_dir }}/.env, and starts it with `docker compose up -d --wait`
+# (the image's HEALTHCHECK is the gate). A release that does not become healthy is
+# reverted to the previous tag automatically. Rollback is therefore always "the
+# previous tag", and an image is kept after it stops running.
+set -euo pipefail
+
+DIR={{ insight_dir }}
+STATE={{ insight_state_dir }}
+REPO={{ insight_repo }}
+IMAGE={{ insight_image_name }}
+KEEP={{ insight_keep_images }}
+export GIT_SSH_COMMAND="ssh -i $STATE/github_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=$STATE/github_known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes"
+
+[[ $EUID -eq 0 ]] || { echo "must run as root" >&2; exit 77; }
+exec 9>/run/insight-deploy.lock
+flock -n 9 || { echo "another insight-deploy is running" >&2; exit 75; }
+
+current_tag() { [[ -f $DIR/.env ]] && sed -n 's/^INSIGHT_TAG=//p' "$DIR/.env" || true; }
+previous_tag() { [[ -f $DIR/.env.previous ]] && sed -n 's/^INSIGHT_TAG=//p' "$DIR/.env.previous" || true; }
+set_tag() { printf 'INSIGHT_TAG=%s\n' "$1" > "$DIR/.env.new" && mv "$DIR/.env.new" "$DIR/.env"; }
+up() { (cd "$DIR" && docker compose up -d --wait --wait-timeout 120); }
+
+prune() {
+    # Newest first; never remove the running or previous tag.
+    local keep_re="^($(current_tag)|$(previous_tag))\$"
+    docker image ls "$IMAGE" --format '{% raw %}{{.Tag}}{% endraw %}' | grep -Ev "$keep_re" | tail -n +$((KEEP + 1)) \
+        | while read -r t; do docker image rm "$IMAGE:$t" >/dev/null || true; done
+}
+
+switch_to() {
+    local new=$1 old
+    old=$(current_tag)
+    [[ $new == "$old" ]] && up && { echo "UNCHANGED $new"; return 0; }
+    [[ -z $old ]] || cp "$DIR/.env" "$DIR/.env.previous"
+    set_tag "$new"
+    if up; then
+        echo "DEPLOYED $new (previous: ${old:-none})"
+        prune
+    else
+        echo "release $new did not become healthy" >&2
+        if [[ -n $old ]]; then
+            set_tag "$old"; up || true
+            echo "reverted to $old" >&2
+        fi
+        return 1
+    fi
+}
+
+case "${1:-}" in
+    --status)
+        echo "current:  $(current_tag)"
+        echo "previous: $(previous_tag)"
+        docker ps --filter name=insight --format '{% raw %}{{.Names}} {{.Image}} {{.Status}} {{.Ports}}{% endraw %}'
+        exit 0 ;;
+    --rollback)
+        prev=$(previous_tag)
+        [[ -n $prev ]] || { echo "no previous release recorded" >&2; exit 1; }
+        docker image inspect "$IMAGE:$prev" >/dev/null 2>&1 \
+            || { echo "image $IMAGE:$prev is gone; redeploy that commit instead" >&2; exit 1; }
+        cur=$(current_tag)
+        set_tag "$prev"
+        if up; then
+            # Swap, so rolling back twice returns to where it started.
+            printf 'INSIGHT_TAG=%s\n' "$cur" > "$DIR/.env.previous"
+            echo "ROLLED BACK to $prev (was $cur)"
+        else
+            set_tag "$cur"; up || true; echo "rollback to $prev failed; restored $cur" >&2; exit 1
+        fi
+        exit 0 ;;
+esac
+
+ref=${1:-main}
+[[ $# -le 1 ]] || { echo "usage: insight-deploy [<branch|40-hex sha>] | --rollback | --status" >&2; exit 64; }
+[[ $ref =~ ^[0-9A-Za-z._/-]+$ ]] || { echo "refused: odd ref '$ref'" >&2; exit 64; }
+
+if [[ ! -d $STATE/src/.git ]]; then
+    git clone --quiet "$REPO" "$STATE/src"
+fi
+git -C "$STATE/src" fetch --quiet --prune origin
+if [[ $ref =~ ^[0-9a-f]{40}$ ]]; then
+    sha=$(git -C "$STATE/src" rev-parse --verify "$ref^{commit}")
+else
+    sha=$(git -C "$STATE/src" rev-parse --verify "origin/$ref^{commit}")
+fi
+git -C "$STATE/src" merge-base --is-ancestor "$sha" origin/main \
+    || { echo "refused: $sha is not on origin/main" >&2; exit 1; }
+tag=${sha:0:12}
+
+if docker image inspect "$IMAGE:$tag" >/dev/null 2>&1; then
+    echo "image $IMAGE:$tag already built"
+else
+    build=$(mktemp -d "$STATE/build.XXXXXX")
+    trap 'rm -rf "$build"' EXIT
+    git -C "$STATE/src" archive "$sha" | tar -x -C "$build"
+    docker build --quiet --label "org.opencontainers.image.revision=$sha" -t "$IMAGE:$tag" "$build"
+fi
+switch_to "$tag"
