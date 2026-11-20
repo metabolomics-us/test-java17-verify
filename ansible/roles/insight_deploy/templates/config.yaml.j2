@@ -11,3 +11,7 @@ stall_timeout: 15m
 probe_ttl: 10m
 ladder: [32000, 56000, 96000]
 default_model: {{ insight_default_model }}
+# nginx on the host reaches the container from the docker bridge, not loopback.
+# It overwrites X-Forwarded-For with the real client address, so trust the bridge
+# range for that header and nothing else (the port is published on 127.0.0.1 only).
+trusted_proxies: [{{ insight_trusted_proxies | join(', ') }}]

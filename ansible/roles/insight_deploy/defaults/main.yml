@@ -32,3 +32,7 @@ insight_host_port: 18580
 # role holds no secret at all.
 insight_gateway_url: https://llm.metabolomics.us
 insight_default_model: deepseek_v4-flash-modality-text-quant-mxfp4
+
+# Peers whose X-Forwarded-For / X-Real-IP the service believes: the docker bridge
+# that nginx's loopback connection is NATed through. Used for per-client throttling.
+insight_trusted_proxies: ["172.16.0.0/12"]
