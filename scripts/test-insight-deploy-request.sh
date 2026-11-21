@@ -111,4 +111,9 @@ grep -q 'origin/main^{commit})' "$tmp/deploy" && grep -q '\$sha == "\$tip"' "$tm
   && ok "--tip compares the sha with the origin/main tip" || bad "--tip tip comparison missing"
 grep -q 'tip_only' "$tmp/deploy" && grep -q 'if \[\[ \$tip_only == 1 \]\]' "$tmp/deploy" && ok "--tip gate is conditional on the flag" || bad "--tip gate missing"
 
+# prune must not fail when there is nothing to prune (grep -v exits 1 under pipefail).
+grep -q '{ grep -Ev "\$keep_re" || true; }' "$tmp/deploy" && ok "prune tolerates an empty candidate list" || bad "prune can exit 1 when nothing is prunable"
+( set -o pipefail; printf 'aaa\nbbb\n' | { grep -Ev '^(aaa|bbb)$' || true; } | tail -n +4 | while read -r _; do :; done ) \
+  && ok "pipefail-safe prune pipeline returns 0 on an empty list" || bad "prune pipeline returns non-zero"
+
 [ $fail -eq 0 ] && echo "test-insight-deploy-request.sh: ok" || { echo "test-insight-deploy-request.sh: FAILED"; exit 1; }

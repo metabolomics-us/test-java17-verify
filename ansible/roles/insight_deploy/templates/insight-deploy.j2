@@ -37,7 +37,9 @@ up() { (cd "$DIR" && docker compose up -d --wait --wait-timeout 120); }
 prune() {
     # Newest first; never remove the running or previous tag.
     local keep_re="^($(current_tag)|$(previous_tag))\$"
-    docker image ls "$IMAGE" --format '{% raw %}{{.Tag}}{% endraw %}' | grep -Ev "$keep_re" | tail -n +$((KEEP + 1)) \
+    # grep exits 1 when every tag is kept (nothing to prune); under pipefail that
+    # must not turn a healthy release into a non-zero exit.
+    docker image ls "$IMAGE" --format '{% raw %}{{.Tag}}{% endraw %}' | { grep -Ev "$keep_re" || true; } | tail -n +$((KEEP + 1)) \
         | while read -r t; do docker image rm "$IMAGE:$t" >/dev/null || true; done
 }
 
