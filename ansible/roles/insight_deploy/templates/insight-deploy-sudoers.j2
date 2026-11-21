@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+# The one privileged command the deploy account may run: insight-deploy --tip with
+# exactly one argument of 40 lowercase hex characters (sudoers matches each
+# [0-9a-f] as one character, so no space, option or branch name can match).
+{{ insight_deploy_user }} ALL=(root) NOPASSWD: {{ insight_deploy_sudo_cmd }}

@@ -36,3 +36,31 @@ insight_default_model: deepseek_v4-flash-modality-text-quant-mxfp4
 # Peers whose X-Forwarded-For / X-Real-IP the service believes: the docker bridge
 # that nginx's loopback connection is NATed through. Used for per-client throttling.
 insight_trusted_proxies: ["172.16.0.0/12"]
+
+# ── push-to-main auto-deploy (Woodpecker, repo metabolomics-us/wcmc-data-portal-llm) ──
+#
+# Same trust model as flasheic_deploy: a CI step can ssh here as
+# {{ insight_deploy_user }} and say "deploy <40-hex sha>", nothing else. The
+# key is forced onto /usr/local/bin/insight-deploy-request, which validates
+# the request and runs `sudo insight-deploy <sha>` (sudoers allows exactly that
+# pattern). insight-deploy itself refuses a commit that is not on origin/main,
+# builds from a clean git archive, health-gates and auto-reverts.
+insight_deploy_user: insight-deploy-ci
+# Where the deploy step connects from. The workflow carries no label of its
+# own, so it takes the server default cluster=hive and runs on a hive exec
+# agent; hive's source range is 169.237.233.0/24 (169.237.233.14 in the CI
+# vhost's gRPC log, 2026-11-15; the range flasheic_deploy and denoise_deploy
+# also use). Deliberately NOT the 192.168.5.0/24 fabric range flasheic_deploy
+# also allows: no insight deploy step runs on the fabric. The alternative,
+# pinning to the head's own Docker agent (kvm-node-12-ci-agent), would need a
+# docker0/bridge range (172.16.0.0/12) here, which is wider and depends on
+# Docker NAT behaviour; it also could not run the gates, which need the exec
+# image. Widen only on the evidence of a refused deploy's source address in
+# `journalctl _COMM=sshd-session` (the request script also logs SSH_CLIENT).
+insight_deploy_from: "169.237.233.0/24"
+# Public half of the key held by the Woodpecker secret insight_deploy_ssh_key
+# (events: push only) on metabolomics-us/wcmc-data-portal-llm. Public keys are
+# not secrets; rotating means replacing both halves (docs/runbooks/insight-service.md).
+insight_deploy_ci_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM2E2nEyOT4zmBxAtE7HmCwwYM6Fe2mhkZcw2ASY/Phh woodpecker insight-service deploy"
+# The sudoers command pattern: the wrapper plus a 40-character hex argument.
+insight_deploy_sudo_cmd: "/usr/local/sbin/insight-deploy --tip {{ '[0-9a-f]' * 40 }}"

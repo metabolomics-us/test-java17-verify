@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# test-insight-deploy-request.sh -- the insight-service auto-deploy trigger.
+# Renders the REAL templates of roles/insight_deploy with the real role
+# defaults (ansible, no mocks), shellchecks the rendered request script, and
+# runs it as a real bash process with SSH_ORIGINAL_COMMAND set and DRY_RUN=1
+# (the final `exec sudo` is replaced by a printed line) against one valid and
+# many hostile requests. Also checks the sudoers drop-in (visudo -cf when
+# available) and the authorized_keys line the role builds.
+set -uo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+R="$ROOT/ansible/roles/insight_deploy"
+fail=0
+ok(){ echo "  ok: $1"; }
+bad(){ echo "  FAIL: $1"; fail=1; }
+
+for tool in ansible shellcheck; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    if [ "${STRICT_TOOLS:-0}" = 1 ]; then echo "FAIL: $tool missing (STRICT_TOOLS=1)"; exit 1; fi
+    echo "SKIP: $tool not installed"; exit 0
+  fi
+done
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+: > "$tmp/ansible.cfg"
+render(){ # <template> <dest>
+  ( cd "$tmp" && ANSIBLE_CONFIG="$tmp/ansible.cfg" ansible -i localhost, localhost -c local \
+      -e ansible_become=false -m ansible.builtin.template \
+      -a "src=$R/templates/$1 dest=$2" -e "@$R/defaults/main.yml" ) >"$tmp/render.err" 2>&1 \
+    || { sed 's/^/    render: /' "$tmp/render.err" >&2; return 1; }
+}
+render insight-deploy-request.j2 "$tmp/request.sh" && ok "request script renders" || bad "request script does not render"
+render insight-deploy-sudoers.j2 "$tmp/sudoers" && ok "sudoers drop-in renders" || bad "sudoers drop-in does not render"
+render insight-deploy.j2 "$tmp/deploy.sh" && ok "insight-deploy still renders" || bad "insight-deploy does not render"
+
+# The request script is new code: held to every severity. (insight-deploy.j2 is
+# older and is not shellchecked here.)
+shellcheck -S style -s bash "$tmp/request.sh" >"$tmp/sc.out" 2>&1 \
+  && ok "shellcheck clean (all severities): request script" || { sed 's/^/    /' "$tmp/sc.out"; bad "shellcheck: request script"; }
+bash -n "$tmp/request.sh" && ok "bash -n request script" || bad "bash -n request script"
+
+SHA=0123456789abcdef0123456789abcdef01234567
+run(){ # <SSH_ORIGINAL_COMMAND> -> sets out, rc; stdin closed, real bash
+  out=$(SSH_ORIGINAL_COMMAND="$1" SSH_CLIENT="1.2.3.4 5 6" DRY_RUN=1 bash "$tmp/request.sh" 2>&1 </dev/null); rc=$?
+}
+run "deploy $SHA"
+[ $rc -eq 0 ] && [ "$out" = "DRY_RUN: sudo -n /usr/local/sbin/insight-deploy --tip $SHA" ] \
+  && ok "valid 'deploy <sha>' runs exactly sudo insight-deploy --tip <sha>" || bad "valid request: rc=$rc out=$out"
+
+refuse(){ # <label> <request>
+  run "$2"
+  if [ $rc -eq 64 ] && ! grep -q 'DRY_RUN' <<<"$out"; then ok "refused: $1"; else bad "NOT refused: $1 (rc=$rc out=$out)"; fi
+}
+refuse "empty command" ""
+refuse "no verb" "$SHA"
+refuse "wrong verb" "rollback $SHA"
+refuse "branch name" "deploy main"
+refuse "--rollback" "deploy --rollback"
+refuse "--status" "--status"
+refuse "short sha" "deploy ${SHA:0:39}"
+refuse "41-char sha" "deploy ${SHA}a"
+refuse "uppercase hex" "deploy ${SHA^^}"
+refuse "non-hex char" "deploy ${SHA:0:39}g"
+refuse "trailing argument" "deploy $SHA main"
+refuse "trailing space" "deploy $SHA "
+refuse "leading space" " deploy $SHA"
+refuse "double space" "deploy  $SHA"
+refuse "tab separator" $'deploy\t'"$SHA"
+refuse "semicolon" "deploy $SHA; id"
+refuse "command substitution" "deploy \$(id)$SHA"
+refuse "backticks" "deploy \`id\`"
+refuse "pipe" "deploy $SHA | cat"
+refuse "ampersand" "deploy $SHA && id"
+refuse "redirect" "deploy $SHA > /etc/passwd"
+refuse "newline then command" "deploy $SHA"$'\n'"id"
+refuse "newline before sha" $'deploy\n'"$SHA"
+refuse "embedded NUL-ish escape" 'deploy \x00'"$SHA"
+refuse "shell invocation" "bash -c 'deploy $SHA'"
+refuse "sftp" "internal-sftp"
+refuse "absolute path" "/usr/local/sbin/insight-deploy $SHA"
+
+# SSH_ORIGINAL_COMMAND unset altogether (interactive login attempt).
+out=$(env -u SSH_ORIGINAL_COMMAND DRY_RUN=1 bash "$tmp/request.sh" 2>&1 </dev/null); rc=$?
+[ $rc -eq 64 ] && ok "refused: SSH_ORIGINAL_COMMAND unset" || bad "unset command not refused (rc=$rc)"
+
+# A sourced script has a callable validator and runs nothing.
+( source "$tmp/request.sh"; parse_request "deploy $SHA" && [ "$SHA" = 0123456789abcdef0123456789abcdef01234567 ] \
+  && ! parse_request "deploy ${SHA}0" ) && ok "sourcing defines parse_request and executes nothing" || bad "parse_request when sourced"
+
+# sudoers: exactly one command, 40 single-character hex classes, no wildcard.
+line=$(grep -v '^#' "$tmp/sudoers")
+want="insight-deploy-ci ALL=(root) NOPASSWD: /usr/local/sbin/insight-deploy --tip $(printf '[0-9a-f]%.0s' $(seq 40))"
+[ "$line" = "$want" ] && ok "sudoers allows exactly insight-deploy --tip + 40 hex classes" || bad "sudoers line: $line"
+grep -q '[*?]' <<<"$line" && bad "sudoers line contains a wildcard" || ok "sudoers line has no * or ?"
+if command -v visudo >/dev/null 2>&1; then
+  visudo -cf "$tmp/sudoers" >/dev/null 2>&1 && ok "visudo -cf accepts the drop-in" || bad "visudo -cf rejects the drop-in"
+else
+  echo "  WARN: visudo not installed; sudoers syntax not machine-checked"
+fi
+
+# authorized_keys: restricted, from-limited, forced command, public half only.
+tasks="$R/tasks/main.yml"
+grep -q 'restrict,from="{{ insight_deploy_from }}",command="/usr/local/bin/insight-deploy-request"' "$tasks" \
+  && grep -q 'exclusive: true' "$tasks" && ok "authorized_keys is restrict,from,command and exclusive" || bad "authorized_keys line"
+grep -q '^insight_deploy_ci_pubkey: "ssh-ed25519 AAAA[A-Za-z0-9+/=]* woodpecker insight-service deploy"$' "$R/defaults/main.yml" \
+  && ok "CI public key present in defaults" || bad "CI public key missing"
+grep -qE 'PRIVATE KEY|BEGIN OPENSSH' -r "$R" && bad "private key material in the role" || ok "no private key material in the role"
+grep -q '^insight_deploy_from: "[0-9./]*"$' "$R/defaults/main.yml" && ok "insight_deploy_from is a single CIDR list" || bad "insight_deploy_from"
+
+# --tip: the root script must refuse any sha that is not the origin/main tip.
+render insight-deploy.j2 "$tmp/deploy" && bash -n "$tmp/deploy" && ok "insight-deploy renders and parses" || bad "insight-deploy does not render/parse"
+grep -q 'origin/main^{commit})' "$tmp/deploy" && grep -q '\$sha == "\$tip"' "$tmp/deploy" \
+  && ok "--tip compares the sha with the origin/main tip" || bad "--tip tip comparison missing"
+grep -q 'tip_only' "$tmp/deploy" && grep -q 'if \[\[ \$tip_only == 1 \]\]' "$tmp/deploy" && ok "--tip gate is conditional on the flag" || bad "--tip gate missing"
+
+[ $fail -eq 0 ] && echo "test-insight-deploy-request.sh: ok" || { echo "test-insight-deploy-request.sh: FAILED"; exit 1; }

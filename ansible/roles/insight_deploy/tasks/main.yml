@@ -65,6 +65,69 @@
     group: root
     mode: "0755"
 
+# ── push-to-main auto-deploy account (pattern: flasheic_deploy) ──
+- name: Deploy account (reachable only through its forced command)
+  ansible.builtin.user:
+    name: "{{ insight_deploy_user }}"
+    system: true
+    shell: /bin/bash
+    home: "/var/lib/{{ insight_deploy_user }}-home"
+    create_home: true
+    password: "!"
+
+# Warewulf's /etc/profile.d/ssh_setup.sh would mint an UNRESTRICTED key for
+# this account on its first ssh session; an existing ~/.ssh/config (root-owned
+# here, so the account cannot remove it) stops it. See flasheic_deploy.
+- name: ~/.ssh for the deploy account
+  ansible.builtin.file:
+    path: "/var/lib/{{ insight_deploy_user }}-home/.ssh"
+    state: directory
+    owner: "{{ insight_deploy_user }}"
+    group: "{{ insight_deploy_user }}"
+    mode: "0700"
+
+- name: Keep Warewulf's ssh_setup.sh from minting a key here
+  ansible.builtin.copy:
+    dest: "/var/lib/{{ insight_deploy_user }}-home/.ssh/config"
+    content: |
+      # Managed by Ansible (insight_deploy role). Its existence is what stops
+      # /etc/profile.d/ssh_setup.sh adding an unrestricted key for this account.
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Remove a key ssh_setup.sh already minted
+  ansible.builtin.file:
+    path: "/var/lib/{{ insight_deploy_user }}-home/.ssh/{{ item }}"
+    state: absent
+  loop: [cluster, cluster.pub]
+
+- name: Only the CI key, only from the CI agents' addresses, only the one command
+  ansible.posix.authorized_key:
+    user: "{{ insight_deploy_user }}"
+    exclusive: true
+    key: >-
+      restrict,from="{{ insight_deploy_from }}",command="/usr/local/bin/insight-deploy-request"
+      {{ insight_deploy_ci_pubkey }}
+
+- name: Forced-command request script
+  ansible.builtin.template:
+    src: insight-deploy-request.j2
+    dest: /usr/local/bin/insight-deploy-request
+    owner: root
+    group: root
+    mode: "0755"
+
+# validate: a malformed drop-in disables sudo for everyone on the head.
+- name: The one privileged command the deploy account may run
+  ansible.builtin.template:
+    src: insight-deploy-sudoers.j2
+    dest: /etc/sudoers.d/insight-deploy
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "visudo -cf %s"
+
 - name: Say which public key to register on GitHub
   ansible.builtin.debug:
     msg: >-

@@ -13,6 +13,7 @@ variable).
 | certificate (Let's Encrypt, DNS-01) | `/etc/letsencrypt/live/insight.metabolomics.us/` | `certbot` role, `certbot_dns_certs` |
 | container (compose project `insight`) | `/opt/insight/{docker-compose.yml,config.yaml,.env}`, named volume `insight_insight-data` for `/data` | `insight_deploy` role |
 | deploy / rollback tool | `/usr/local/sbin/insight-deploy` | `insight_deploy` role |
+| CI deploy trigger | account `insight-deploy-ci`, forced command `/usr/local/bin/insight-deploy-request`, `/etc/sudoers.d/insight-deploy` | `insight_deploy` role |
 
 Ports: 80 and 443 (nginx, the existing listeners). The container is published on
 **127.0.0.1:18580 only**. 18580 because 8080/8090/8091 are taken on the head,
@@ -94,6 +95,62 @@ curl -sI http://insight.metabolomics.us/ | head -3
 # with insight_allowed_networks set: from an address outside it, / is 403 and /healthz is 200
 curl -s -o /dev/null -w '%{http_code}\n' https://insight.metabolomics.us/
 ```
+
+## Automatic deploy on push to main
+
+A merge to `main` of `metabolomics-us/wcmc-data-portal-llm` deploys itself
+(`.woodpecker/deploy.yml` in that repo: the gates re-run on the pushed commit,
+then one ssh step):
+
+1. The step ssh-es to whiteale as `insight-deploy-ci` with the key from the
+   push-only Woodpecker secret `insight_deploy_ssh_key`, host key pinned.
+2. That key is `restrict,from="<insight_deploy_from>",command="/usr/local/bin/insight-deploy-request"`
+   in an exclusive `authorized_keys`. The request script accepts only
+   `deploy <40 lowercase hex>` (anything else: exit 64, nothing runs) and logs
+   every request, accepted or refused, with the client address, to the journal
+   (`journalctl -t insight-deploy-request`; auth.log), which the account cannot
+   write.
+3. It runs `sudo -n /usr/local/sbin/insight-deploy --tip <sha>`; the sudoers drop-in
+   allows exactly that command with a 40-hex-character argument and nothing else.
+4. `insight-deploy` re-derives the commit from GitHub, refuses one that is not on
+   `origin/main` (and, for the CI `--tip` form, one that is not its current tip, so a leaked key cannot roll production back), builds from a clean `git archive`, waits for the container to be
+   healthy and reverts automatically if it does not. It exits non-zero on a
+   failed or reverted release, so the pipeline fails.
+5. The pipeline then checks `https://insight.metabolomics.us/healthz` and prints
+   the deployed commit.
+
+`insight_deploy_from` is the hive exec agents' range (169.237.233.0/24): the
+deploy workflow takes the server's default label (`cluster=hive`). If a deploy
+is refused with "Permission denied (publickey)" while the key is right, read the
+source address in `journalctl _COMM=sshd-session` and widen the variable on that
+evidence only.
+
+### Rotate the CI key
+
+```bash
+ssh-keygen -t ed25519 -N '' -C 'woodpecker insight-service deploy' -f /tmp/insight-ci   # private half never committed
+```
+
+1. Put the new PUBLIC half in `insight_deploy_ci_pubkey`
+   (`ansible/roles/insight_deploy/defaults/main.yml`), PR, merge, then
+   `ansible-playbook site.yml --tags insight_deploy --limit kvm-node-12` (the
+   authorized_keys task is exclusive, so the old key stops working at that moment).
+2. Replace the Woodpecker secret `insight_deploy_ssh_key` on repo 125 (events:
+   push only) with the new private half, then `shred -u /tmp/insight-ci*`.
+3. Re-run the latest push pipeline to prove it; a deploy of the already-running
+   commit is a harmless no-op rebuild.
+
+### Deploy or roll back by hand (on the head, as root)
+
+```bash
+sudo insight-deploy --status
+sudo insight-deploy <40-hex sha>      # any commit on origin/main
+sudo insight-deploy --rollback        # previous tag, no rebuild
+```
+
+To stop automatic deploys without touching the host: deactivate the `deploy`
+workflow in the Woodpecker repo settings, or empty `authorized_keys` by setting
+`insight_deploy_ci_pubkey` to a key nobody holds and converging.
 
 ## Rollback
 

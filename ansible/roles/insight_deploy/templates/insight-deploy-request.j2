@@ -1,0 +1,50 @@
+#!/bin/bash
+# {{ ansible_managed }}
+#
+# The forced command on {{ insight_deploy_user }}'s only key. The CI step sends
+# exactly `deploy <40 lowercase hex chars>`; anything else is refused before
+# sudo is reached. It runs `insight-deploy --tip <sha>`, which as root refuses any
+# commit that is not the current tip of origin/main (so a leaked key cannot
+# redeploy an older release).
+#
+# Every request (accepted or refused) is logged to the system journal / auth
+# log through logger(1), which only root can read or rewrite; the account
+# itself can write no log file. DRY_RUN=1 prints the command instead of
+# executing it (used by scripts/test-insight-service.sh).
+set -euo pipefail
+
+readonly DEPLOY_CMD=/usr/local/sbin/insight-deploy
+readonly REQUEST_RE='^deploy ([0-9a-f]{40})$'
+
+log() { logger -t insight-deploy-request -p auth.notice -- "$*" 2>/dev/null || true; }
+
+# parse_request <string>: sets SHA and returns 0 only for an exact match.
+parse_request() {
+    SHA=
+    if [[ $1 =~ $REQUEST_RE ]]; then
+        SHA=${BASH_REMATCH[1]}
+        return 0
+    fi
+    return 1
+}
+
+main() {
+    local req=${SSH_ORIGINAL_COMMAND-}
+    local shown
+    shown=$(printf '%.80q' "$req")
+    if ! parse_request "$req"; then
+        log "REFUSED from=${SSH_CLIENT:-unknown} request=$shown"
+        echo "usage: deploy <40-hex commit sha>" >&2
+        exit 64
+    fi
+    log "ACCEPTED from=${SSH_CLIENT:-unknown} sha=$SHA"
+    if [[ ${DRY_RUN:-} == 1 ]]; then
+        echo "DRY_RUN: sudo -n $DEPLOY_CMD --tip $SHA"
+        exit 0
+    fi
+    exec sudo -n "$DEPLOY_CMD" --tip "$SHA"
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main
+fi

@@ -1,10 +1,12 @@
 #!/bin/bash
 # {{ ansible_managed }}
 #
-# insight-deploy [<ref>] | --rollback | --status      (run as root)
+# insight-deploy [--tip] [<ref>] | --rollback | --status      (run as root)
 #
 #   <ref>       a branch name (default: main) or a 40-hex commit sha. The commit
 #               is re-derived from GitHub and must be reachable from origin/main.
+#   --tip       (CI) additionally require <ref> to be a 40-hex sha equal to the
+#               current tip of origin/main; anything older is refused.
 #   --rollback  go back to the previous release's image tag (no rebuild).
 #   --status    print the running tag, the previous tag and the container state.
 #
@@ -81,6 +83,8 @@ case "${1:-}" in
         exit 0 ;;
 esac
 
+tip_only=0
+if [[ ${1:-} == --tip ]]; then tip_only=1; shift; [[ ${1:-} =~ ^[0-9a-f]{40}$ ]] || { echo "--tip needs a 40-hex sha" >&2; exit 64; }; fi
 ref=${1:-main}
 [[ $# -le 1 ]] || { echo "usage: insight-deploy [<branch|40-hex sha>] | --rollback | --status" >&2; exit 64; }
 [[ $ref =~ ^[0-9A-Za-z._/-]+$ ]] || { echo "refused: odd ref '$ref'" >&2; exit 64; }
@@ -96,6 +100,11 @@ else
 fi
 git -C "$STATE/src" merge-base --is-ancestor "$sha" origin/main \
     || { echo "refused: $sha is not on origin/main" >&2; exit 1; }
+if [[ $tip_only == 1 ]]; then
+    tip=$(git -C "$STATE/src" rev-parse --verify origin/main^{commit})
+    [[ $sha == "$tip" ]] \
+        || { echo "refused: $sha is not the tip of origin/main ($tip)" >&2; exit 1; }
+fi
 tag=${sha:0:12}
 
 if docker image inspect "$IMAGE:$tag" >/dev/null 2>&1; then
