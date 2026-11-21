@@ -58,6 +58,8 @@ insight_deploy_user: insight-deploy-ci
 # image. Widen only on the evidence of a refused deploy's source address in
 # `journalctl _COMM=sshd-session` (the request script also logs SSH_CLIENT).
 insight_deploy_from: "169.237.233.0/24"
+# Root-owned; sshd reads the deploy account's key from here, not its home.
+insight_deploy_authorized_keys: "/etc/ssh/authorized_keys.d/{{ insight_deploy_user }}"
 # Public half of the key held by the Woodpecker secret insight_deploy_ssh_key
 # (events: push only) on metabolomics-us/wcmc-data-portal-llm. Public keys are
 # not secrets; rotating means replacing both halves (docs/runbooks/insight-service.md).

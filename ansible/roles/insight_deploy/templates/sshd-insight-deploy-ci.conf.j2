@@ -1,0 +1,7 @@
+# Managed by Ansible (insight_deploy role).
+# The deploy account's key is root-owned, outside its home.
+Match User {{ insight_deploy_user }}
+    AuthorizedKeysFile {{ insight_deploy_authorized_keys }}
+# Defensive close: OpenSSH 9.9 already ends a Match at the end of an
+# included file, older or future versions may not.
+Match all

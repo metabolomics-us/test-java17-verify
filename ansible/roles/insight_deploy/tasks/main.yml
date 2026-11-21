@@ -76,15 +76,17 @@
     password: "!"
 
 # Warewulf's /etc/profile.d/ssh_setup.sh would mint an UNRESTRICTED key for
-# this account on its first ssh session; an existing ~/.ssh/config (root-owned
-# here, so the account cannot remove it) stops it. See flasheic_deploy.
-- name: ~/.ssh for the deploy account
+# this account on a login shell; an existing ~/.ssh/config stops it. ~/.ssh is
+# root-owned so the account cannot unlink that file. sshd no longer reads
+# anything in this home (see the authorized-keys drop-in below), so even a
+# minted key would be ignored. See flasheic_deploy.
+- name: ~/.ssh for the deploy account (root-owned)
   ansible.builtin.file:
     path: "/var/lib/{{ insight_deploy_user }}-home/.ssh"
     state: directory
-    owner: "{{ insight_deploy_user }}"
-    group: "{{ insight_deploy_user }}"
-    mode: "0700"
+    owner: root
+    group: root
+    mode: "0755"
 
 - name: Keep Warewulf's ssh_setup.sh from minting a key here
   ansible.builtin.copy:
@@ -102,13 +104,50 @@
     state: absent
   loop: [cluster, cluster.pub]
 
+# The authorized key lives outside the account's home, root-owned, so the
+# account cannot add an unrestricted key even if its forced command were ever
+# subverted.
+- name: Root-owned authorized_keys directory
+  ansible.builtin.file:
+    path: "{{ insight_deploy_authorized_keys | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Only the CI key, only from the CI agents' addresses, only the one command
-  ansible.posix.authorized_key:
-    user: "{{ insight_deploy_user }}"
-    exclusive: true
-    key: >-
-      restrict,from="{{ insight_deploy_from }}",command="/usr/local/bin/insight-deploy-request"
-      {{ insight_deploy_ci_pubkey }}
+  ansible.builtin.template:
+    src: insight-deploy-ci-authorized-keys.j2
+    dest: "{{ insight_deploy_authorized_keys }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+# Named 50-* so it sorts before common's 99-hardening.conf; the template
+# closes its Match block defensively (see scripts/test-insight-deploy-request.sh).
+- name: Point sshd at the root-owned key file for the deploy account
+  ansible.builtin.template:
+    src: sshd-insight-deploy-ci.conf.j2
+    dest: /etc/ssh/sshd_config.d/50-insight-deploy-ci.conf
+    owner: root
+    group: root
+    mode: "0600"
+    validate: "/usr/sbin/sshd -t -f %s"
+  register: insight_sshd_dropin
+
+- name: Whole sshd config still parses
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+
+# Reloaded here, not by handler, so it is live before the old file goes.
+- name: Reload sshd for the new key location
+  ansible.builtin.systemd: { name: sshd, state: reloaded }
+  when: insight_sshd_dropin.changed
+
+- name: Drop the account-owned authorized_keys sshd no longer reads
+  ansible.builtin.file:
+    path: "/var/lib/{{ insight_deploy_user }}-home/.ssh/authorized_keys"
+    state: absent
 
 - name: Forced-command request script
   ansible.builtin.template:

@@ -96,10 +96,37 @@ else
   echo "  WARN: visudo not installed; sudoers syntax not machine-checked"
 fi
 
-# authorized_keys: restricted, from-limited, forced command, public half only.
+# authorized_keys: restricted, from-limited, forced command, public half only,
+# in a ROOT-OWNED file outside the account's home (the account must not be
+# able to add a key of its own).
+render insight-deploy-ci-authorized-keys.j2 "$tmp/ak" && ok "authorized_keys renders" || bad "authorized_keys does not render"
+[ "$(grep -c . "$tmp/ak")" = 1 ] && grep -qE '^restrict,from="[0-9./]+",command="/usr/local/bin/insight-deploy-request" ssh-ed25519 AAAA[A-Za-z0-9+/=]* ' "$tmp/ak" \
+  && ok "authorized_keys is one restrict,from,command line" || bad "authorized_keys line"
 tasks="$R/tasks/main.yml"
-grep -q 'restrict,from="{{ insight_deploy_from }}",command="/usr/local/bin/insight-deploy-request"' "$tasks" \
-  && grep -q 'exclusive: true' "$tasks" && ok "authorized_keys is restrict,from,command and exclusive" || bad "authorized_keys line"
+grep -q '^insight_deploy_authorized_keys: "/etc/ssh/' "$R/defaults/main.yml" && ok "key file lives under /etc/ssh" || bad "key file not under /etc/ssh"
+grep -q 'ansible.posix.authorized_key' "$tasks" && bad "role still writes the account-owned authorized_keys" || ok "no account-owned authorized_keys"
+grep -A5 'ssh for the deploy account' "$tasks" | grep -q 'owner: root' && ok "home .ssh is root-owned" || bad "home .ssh is account-owned"
+
+# The sshd drop-in: only the deploy account reads the root-owned file, and the
+# Match block must not run on into the drop-ins after it (99-hardening).
+render sshd-insight-deploy-ci.conf.j2 "$tmp/50-insight.conf" && ok "sshd drop-in renders" || bad "sshd drop-in does not render"
+if [ -x /usr/sbin/sshd ] && command -v ssh-keygen >/dev/null; then
+  mkdir -p "$tmp/sshd.d"; cp "$tmp/50-insight.conf" "$tmp/sshd.d/"
+  printf 'PasswordAuthentication no\nMatch Address 192.168.5.0/24\n    PasswordAuthentication yes\n' > "$tmp/sshd.d/99-hardening.conf"
+  ssh-keygen -q -t ed25519 -N '' -f "$tmp/hostkey"
+  printf 'Include %s/sshd.d/*.conf\nHostKey %s/hostkey\nAuthorizedKeysFile .ssh/authorized_keys\nMaxSessions 7\n' "$tmp" "$tmp" > "$tmp/sshd_config"
+  T(){ /usr/sbin/sshd -T -f "$tmp/sshd_config" -C "user=$1,host=x,addr=$2" 2>"$tmp/sshdT.err" | grep -i "^$3 "; }
+  /usr/sbin/sshd -t -f "$tmp/sshd_config" 2>"$tmp/sshdT.err" && ok "sshd -t accepts the drop-in" || { sed 's/^/    sshd: /' "$tmp/sshdT.err"; bad "sshd -t rejects the drop-in"; }
+  [ "$(T insight-deploy-ci 169.237.233.10 authorizedkeysfile)" = "authorizedkeysfile /etc/ssh/authorized_keys.d/insight-deploy-ci" ] \
+    && ok "deploy account reads the root-owned key file" || bad "deploy account key file: $(T insight-deploy-ci 169.237.233.10 authorizedkeysfile)"
+  [ "$(T gw 169.237.233.10 authorizedkeysfile)" = "authorizedkeysfile .ssh/authorized_keys" ] \
+    && ok "other users keep .ssh/authorized_keys" || bad "other users' key file changed"
+  [ "$(T gw 192.168.5.9 passwordauthentication)" = "passwordauthentication yes" ] && [ "$(T gw 169.237.233.10 passwordauthentication)" = "passwordauthentication no" ] \
+    && ok "99-hardening's zone Match still applies as before" || bad "drop-in changed 99-hardening's Match behaviour"
+  [ "$(T gw 169.237.233.10 maxsessions)" = "maxsessions 7" ] && ok "main config after the drop-ins stays global" || bad "a Match leaked into the main config"
+else
+  echo "  WARN: sshd not installed; drop-in semantics not machine-checked"
+fi
 grep -q '^insight_deploy_ci_pubkey: "ssh-ed25519 AAAA[A-Za-z0-9+/=]* woodpecker insight-service deploy"$' "$R/defaults/main.yml" \
   && ok "CI public key present in defaults" || bad "CI public key missing"
 grep -qE 'PRIVATE KEY|BEGIN OPENSSH' -r "$R" && bad "private key material in the role" || ok "no private key material in the role"
