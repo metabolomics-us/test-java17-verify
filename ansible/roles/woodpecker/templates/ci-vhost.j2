@@ -76,9 +76,13 @@ server {
         # Agent gRPC streams can be idle in the server->agent direction for the
         # whole duration of a long build (the agent streams logs upstream, the
         # server stays quiet). 3600s killed every build over one hour with a
-        # 504 (wcmc, 2026-10-09). 14400s matches the agent Slurm walltime.
-        grpc_read_timeout 14400s;
-        grpc_send_timeout 14400s;
+        # 504 (wcmc, 2026-10-09). These are idle limits on the agent's blocking
+        # Wait stream, which carries no traffic for the whole workflow, so
+        # they must outlast the longest pipeline: 47520s = 13.2 h, above
+        # WOODPECKER_MAX_PIPELINE_TIMEOUT (720 min = 12 h) plus margin. The
+        # old 14400s (4 h) would have cut any workflow longer than 4 h.
+        grpc_read_timeout 47520s;
+        grpc_send_timeout 47520s;
     }
 
     # Webhooks and the token API. No auth_request: see the note above.

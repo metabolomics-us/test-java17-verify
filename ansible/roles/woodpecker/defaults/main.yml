@@ -210,12 +210,26 @@ woodpecker_acme_email: "wohlgemuth@ucdavis.edu"
 # ── pipeline + secret encryption ─────────────────────────────────────────────────────────
 #
 # Default pipeline timeout in minutes, applied when a repo is registered.
-# 120 because wcmc runs an 84-minute test suite and the Slurm agent walltime
-# is 4h; 60 (the upstream default) killed every run over an hour.
+# 120 because wcmc runs an 84-minute test suite; 60 (the upstream default)
+# killed every run over an hour.
 # Maps to WOODPECKER_DEFAULT_PIPELINE_TIMEOUT (the env name in this build;
-# the config struct field is Pipeline.DefaultTimeout). Per-repo timeouts are
-# capped by WOODPECKER_MAX_PIPELINE_TIMEOUT (default 120).
+# the config struct field is Pipeline.DefaultTimeout).
 woodpecker_pipeline_default_timeout: 120
+
+# CEILING for any per-repo pipeline timeout, minutes
+# (WOODPECKER_MAX_PIPELINE_TIMEOUT). Upstream defaults it to 120, and a repo
+# timeout above it is silently clamped: herdr-engineering (repo timeout 720)
+# had its unit-gates workflows killed at exactly 7200 s (pipelines 1821/1830)
+# because this was never set. 720 = 12 h.
+# Must hold together (scripts/test-woodpecker-pipeline-timeout.sh):
+#   * default <= this value;
+#   * the nginx grpc_read/send_timeout in ci-vhost.j2 and
+#     nginx/files/conf.d/ci.metabolomics.us.conf exceed it;
+#   * every woodpecker-slurm agent pool that can receive long work has a Slurm
+#     walltime above it (clusters/*.env in metabolomics-us/woodpecker-slurm;
+#     not checkable from this repo). An agent whose walltime ends first kills
+#     the workflow no matter what this says.
+woodpecker_pipeline_max_timeout: 720
 
 # ── runtime: containers, Apptainer by default ─────────────────────────────
 #
