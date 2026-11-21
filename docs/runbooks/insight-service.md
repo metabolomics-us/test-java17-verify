@@ -23,7 +23,7 @@ ephemeral range (32768-60999). It is `insight_host_port` in both the nginx and
 
 The container runs as uid/gid 10001 with a read-only root filesystem, `cap_drop:
 ALL`, `no-new-privileges`, a tmpfs `/tmp`, and `gateway_url:
-https://llm.metabolomics.us`, default model `deepseek_v4-flash-modality-text-quant-mxfp4`
+https://llm.metabolomics.us`, default model `qwen3.8-flash_next-modality-text-quant-q4_k_xl`
 (`insight_default_model`).
 
 ## Network gate and rate limit

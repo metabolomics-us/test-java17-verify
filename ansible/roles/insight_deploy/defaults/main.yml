@@ -31,7 +31,7 @@ insight_host_port: 18580
 # service key: every caller authenticates with their own gateway key, so this
 # role holds no secret at all.
 insight_gateway_url: https://llm.metabolomics.us
-insight_default_model: deepseek_v4-flash-modality-text-quant-mxfp4
+insight_default_model: qwen3.8-flash_next-modality-text-quant-q4_k_xl
 
 # Peers whose X-Forwarded-For / X-Real-IP the service believes: the docker bridge
 # that nginx's loopback connection is NATed through. Used for per-client throttling.
