@@ -233,6 +233,19 @@ not read the paragraph above as "a converge moves the hive agents". Measured:
   its sibling clone `…/woodpecker/runner` sits at `274d700` =
   `woodpecker-slurm` PR #5 while that repo's main is at PR #29. Whiteale-era
   leftover, not a live hive path.
+* The beegfs docker pool (`wpci-docker-pool.timer`, system unit, runs
+  `runner/bin/wpci-docker-supervise clusters/whiteale-docker.env` as
+  `wohlgemuth` every minute) is **not deployed by this pin**. As of 2026-11-21
+  the clone is a detached `274d700` with uncommitted tracked edits and untracked
+  copies of the docker-pool files (identical to woodpecker-slurm main of
+  2026-10-22 except `bin/wpci-docker-agent`), so a `git checkout`/pull there
+  fails on the dirty tree. Roll a docker-pool change out by replacing just the
+  changed file in that clone (backup first), then confirm a *new* agent
+  carries it: new `wpci-whiteale-docker` Slurm jobs pick it up, a running
+  agent (7-day job) keeps the old environment until it ends. Check the one
+  variable, never the whole environment:
+  `tr '\0' '\n' < /proc/<agent-pid>/environ | grep -a '^WOODPECKER_RETRY_TIMEOUT='`
+  (`WOODPECKER_RETRY_TIMEOUT=13h` since woodpecker-slurm #33).
 * The path `clusters/hive.env` names (`WPCI_DATA=/quobyte/metabolomicsgrp/it/server/woodpecker`)
   does not exist on the hive submit host reachable as `fry.fiehnlab.ucdavis.edu`
   (it answers as `zapp`), so the hive pool's binary was not located from either
