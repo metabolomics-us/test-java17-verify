@@ -34,6 +34,7 @@ woodpecker_repo_owners:
   - metabolomics-us
   - InferWeave
   - berlinguyinca
+  - codingsandmore
 # Server-level default workflow labels, applied to every workflow that does
 # not set its own. Verified on 3.18.1 (2026-10-19): a workflow whose YAML says
 #   labels: {backend: docker}
