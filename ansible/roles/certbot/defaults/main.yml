@@ -67,6 +67,16 @@ certbot_dns_certs:
   - name: insight.metabolomics.us
     domains: [insight.metabolomics.us]
 
+# HTTP-01 (webroot) certificates this role issues when missing. For names the
+# Route53 key cannot touch (its policy only covers the _acme-challenge names
+# listed above). nginx's 00-default-server.conf answers
+# /.well-known/acme-challenge/ from {{ certbot_webroot }} for any name, so no
+# vhost has to exist first. Also list the name in certbot_webroot_lineages so
+# the monitoring probe requires it.
+certbot_webroot_certs:
+  - name: lcb.mcp.metabolomics.us
+    domains: [lcb.mcp.metabolomics.us]
+
 # Older certificates that were issued with `--standalone` (certbot binding :80,
 # as root). The unprivileged certbot cannot do that, so renewal would fail
 # silently until expiry. Each must have a vhost serving
@@ -80,6 +90,7 @@ certbot_dns_certs:
 certbot_webroot_lineages:
   - flasheic.mcp.metabolomics.us
   - grafana.metabolomics.us
+  - lcb.mcp.metabolomics.us
   - masswiki.mcp.metabolomics.us
   - mcp.metabolomics.us
   - viking.metabolomics.us

@@ -261,6 +261,31 @@
   loop_control:
     label: "{{ item.item.name }}"
 
+- name: Which webroot certificates exist
+  ansible.builtin.stat:
+    path: "{{ certbot_config_dir }}/renewal/{{ item.name }}.conf"
+  register: certbot_webroot_cert_stat
+  loop: "{{ certbot_webroot_certs }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# HTTP-01 through the shared webroot, which the catch-all vhost serves on :80.
+- name: Issue missing webroot certificates (as certbot, never root)
+  ansible.builtin.command:
+    argv: >-
+      {{ ['/usr/local/sbin/certbot-apptainer', 'certonly', '--webroot',
+          '--webroot-path', certbot_webroot,
+          '--non-interactive', '--agree-tos', '-m', certbot_account_email,
+          '--cert-name', item.item.name,
+          '--deploy-hook', 'touch ' ~ certbot_reload_stamp]
+         + (item.item.domains | map('regex_replace', '^', '-d ') | map('split', ' ') | flatten | list) }}
+  become: true
+  become_user: "{{ certbot_user }}"
+  when: not item.stat.exists
+  loop: "{{ certbot_webroot_cert_stat.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
 - name: Read the authenticator each old certificate renews with
   ansible.builtin.command: "grep -E '^authenticator' {{ certbot_config_dir }}/renewal/{{ item }}.conf"
   register: certbot_lineage_auth

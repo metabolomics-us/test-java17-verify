@@ -38,10 +38,11 @@ nginx_hive_remote_write_token: "{{ vault_hive_remote_write_token | default('') }
 # Certificates (lineage names under /etc/letsencrypt/live) that a shipped vhost
 # references and that the certbot role issues. The role refuses to copy conf.d
 # while any is missing, so `nginx -t` never fails on an absent certificate.
-# Only list names issued by certbot_dns_certs; the long-standing vhosts are not
+# Only list names issued by certbot_dns_certs or certbot_webroot_certs; the long-standing vhosts are not
 # gated here because their lineages predate this check.
 nginx_prereq_certs:
   - insight.metabolomics.us
+  - lcb.mcp.metabolomics.us
 
 # conf.d files this role RENDERS from templates/ (not shipped from files/conf.d).
 # Listed so the purge planner treats them as managed.
