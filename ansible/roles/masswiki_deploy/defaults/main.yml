@@ -24,7 +24,7 @@ masswiki_mcp_env:
   MASSWIKI_MCP_PORT: "8081"
   MASSWIKI_MCP_PATH: /mcp
   MASSWIKI_MCP_ALLOWED_HOSTS: masswiki.mcp.metabolomics.us,localhost,127.0.0.1
-  MASSWIKI_MCP_ALLOWED_GROUPS: ""
+  MASSWIKI_MCP_ALLOWED_GROUPS: mcp-read,mcp-write,mcp-execute,Administrators,masswiki-admin,masswiki-lab,masswiki-community,masswiki-student
   PORT: "8081"
   MASSWIKI_MCP_OIDC_ISSUER: https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0PCp
   # The lc-binbase-scheduler client and LibreChat's login client. Access tokens
