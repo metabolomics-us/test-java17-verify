@@ -130,7 +130,14 @@ def evaluate(tools_reply, service_reply, expect_tools, expect_fingerprint):
         verdicts.append("bad_service_info")
         return list(dict.fromkeys(verdicts))
     structured = (service_reply.get("result") or {}).get("structuredContent")
-    fingerprint = structured.get("fingerprint") if isinstance(structured, dict) else None
+    fingerprint = None
+    if isinstance(structured, dict):
+        # Two shapes, so the probe is right before and after the WCMC contract envelope ships
+        # (impossible-mass-denoise #48): the old bare structuredContent.fingerprint, and the new
+        # structuredContent.data.fingerprint.
+        data = structured.get("data")
+        fingerprint = structured.get("fingerprint") or (
+            data.get("fingerprint") if isinstance(data, dict) else None)
     if not fingerprint:
         verdicts.append("bad_service_info")
     else:

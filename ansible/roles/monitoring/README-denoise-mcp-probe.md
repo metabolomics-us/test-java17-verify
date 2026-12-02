@@ -10,7 +10,7 @@ service `denoise-mcp.service`). It has **no `/health` route** and exposes **no
 | `GET /mcp` | 404 - there is no health route |
 | `GET /mcp` with `Accept: application/json, text/event-stream` | opens the MCP stream and **stays open** - never let a monitor do this |
 | `POST /mcp {"method":"tools/list"}` | answers - this is the liveness probe |
-| `POST /mcp {"method":"tools/call","params":{"name":"service_info"}}` | answers with `structuredContent` including the build `fingerprint` - this is the readiness probe |
+| `POST /mcp {"method":"tools/call","params":{"name":"service_info"}}` | answers with `structuredContent` including the build `fingerprint` (bare, or under `data` in the contract envelope; the probe reads both) - this is the readiness probe |
 
 `denoise-mcp-probe.py` performs those two POSTs on a timer and writes
 `/var/lib/node_exporter/textfile_collector/denoise_mcp.prom`, so the endpoint shows

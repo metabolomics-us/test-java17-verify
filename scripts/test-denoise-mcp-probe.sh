@@ -101,6 +101,11 @@ ev "JSON-RPC error on tools/list" 1 "fingerprint:5aae4ec26694da4d|jsonrpc_error:
   --tools-list "$tmp/err.json"
 printf '%s' '{"jsonrpc":"2.0","id":2,"result":{"structuredContent":{"version":"1.4.0"}}}' > "$tmp/nofp.json"
 ev "service_info with no fingerprint" 1 "bad_service_info|ok" --service-info "$tmp/nofp.json"
+printf '%s' '{"jsonrpc":"2.0","id":2,"result":{"structuredContent":{"data":{"fingerprint":"5aae4ec26694da4d"},"provenance":{},"page":{},"partial":{"missing":[]},"truncated":false}}}' > "$tmp/envelope.json"
+ev "contract envelope: fingerprint under structuredContent.data (post-#48 shape)" 0 "fingerprint:5aae4ec26694da4d|ok" \
+  --service-info "$tmp/envelope.json" --expect-fingerprint 5aae4ec26694da4d
+printf '%s' '{"jsonrpc":"2.0","id":2,"result":{"structuredContent":{"data":{"version":"1.1.0"},"truncated":false}}}' > "$tmp/envelope-nofp.json"
+ev "contract envelope without a fingerprint" 1 "bad_service_info|ok" --service-info "$tmp/envelope-nofp.json"
 printf '%s' '{"jsonrpc":"2.0","id":1,"result":{"tools":"nope"}}' > "$tmp/notlist.json"
 ev "tools/list whose result is not a list" 1 "bad_tools_list|fingerprint:5aae4ec26694da4d" \
   --tools-list "$tmp/notlist.json"
