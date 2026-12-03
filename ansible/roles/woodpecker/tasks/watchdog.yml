@@ -1,0 +1,86 @@
+---
+# Agent watchdog: a long-running container with the docker socket, same trust as the
+# agent itself (root on this host, which is why only the pinned, role-built image runs).
+# Image tag = hash of its build context, so a change to the script rebuilds and
+# recreates the container, and an unchanged converge touches nothing.
+
+- name: Watchdog build directory
+  ansible.builtin.file:
+    path: /opt/woodpecker-agent-watchdog
+    state: directory
+    mode: "0755"
+
+- name: Watchdog build context files
+  ansible.builtin.copy:
+    src: "agent-watchdog/{{ item }}"
+    dest: "/opt/woodpecker-agent-watchdog/{{ item }}"
+    mode: "0644"
+  loop: [Dockerfile, agent_watchdog.py]
+
+- name: Watchdog settings
+  ansible.builtin.template:
+    src: agent-watchdog.env.j2
+    dest: /etc/woodpecker/agent-watchdog.env
+    owner: root
+    group: root
+    mode: "0600"
+  register: woodpecker_watchdog_env
+
+# The container reads alert.env on every run (mounted read-only), so a token placed
+# here takes effect without recreating the container. Created once, never rewritten.
+- name: Watchdog alert settings directory
+  ansible.builtin.file:
+    path: /etc/woodpecker/agent-watchdog.d
+    state: directory
+    mode: "0700"
+
+- name: Watchdog alert settings (placeholder, written once)
+  ansible.builtin.copy:
+    src: agent-watchdog.alert.env
+    dest: /etc/woodpecker/agent-watchdog.d/alert.env
+    owner: root
+    group: root
+    mode: "0600"
+    force: false
+
+- name: Watchdog image tag
+  ansible.builtin.set_fact:
+    woodpecker_watchdog_image: >-
+      wpci-agent-watchdog:{{ ((lookup('file', 'agent-watchdog/Dockerfile') ~ lookup('file', 'agent-watchdog/agent_watchdog.py')) | hash('sha256'))[:12] }}
+
+- name: Is that image already built
+  ansible.builtin.command: "docker image inspect {{ woodpecker_watchdog_image }}"
+  register: woodpecker_watchdog_have_image
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Build the watchdog image
+  ansible.builtin.command: "docker build -t {{ woodpecker_watchdog_image }} /opt/woodpecker-agent-watchdog"
+  when: woodpecker_watchdog_have_image.rc != 0 and not ansible_check_mode
+
+- name: Which image the running watchdog was started from
+  ansible.builtin.command: "docker inspect --format '{% raw %}{{.Config.Image}}{% endraw %}' woodpecker-agent-watchdog"
+  register: woodpecker_watchdog_running
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Recreate the watchdog container
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      docker rm -f woodpecker-agent-watchdog >/dev/null 2>&1 || true
+      docker run -d --name woodpecker-agent-watchdog --restart unless-stopped \
+        --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+        --env-file /etc/woodpecker/agent-watchdog.env \
+        --volume /etc/woodpecker/agent-watchdog.d:/config:ro \
+        --volume /var/run/docker.sock:/var/run/docker.sock \
+        --volume woodpecker-agent-watchdog-state:/state \
+        --log-opt max-size=10m --log-opt max-file=3 \
+        {{ woodpecker_watchdog_image }}
+  when: >-
+    not ansible_check_mode and
+    (woodpecker_watchdog_running.stdout | trim != woodpecker_watchdog_image
+     or woodpecker_watchdog_env is changed)
+  changed_when: true

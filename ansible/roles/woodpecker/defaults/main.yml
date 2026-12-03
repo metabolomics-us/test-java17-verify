@@ -199,6 +199,23 @@ woodpecker_local_agent_name: "{{ inventory_hostname }}-ci-agent"
 # that is still pending ten minutes after this agent should have grabbed it.
 woodpecker_local_agent_max_workflows: 8
 
+# ── agent watchdog (a container, not a host timer) ───────────────────────────────────────
+#
+# 2026-12-03: the agent logged only "queue: task not found" / "failed to extend workflow
+# lease" for ~10 h, ran nothing, and docker still called it healthy. This container,
+# `restart: unless-stopped`, wakes every 5 minutes, `docker kill`s a wedged agent (the
+# unit recreates it), and tears down agar-e2e-* compose stacks older than 3 h.
+# Needs woodpecker_local_agent. files/agent-watchdog/ is the build context.
+woodpecker_agent_watchdog: false
+woodpecker_agent_watchdog_interval_seconds: 300
+# Minimum gap between two kills, so a flapping agent is not killed in a loop.
+woodpecker_agent_watchdog_cooldown_minutes: 15
+woodpecker_agent_watchdog_e2e_max_age_hours: 3
+woodpecker_agent_watchdog_e2e_project_regex: "^agar-e2e-"
+# Optional agar alerts live in /etc/woodpecker/agent-watchdog.alert.env, which the role
+# creates ONCE (commented out) and never rewrites, so the token Gert places there
+# survives every converge.
+
 # ── vhost + certificate on the CI host ───────────────────────────────────────────────────
 #
 # The CI vhost (Debian sites-available layout) is owned by THIS role rather

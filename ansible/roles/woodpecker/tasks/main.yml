@@ -226,6 +226,11 @@
   ansible.builtin.include_tasks: local-agent.yml
   when: woodpecker_local_agent
 
+- name: Watchdog for the local Docker agent
+  ansible.builtin.include_tasks: watchdog.yml
+  when: woodpecker_agent_watchdog and woodpecker_local_agent
+  tags: [woodpecker_watchdog]
+
 - name: Vhost and Let's Encrypt certificate
   ansible.builtin.include_tasks: vhost.yml
   when: woodpecker_nginx_vhost
