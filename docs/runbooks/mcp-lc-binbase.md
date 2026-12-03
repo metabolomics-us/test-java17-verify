@@ -97,6 +97,19 @@ The keys the server reads (see `go-assistant-mcp/cmd/server/main.go`):
   (query role `lcb_readonly`), `MCP_EVIDENCE_DATABASE_{HOST,PORT,USER,PASSWORD,DATABASE,SSLMODE}`.
 - **OAuth:** `MCP_OAUTH_ISSUER`, `MCP_OAUTH_JWKS_URL`, `MCP_OAUTH_CLIENT_IDS`,
   `MCP_RESOURCE_URI`, `MCP_ALLOWED_ORIGINS`.
+  `MCP_RESOURCE_HOSTS` must list every hostname nginx serves this backend under
+  (`mcp.metabolomics.us,lcb.mcp.metabolomics.us`). Entries must be bare
+  hostnames: no scheme, port or path, or the server refuses to start. The server
+  then names `https://<host>` plus the path of `MCP_RESOURCE_URI` as the RFC 9728
+  resource and challenge metadata URL for each listed host; without it every
+  host advertises `MCP_RESOURCE_URI`, and Claude Code connecting to
+  `lcb.mcp.metabolomics.us` fails with "Protected resource ... does not match
+  expected". The go-modules commit pinned by `mcp_source_commit` must include
+  `MCP_RESOURCE_HOSTS` parsing (go-modules #2643, `4ad2e010c`, or later).
+  **Deploy order:** the `mcp` role now requires this key in
+  `mcp_required_env_keys`, so add it to the live `<mcp_root>/secrets/mcp.env`
+  before running `site.yml` or the rollout playbook; otherwise converge and job
+  start (exit 78) fail.
 - **LLM resolver:** `MCP_RESOLVER_LLM_URL`, `MCP_RESOLVER_LLM_API_KEY`, `MCP_RESOLVER_LLM_MODEL`.
 - **Embeddings:** `MCP_EMBEDDING_URL`, `MCP_EMBEDDING_MODEL`, `MCP_EMBEDDING_API_KEY` (unused for Ollama).
 - **Pools / misc:** `MCP_QUERY_POOL_{MAX,MIN}CONNS`, `MCP_EVIDENCE_POOL_{MAX,MIN}CONNS`,

@@ -48,6 +48,11 @@ mcp_required_env_keys:
   - MCP_OAUTH_JWKS_URL
   - MCP_OAUTH_CLIENT_IDS
   - MCP_RESOURCE_URI
+  # Every hostname nginx serves this backend under (mcp.conf, lcb-mcp.conf),
+  # e.g. mcp.metabolomics.us,lcb.mcp.metabolomics.us. Without it the server
+  # names MCP_RESOURCE_URI as the RFC 9728 resource on every host, and a
+  # spec-compliant client connecting to another host refuses to log in.
+  - MCP_RESOURCE_HOSTS
 
 # ---- the image ---------------------------------------------------------------
 # "build": clone mcp_source_repo fresh, check out mcp_source_commit, assert it is
