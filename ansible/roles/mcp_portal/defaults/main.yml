@@ -1,0 +1,28 @@
+---
+# The MCP portal (https://mcp.metabolomics.us/): a static site plus a status.json
+# that a timer refreshes. The site itself is NOT shipped by this role; it is
+# copied from wcmc-mcp's site/dist (see README.md), so a portal release never
+# needs a converge.
+
+# nginx serves this directory (conf.d/mcp.conf `root`). Owned by the status
+# writer so it can replace status.json atomically (temp file + rename).
+mcp_portal_root: /srv/mcp-portal
+mcp_portal_user: mcp-portal-status
+
+mcp_portal_status_interval: 60s
+# Per-probe timeout in seconds. Short on purpose: a wedged backend must show as
+# down, and one slow server must not hold up the others past the next tick.
+mcp_portal_probe_timeout: 4
+
+# What the status generator probes. `url` is a health endpoint answering
+# {status, version, checks[]} (200 for ok/degraded, non-2xx for down). Vhost
+# names are used wherever the vhost exposes /healthz, so DNS, TLS and nginx are
+# covered too. flasheic's vhost deliberately 404s /healthz (conf.d/flasheic-mcp.conf:
+# a public liveness path helps a scanner), so it is probed on its loopback
+# publish; the generator runs on the same host as nginx. Never put a secret or
+# an internal port in what status.json says: only `id` is written out.
+mcp_portal_probes:
+  - { id: lcb, url: "https://lcb.mcp.metabolomics.us/healthz" }
+  - { id: flasheic, url: "http://127.0.0.1:8181/healthz" }
+  - { id: masswiki, url: "https://masswiki.mcp.metabolomics.us/healthz" }
+  - { id: denoise, url: "https://denoise.mcp.metabolomics.us/healthz" }

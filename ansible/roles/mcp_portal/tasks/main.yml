@@ -1,0 +1,94 @@
+---
+# Status generator for the portal at mcp.metabolomics.us. Runs on the nginx host
+# as an unprivileged system user; the only thing it can write is its own docroot.
+- name: Portal status user
+  ansible.builtin.user:
+    name: "{{ mcp_portal_user }}"
+    system: true
+    shell: /sbin/nologin
+    home: /nonexistent
+    create_home: false
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# World-readable so nginx serves it; owned by the status writer so status.json
+# can be replaced by rename. Deploys copy into it WITHOUT -o/-g/-p and without
+# deleting status.json (README.md).
+- name: Portal docroot
+  ansible.builtin.file:
+    path: "{{ mcp_portal_root }}"
+    state: directory
+    owner: "{{ mcp_portal_user }}"
+    group: "{{ mcp_portal_user }}"
+    mode: "0755"
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Status generator script
+  ansible.builtin.copy:
+    src: mcp-portal-status.py
+    dest: /usr/local/bin/mcp-portal-status.py
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Status generator probe list
+  ansible.builtin.copy:
+    dest: /etc/mcp-portal-probes.json
+    owner: root
+    group: root
+    mode: "0644"
+    content: "{{ mcp_portal_probes | to_nice_json }}\n"
+
+- name: Status generator oneshot service
+  # ExecStart must stay on one line (systemd continuation injects whitespace).
+  # yamllint disable rule:line-length
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/mcp-portal-status.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Probe the MCP servers and write {{ mcp_portal_root }}/status.json
+      After=network-online.target
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/bin/python3 /usr/local/bin/mcp-portal-status.py --config /etc/mcp-portal-probes.json --out {{ mcp_portal_root }}/status.json --timeout {{ mcp_portal_probe_timeout }}
+      User={{ mcp_portal_user }}
+      Group={{ mcp_portal_user }}
+      UMask=0022
+      NoNewPrivileges=yes
+      CapabilityBoundingSet=
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      PrivateDevices=yes
+      RestrictAddressFamilies=AF_INET AF_INET6
+      ReadWritePaths={{ mcp_portal_root }}
+  notify: Reload systemd daemon (mcp_portal)
+  # yamllint enable rule:line-length
+
+- name: Status generator timer (every {{ mcp_portal_status_interval }})
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/mcp-portal-status.timer
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Refresh the MCP portal status.json
+      [Timer]
+      OnBootSec=30s
+      OnUnitActiveSec={{ mcp_portal_status_interval }}
+      AccuracySec=1s
+      [Install]
+      WantedBy=timers.target
+  notify: Reload systemd daemon (mcp_portal)
+
+- name: Enable the status timer
+  # Only a check-mode failure: before the first real converge the unit does not exist.
+  ignore_errors: "{{ ansible_check_mode }}"
+  ansible.builtin.systemd:
+    name: mcp-portal-status.timer
+    enabled: true
+    state: started
+    daemon_reload: true

@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# test-mcp-portal.sh — offline checks for the MCP portal on mcp.metabolomics.us.
+#
+# Two things must hold together, and each one fails quietly:
+#
+#   1. mcp.conf serves the portal from /srv/mcp-portal WITHOUT taking the MCP
+#      endpoint with it. Every route the backend answers today (go-assistant-mcp
+#      server/http.go: /mcp, /healthz, /metrics, /.well-known/oauth-protected-resource
+#      and its /mcp suffix) must still reach mcp_backend (or the 404 for /metrics),
+#      and the static fallback must not proxy. Restated here because there is no
+#      nginx binary in the gate image (see test-nginx-conf-d.sh).
+#   2. The status generator probes real HTTP endpoints and writes status.json
+#      atomically with the fields the portal's Status page reads, and publishes
+#      ids only (never the probed URL, which can be a loopback port).
+#
+# Real HTTP servers on loopback stand in for the MCP backends: no mocks.
+set -uo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CONF="$ROOT/ansible/roles/nginx/files/conf.d/mcp.conf"
+ROLE="$ROOT/ansible/roles/mcp_portal"
+GEN="$ROLE/files/mcp-portal-status.py"
+fail=0
+ok(){ echo "  ok: $1"; }
+bad(){ echo "  FAIL: $1"; fail=1; }
+
+for f in "$CONF" "$GEN" "$ROLE/tasks/main.yml" "$ROLE/defaults/main.yml"; do
+  [ -f "$f" ] || { bad "$f missing"; exit 1; }
+done
+
+echo "mcp.conf location split"
+python3 - "$CONF" <<'PY' || fail=1
+import re, sys
+text = open(sys.argv[1]).read()
+# The 443 server block is the one with `listen 443`.
+blocks = re.split(r"\n(?=server \{)", text)
+srv = next((b for b in blocks if "listen 443" in b), None)
+if srv is None:
+    print("  FAIL: no 443 server block"); sys.exit(1)
+
+def locations(body):
+    out, i = {}, 0
+    for m in re.finditer(r"^    location (= |\^~ |~ )?(\S+) \{", body, re.M):
+        start = m.end()
+        depth, j = 1, start
+        while depth:
+            c = body[j]
+            depth += (c == "{") - (c == "}")
+            j += 1
+        out[((m.group(1) or "").strip() + " " + m.group(2)).strip()] = body[start:j - 1]
+    return out
+
+locs = locations(srv)
+rc = 0
+def check(cond, msg):
+    global rc
+    print(("  ok: " if cond else "  FAIL: ") + msg)
+    if not cond: rc = 1
+
+check("root /srv/mcp-portal;" in srv, "static root is /srv/mcp-portal")
+for name in ("= /mcp", "/mcp/", "/.well-known/", "= /healthz"):
+    check(name in locs and "proxy_pass http://mcp_backend;" in locs[name], f"{name} proxies to mcp_backend")
+check("= /metrics" in locs and "return 404" in locs["= /metrics"], "/metrics stays 404")
+check("= /nginx-healthz" in locs, "/nginx-healthz stays nginx-only")
+static = locs.get("/", "")
+check("try_files $uri $uri/ =404;" in static, "fallback serves static files with try_files and a 404")
+check("proxy_pass" not in static, "fallback never proxies")
+check("= /status.json" in locs and "no-store" in locs["= /status.json"], "status.json is never cached")
+check("proxy_pass" not in locs.get("= /status.json", ""), "status.json is static")
+check(set(locs) == {"= /healthz", "= /nginx-healthz", "= /metrics", "= /mcp", "/mcp/",
+                    "/.well-known/", "/", "= /status.json", "= /404.html"},
+      "no unexpected location blocks: " + ", ".join(sorted(locs)))
+# SSE: the MCP locations keep buffering off and the long read timeout.
+for name in ("= /mcp", "/mcp/"):
+    check("proxy_buffering off;" in locs[name] and "proxy_read_timeout    3600s;" in locs[name],
+          f"{name} keeps streaming settings")
+sys.exit(rc)
+PY
+
+echo "site.yml ordering"
+python3 - "$ROOT/ansible/site.yml" <<'PY' || fail=1
+import re, sys
+t = open(sys.argv[1]).read()
+a, b = t.find("role: mcp_portal"), t.find("role: nginx")
+ok = 0 <= a < b
+print(("  ok: " if ok else "  FAIL: ") + "mcp_portal runs before nginx")
+sys.exit(0 if ok else 1)
+PY
+grep -q "OnUnitActiveSec={{ mcp_portal_status_interval }}" "$ROLE/tasks/main.yml" \
+  && grep -q '^mcp_portal_status_interval: 60s' "$ROLE/defaults/main.yml" \
+  && ok "timer runs every 60 s" || bad "timer interval is not 60 s"
+for id in lcb flasheic masswiki denoise; do
+  grep -q "id: $id," "$ROLE/defaults/main.yml" && ok "probe list has $id" || bad "probe list lacks $id"
+done
+
+echo "status generator (real HTTP on loopback)"
+tmp="$(mktemp -d)"
+pids=()
+cleanup(){ for p in "${pids[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done; rm -rf "$tmp"; }
+trap cleanup EXIT
+
+python3 - "$tmp" <<'PY' &
+import json, sys, threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if self.path == "/ok":
+            code, body = 200, {"status": "ok", "version": "1.2.3", "checks": []}
+        elif self.path == "/degraded":
+            code, body = 200, {"status": "degraded", "version": "2.0.0", "checks": []}
+        elif self.path == "/down":
+            code, body = 503, {"status": "down", "version": "1.2.3", "checks": []}
+        elif self.path == "/plain":
+            code, body = 200, None
+        else:
+            code, body = 404, None
+        raw = b"up" if body is None else json.dumps(body).encode()
+        self.send_response(code); self.send_header("Content-Length", str(len(raw))); self.end_headers()
+        self.wfile.write(raw)
+
+s = HTTPServer(("127.0.0.1", 0), H)
+open(sys.argv[1] + "/port", "w").write(str(s.server_address[1]))
+s.serve_forever()
+PY
+pids+=($!)
+for _ in $(seq 50); do [ -s "$tmp/port" ] && break; sleep 0.1; done
+port="$(cat "$tmp/port" 2>/dev/null)"
+[ -n "$port" ] || { bad "fixture server did not start"; exit 1; }
+# A port nothing listens on: bind then release.
+dead="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+
+cat > "$tmp/probes.json" <<EOF
+[{"id":"a","url":"http://127.0.0.1:$port/ok"},
+ {"id":"b","url":"http://127.0.0.1:$port/degraded"},
+ {"id":"c","url":"http://127.0.0.1:$port/down"},
+ {"id":"d","url":"http://127.0.0.1:$dead/healthz"},
+ {"id":"e","url":"http://127.0.0.1:$port/plain"},
+ {"id":"f","url":"http://127.0.0.1:$port/missing"}]
+EOF
+mkdir "$tmp/docroot"
+echo '{"stale":true}' > "$tmp/docroot/status.json"
+python3 "$GEN" --config "$tmp/probes.json" --out "$tmp/docroot/status.json" --timeout 2 \
+  && ok "generator exits 0 when some servers are down" || bad "generator failed"
+
+python3 - "$tmp/docroot/status.json" "$port" "$dead" <<'PY' || fail=1
+import json, re, sys
+raw = open(sys.argv[1]).read()
+d = json.loads(raw)
+rc = 0
+def check(cond, msg):
+    global rc
+    print(("  ok: " if cond else "  FAIL: ") + msg)
+    if not cond: rc = 1
+iso = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+check(iso.match(d["generated_at"]) is not None, "generated_at is ISO 8601 UTC")
+s = {x["id"]: x for x in d["servers"]}
+check(list(s) == ["a", "b", "c", "d", "e", "f"], "servers keep config order")
+check(s["a"]["ok"] and s["a"]["http_status"] == 200 and s["a"]["version"] == "1.2.3", "ok server: ok, 200, version")
+check(isinstance(s["a"]["latency_ms"], int) and s["a"]["latency_ms"] >= 0, "latency_ms is a non-negative integer")
+check(s["b"]["ok"] and s["b"]["version"] == "2.0.0", "degraded (200) counts as ok")
+check(not s["c"]["ok"] and s["c"]["http_status"] == 503 and s["c"]["version"] == "1.2.3", "503 is down, version still read")
+check(not s["d"]["ok"] and s["d"]["http_status"] is None and s["d"]["latency_ms"] is None and s["d"]["version"] is None,
+      "connection refused: down, null status/latency/version")
+check(s["e"]["ok"] and s["e"]["version"] is None, "non-JSON 200: ok, no version")
+check(not s["f"]["ok"] and s["f"]["http_status"] == 404, "404 is down")
+check(all(iso.match(x["checked_at"]) for x in d["servers"]), "every server has checked_at")
+check("127.0.0.1" not in raw and sys.argv[2] not in raw and sys.argv[3] not in raw and "://" not in raw,
+      "no probed URL, host or port is published")
+sys.exit(rc)
+PY
+leftovers="$(find "$tmp/docroot" -mindepth 1 ! -name status.json)"
+[ -z "$leftovers" ] && ok "no temp file left beside status.json" || bad "leftover files: $leftovers"
+[ "$(stat -c %a "$tmp/docroot/status.json" 2>/dev/null || stat -f %Lp "$tmp/docroot/status.json")" = "644" ] \
+  && ok "status.json is mode 0644 (nginx can read it)" || bad "status.json is not 0644"
+
+echo '{"keep":"me"}' > "$tmp/docroot/status.json"
+echo 'not json' > "$tmp/bad.json"
+python3 "$GEN" --config "$tmp/bad.json" --out "$tmp/docroot/status.json" >/dev/null 2>&1 \
+  && bad "generator accepted a broken config" || ok "broken config exits non-zero"
+grep -q '"keep":"me"' "$tmp/docroot/status.json" \
+  && ok "previous status.json survives a failed run" || bad "status.json was clobbered"
+
+[ $fail -eq 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

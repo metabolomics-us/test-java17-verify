@@ -1,0 +1,3 @@
+---
+- name: Reload systemd daemon (mcp_portal)
+  ansible.builtin.systemd: { daemon_reload: true }

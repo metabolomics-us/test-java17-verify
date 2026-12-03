@@ -45,6 +45,10 @@
     # reload unit only runs `nginx -t && systemctl reload nginx` when a stamp is
     # touched, which is harmless if nginx is not up yet.
     - { role: certbot, tags: [certbot, web] }
+    # The MCP portal docroot and its 60 s status.json timer. BEFORE nginx, so
+    # the vhost's static root exists; the site files are copied in separately
+    # (roles/mcp_portal/README.md).
+    - { role: mcp_portal, tags: [mcp_portal, web] }
     # Before the services behind it, so a vhost never points at a directory
     # that does not exist yet.
     - { role: nginx, tags: [nginx, web] }
