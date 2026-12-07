@@ -43,10 +43,22 @@ ansible-playbook site.yml --tags mcp_portal,nginx
 ## Verify
 
 ```sh
-curl -s -o /dev/null -w '%{http_code}\n' https://mcp.metabolomics.us/             # 302 to sign_in
-curl -s -o /dev/null -w '%{http_code}\n' https://mcp.metabolomics.us/status.json  # 302
+# Gated pages answer 200 with the sign-in PAGE, not 302: `error_page 401 =
+# /oauth2/sign_in` is an internal redirect, so the browser is handed the login
+# form directly with no extra hop. Check the body, not just the code.
+curl -s https://mcp.metabolomics.us/             | grep -c 'action="/oauth2/start"'  # 1
+curl -s https://mcp.metabolomics.us/status.json  | grep -c 'action="/oauth2/start"'  # 1
 curl -s -o /dev/null -w '%{http_code}\n' https://mcp.metabolomics.us/healthz      # 200, ungated
 curl -s -o /dev/null -w '%{http_code}\n' https://mcp.metabolomics.us/.well-known/oauth-protected-resource  # 200
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://mcp.metabolomics.us/mcp  # 401, ungated
+
+# Sign out must land somewhere else, never on itself.
+curl -s -D- -o /dev/null https://mcp.metabolomics.us/oauth2/sign_out | grep -i '^location'  # / , NOT /oauth2/sign_out
 ```
+
+`X-Auth-Request-Redirect` must not be set on the `/oauth2/` proxy locations:
+oauth2-proxy reads it as where to send the browser afterwards, so echoing
+`$request_uri` makes `/oauth2/sign_out` redirect to itself and the browser dies
+on "too many redirects". `scripts/test-mcp-portal.sh` pins this.
 
 Restrict to a group: set `mcp_portal_oauth2_allowed_groups: [mcp-read]`.

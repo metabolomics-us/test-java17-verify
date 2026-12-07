@@ -81,6 +81,15 @@ for name in ("/", "= /status.json"):
 check("auth_request" not in srv.split("location", 1)[0], "no server-level auth_request (would gate everything)")
 for name in ("= /oauth2/auth", "= /oauth2/callback", "/oauth2/"):
     check("proxy_pass http://127.0.0.1:4183;" in locs[name], f"{name} reaches oauth2-proxy-mcp-portal")
+# oauth2-proxy treats X-Auth-Request-Redirect as the destination to send the
+# browser to once the request is done. Echoing $request_uri back into it makes
+# /oauth2/sign_out redirect to itself: the browser loops until it gives up with
+# "too many redirects" and the user is never logged out. The auth subrequest gets
+# the header from nginx's auth_request module on its own, so nothing needs to set
+# it by hand here.
+for name in ("= /oauth2/auth", "= /oauth2/callback", "/oauth2/"):
+    check("X-Auth-Request-Redirect" not in locs[name],
+          f"{name} does not echo the request URI back as the redirect target (sign-out would loop)")
 # SSE: the MCP locations keep buffering off and the long read timeout.
 for name in ("= /mcp", "/mcp/"):
     check("proxy_buffering off;" in locs[name] and "proxy_read_timeout    3600s;" in locs[name],
