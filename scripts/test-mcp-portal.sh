@@ -67,8 +67,20 @@ check("proxy_pass" not in static, "fallback never proxies")
 check("= /status.json" in locs and "no-store" in locs["= /status.json"], "status.json is never cached")
 check("proxy_pass" not in locs.get("= /status.json", ""), "status.json is static")
 check(set(locs) == {"= /healthz", "= /nginx-healthz", "= /metrics", "= /mcp", "/mcp/",
-                    "/.well-known/", "/", "= /status.json", "= /404.html"},
+                    "/.well-known/", "/", "= /status.json", "= /404.html",
+                    "= /oauth2/auth", "= /oauth2/callback", "/oauth2/"},
       "no unexpected location blocks: " + ", ".join(sorted(locs)))
+# Cognito login: ONLY the human portal pages are gated. Every backend/MCP route must
+# stay ungated, or browser-less MCP clients (OAuth bearer tokens) get a login redirect.
+for name in ("= /healthz", "= /nginx-healthz", "= /metrics", "= /mcp", "/mcp/", "/.well-known/",
+             "= /404.html", "= /oauth2/auth", "= /oauth2/callback", "/oauth2/"):
+    check("auth_request" not in locs[name], f"{name} stays ungated (no auth_request)")
+for name in ("/", "= /status.json"):
+    check("auth_request /oauth2/auth;" in locs[name] and "error_page 401 = /oauth2/sign_in;" in locs[name],
+          f"{name} (portal) is gated by oauth2-proxy")
+check("auth_request" not in srv.split("location", 1)[0], "no server-level auth_request (would gate everything)")
+for name in ("= /oauth2/auth", "= /oauth2/callback", "/oauth2/"):
+    check("proxy_pass http://127.0.0.1:4183;" in locs[name], f"{name} reaches oauth2-proxy-mcp-portal")
 # SSE: the MCP locations keep buffering off and the long read timeout.
 for name in ("= /mcp", "/mcp/"):
     check("proxy_buffering off;" in locs[name] and "proxy_read_timeout    3600s;" in locs[name],
@@ -76,14 +88,21 @@ for name in ("= /mcp", "/mcp/"):
 sys.exit(rc)
 PY
 
+echo "mcp.conf header buffers (multi-KB oauth2-proxy session cookie)"
+for d in "large_client_header_buffers 8 32k;" "proxy_buffer_size 16k;" "proxy_buffers 8 16k;" "proxy_busy_buffers_size 32k;"; do
+  if grep -qF "$d" "$ROOT/ansible/roles/nginx/files/conf.d/mcp.conf"; then echo "  ok: $d"; else echo "  FAIL: missing $d"; fail=1; fi
+done
+
 echo "site.yml ordering"
 python3 - "$ROOT/ansible/site.yml" <<'PY' || fail=1
 import re, sys
 t = open(sys.argv[1]).read()
-a, b = t.find("role: mcp_portal"), t.find("role: nginx")
-ok = 0 <= a < b
-print(("  ok: " if ok else "  FAIL: ") + "mcp_portal runs before nginx")
-sys.exit(0 if ok else 1)
+o, a, b = t.find("role: oauth2_proxy"), t.find("role: mcp_portal"), t.find("role: nginx")
+ok1 = 0 <= a < b
+ok2 = 0 <= o < a
+print(("  ok: " if ok1 else "  FAIL: ") + "mcp_portal runs before nginx")
+print(("  ok: " if ok2 else "  FAIL: ") + "oauth2_proxy (installs the binary) runs before mcp_portal")
+sys.exit(0 if ok1 and ok2 else 1)
 PY
 grep -q "OnUnitActiveSec={{ mcp_portal_status_interval }}" "$ROLE/tasks/main.yml" \
   && grep -q '^mcp_portal_status_interval: 60s' "$ROLE/defaults/main.yml" \

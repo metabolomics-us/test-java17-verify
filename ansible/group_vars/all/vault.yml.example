@@ -91,3 +91,4 @@ vault_woodpecker_oauth2_cookie_secret: CHANGE_ME
 # (root:root 0600) on the head.
 # vault_bmc_admin_password: "CHANGE-ME-16-alnum"
 # vault_bmc_compute_password: "CHANGE-ME-16-alnum"
+vault_mcp_portal_oauth2_cookie_secret: "CHANGE-ME"   # 32 hex chars; oauth2-proxy-mcp-portal session key (mcp.metabolomics.us portal pages). Its Cognito client secret is vault_grafana_oidc_client_secret (same client).

@@ -1,0 +1,52 @@
+# MCP portal Cognito login (mcp.metabolomics.us)
+
+The portal pages (`/`, `*.html`, assets, `/docs/`, `/status.json`) sit behind the lab
+Cognito login through `oauth2-proxy-mcp-portal` (127.0.0.1:4183, `roles/mcp_portal`).
+`/mcp`, `/.well-known/`, `/healthz`, `/nginx-healthz` and `/metrics` stay ungated;
+`scripts/test-mcp-portal.sh` fails if any of them gains an `auth_request`.
+
+## One-time prerequisites (not done by Ansible)
+
+1. Cognito: add the callback URL to the existing client `fleet-dashboards-oauth2proxy`
+   (`7ml3dkajbdas7331kg44erdaas`, pool `us-west-2_GjtcM0PCp`). `update-user-pool-client`
+   REPLACES the client's settings, so restate all of them:
+
+   ```sh
+   aws cognito-idp update-user-pool-client --region us-west-2 \
+     --user-pool-id us-west-2_GjtcM0PCp --client-id 7ml3dkajbdas7331kg44erdaas \
+     --client-name fleet-dashboards-oauth2proxy \
+     --callback-urls https://grafana.metabolomics.us/oauth2/callback \
+                     https://status.metabolomics.us/oauth2/callback \
+                     https://mcp.metabolomics.us/oauth2/callback \
+     --logout-urls https://grafana.metabolomics.us/ https://status.metabolomics.us/ \
+                   https://mcp.metabolomics.us/ \
+     --allowed-o-auth-flows code --allowed-o-auth-scopes openid email profile \
+     --allowed-o-auth-flows-user-pool-client \
+     --supported-identity-providers COGNITO \
+     --refresh-token-validity 30 --auth-session-validity 3 --enable-token-revocation
+   ```
+
+   The client secret is unchanged by this call.
+2. Vault: add `vault_mcp_portal_oauth2_cookie_secret` (32 hex chars, e.g. `openssl rand -hex 16`).
+   The client secret is the existing `vault_grafana_oidc_client_secret` (same client).
+
+## Apply
+
+```sh
+cd ansible
+ansible-playbook site.yml --tags mcp_portal,nginx --check --diff
+ansible-playbook site.yml --tags mcp_portal,nginx
+```
+
+`mcp_portal` runs first (starts the proxy), then `nginx` reloads the vhost.
+
+## Verify
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://mcp.metabolomics.us/             # 302 to sign_in
+curl -s -o /dev/null -w '%{http_code}\n' https://mcp.metabolomics.us/status.json  # 302
+curl -s -o /dev/null -w '%{http_code}\n' https://mcp.metabolomics.us/healthz      # 200, ungated
+curl -s -o /dev/null -w '%{http_code}\n' https://mcp.metabolomics.us/.well-known/oauth-protected-resource  # 200
+```
+
+Restrict to a group: set `mcp_portal_oauth2_allowed_groups: [mcp-read]`.

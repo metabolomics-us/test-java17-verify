@@ -92,3 +92,75 @@
     enabled: true
     state: started
     daemon_reload: true
+
+# ---- Cognito login for the portal pages (see defaults/main.yml) ----
+- name: Refuse to converge the portal proxy without its secrets
+  ansible.builtin.assert:
+    that:
+      - mcp_portal_oidc_client_id | length > 0
+      - mcp_portal_oidc_client_secret | length > 0
+      - mcp_portal_oauth2_cookie_secret | length > 0
+    fail_msg: >-
+      Set vault_grafana_oidc_client_secret (the shared Cognito client's secret) and
+      vault_mcp_portal_oauth2_cookie_secret (32 hex chars). Converging with them
+      empty would leave the portal behind a proxy that cannot sign anyone in.
+    quiet: true
+  when: mcp_portal_oauth2_proxy
+
+# Installed by roles/oauth2_proxy (pinned); asserted here, not installed, as for Grafana.
+- name: Look for the oauth2-proxy binary
+  ansible.builtin.stat:
+    path: /usr/local/bin/oauth2-proxy
+  register: mcp_portal_oauth2_bin
+  changed_when: false
+  when: mcp_portal_oauth2_proxy
+
+- name: Refuse to converge without the oauth2-proxy binary
+  ansible.builtin.assert:
+    that:
+      - mcp_portal_oauth2_bin.stat.exists
+    fail_msg: "/usr/local/bin/oauth2-proxy is missing; run the oauth2_proxy role first."
+    quiet: true
+  when: mcp_portal_oauth2_proxy and not ansible_check_mode
+
+# Shared with the grafana and woodpecker proxies; same mode, whoever runs first wins.
+- name: oauth2-proxy config directory
+  ansible.builtin.file:
+    path: /etc/oauth2-proxy
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: mcp_portal_oauth2_proxy
+
+- name: oauth2-proxy environment for the MCP portal
+  ansible.builtin.template:
+    src: oauth2-proxy-mcp-portal.env.j2
+    dest: /etc/oauth2-proxy/mcp-portal.env
+    owner: root
+    group: root
+    # Carries the Cognito client secret and the cookie key.
+    mode: "0600"
+  no_log: true
+  notify: Restart oauth2-proxy-mcp-portal
+  when: mcp_portal_oauth2_proxy
+
+- name: oauth2-proxy unit for the MCP portal
+  ansible.builtin.copy:
+    src: oauth2-proxy-mcp-portal.service
+    dest: /etc/systemd/system/oauth2-proxy-mcp-portal.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart oauth2-proxy-mcp-portal
+  when: mcp_portal_oauth2_proxy
+
+- name: oauth2-proxy for the MCP portal enabled and running
+  # Only a check-mode failure: before the first real converge the unit does not exist.
+  ignore_errors: "{{ ansible_check_mode }}"
+  ansible.builtin.systemd:
+    name: oauth2-proxy-mcp-portal
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: mcp_portal_oauth2_proxy
