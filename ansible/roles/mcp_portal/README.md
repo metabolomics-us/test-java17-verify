@@ -35,8 +35,10 @@ rsync -rlt --delete --exclude status.json --chmod=D0755,F0644 site/dist/ whiteal
 
 ```sh
 systemctl list-timers mcp-portal-status.timer
-curl -s https://mcp.metabolomics.us/status.json
-curl -s https://mcp.metabolomics.us/healthz        # still the backend's
+# status.json is gated with the portal, so from off-box it answers with the
+# sign-in page, not JSON. Read it on the host instead.
+sudo -n cat /srv/mcp-portal/status.json
+curl -s https://mcp.metabolomics.us/healthz        # still the backend's, ungated
 curl -s -o /dev/null -w '%{http_code}\n' https://mcp.metabolomics.us/   # portal, 200
 ```
 
