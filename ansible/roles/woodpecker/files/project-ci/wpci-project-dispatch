@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""One shared Slurm allocation per Docker CI project. Stdlib, Python >= 3.9."""
+import argparse
+import fcntl
+import getpass
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import urllib.request
+from typing import Dict, List, NamedTuple, Tuple
+
+TERMINAL = {'COMPLETED', 'FAILED', 'CANCELLED', 'TIMEOUT', 'OUT_OF_MEMORY',
+            'NODE_FAIL', 'PREEMPTED', 'BOOT_FAIL', 'DEADLINE', 'REVOKED'}
+REPOSITORY = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,38}/[A-Za-z0-9_.-]{1,100}')
+
+
+class LegacyAllocation(ValueError):
+    """The old shared pool still holds resources and must finish first."""
+
+
+class Resources(NamedTuple):
+    cpus: int
+    memory_mib: int
+
+
+class Policy(NamedTuple):
+    defaults: Resources
+    maximum: Resources
+    projects: Dict[str, Resources]
+    max_projects: int
+
+    def for_project(self, project: str) -> Resources:
+        return self.projects.get(project.lower(), self.defaults)
+
+
+def repository(value: str) -> str:
+    if not isinstance(value, str) or not REPOSITORY.fullmatch(value) or value.split('/')[-1] in ('.', '..'):
+        raise ValueError('invalid repository name')
+    return value
+
+
+def resources(value: object) -> Resources:
+    if not isinstance(value, dict) or set(value) != {'cpus', 'memory_mib'}:
+        raise ValueError('resources require cpus and memory_mib')
+    cpus, memory = value['cpus'], value['memory_mib']
+    if type(cpus) is not int or cpus < 2 or cpus % 2 or type(memory) is not int or memory < 1:
+        raise ValueError('CPU count must be positive and even; memory_mib must be positive')
+    return Resources(cpus, memory)
+
+
+def parse_policy(raw: object) -> Policy:
+    if not isinstance(raw, dict) or set(raw) != {'defaults', 'maximum', 'projects', 'max_projects'}:
+        raise ValueError('invalid resource policy fields')
+    defaults, maximum = resources(raw['defaults']), resources(raw['maximum'])
+    cap = raw['max_projects']
+    if type(cap) is not int or not 1 <= cap <= 100 or not isinstance(raw['projects'], dict):
+        raise ValueError('invalid project capacity')
+    projects = {}
+    for name, requested in raw['projects'].items():
+        key = repository(name).lower()
+        if key in projects:
+            raise ValueError('duplicate case-insensitive repository policy')
+        projects[key] = resources(requested)
+    for requested in [defaults] + list(projects.values()):
+        if requested.cpus > maximum.cpus or requested.memory_mib > maximum.memory_mib:
+            raise ValueError('project budget exceeds operator maximum')
+    return Policy(defaults, maximum, projects, cap)
+
+
+def queue_tasks(queue: object, state: str) -> list:
+    if not isinstance(queue, dict) or type(queue.get('paused', False)) is not bool:
+        raise ValueError('invalid queue response')
+    if queue.get('stats') is not None and not isinstance(queue['stats'], dict):
+        raise ValueError('invalid queue statistics')
+    if state not in queue:
+        raise ValueError('missing queue task list')
+    tasks = queue[state]
+    if tasks is None:
+        if (queue.get('stats') or {}).get(state + '_count', 0) != 0:
+            raise ValueError('inconsistent empty queue task list')
+        tasks = []
+    if not isinstance(tasks, list):
+        raise ValueError('missing or invalid queue task list')
+    count = (queue.get('stats') or {}).get(state + '_count')
+    if count is not None and (type(count) is not int or count < 0 or count != len(tasks)):
+        raise ValueError('inconsistent queue task count')
+    for task in tasks:
+        if not isinstance(task, dict) or not isinstance(task.get('labels'), dict):
+            raise ValueError('invalid queue task')
+        if any(not isinstance(k, str) or not isinstance(v, str) for k, v in task['labels'].items()):
+            raise ValueError('invalid task labels')
+        if type(task.get('created', 0)) is not int or task.get('created', 0) < 0:
+            raise ValueError('invalid queue timestamp')
+    return tasks
+
+
+def docker_project(task: dict) -> str:
+    labels = task['labels']
+    if labels.get('backend') != 'docker':
+        return ''
+    # Never allocate for constraints this launcher cannot satisfy. Organization
+    # routing labels are enforced by Woodpecker and not reported as capabilities.
+    supported = {'repo', 'backend', 'cluster', 'platform', 'org-id'}
+    if any(value and key not in supported and not key.startswith('woodpecker-ci.org/')
+           for key, value in labels.items()):
+        return ''
+    if labels.get('cluster', '') not in ('', 'hive') or labels.get('platform', '') not in ('', 'linux/amd64'):
+        return ''
+    return repository(labels.get('repo', ''))
+
+
+def pending_projects(queue: object) -> List[str]:
+    tasks = queue_tasks(queue, 'pending')
+    queue_tasks(queue, 'running')
+    if queue.get('paused', False):
+        return []
+    seen = set()
+    result = []
+    for task in sorted(tasks, key=lambda item: item.get('created', 0)):
+        project = docker_project(task)
+        if project and project.lower() not in seen:
+            seen.add(project.lower())
+            result.append(project)
+    return result
+
+
+def parse_jobs(output: str) -> Dict[str, str]:
+    jobs = {}
+    for line in output.splitlines():
+        fields = line.split('|')
+        if len(fields) != 3 or not fields[0].isdigit() or not fields[1]:
+            raise ValueError('invalid scheduler response')
+        job, state, comment = fields
+        if state in TERMINAL:
+            continue
+        if comment.startswith('wpci-docker:'):
+            raise LegacyAllocation('legacy Docker allocation is still live')
+        if not comment.startswith('wpci-project:'):
+            raise ValueError('legacy or unknown Docker allocation remains; drain it before project dispatch')
+        project = repository(comment.removeprefix('wpci-project:')).lower()
+        if project in jobs:
+            raise ValueError('duplicate live allocation for a project')
+        jobs[project] = job
+    return jobs
+
+
+def plan_projects(policy: Policy, queue: object, jobs: Dict[str, str], *, respect_capacity: bool = True) -> List[Tuple[str, Resources]]:
+    pending = pending_projects(queue)
+    occupied = set(jobs)
+    # A running workflow on an untracked agent also blocks duplicate execution.
+    for task in queue_tasks(queue, 'running'):
+        project = docker_project(task)
+        if project:
+            occupied.add(project.lower())
+    capacity = max(0, policy.max_projects - len(occupied))
+    candidates = [(project, policy.for_project(project)) for project in pending
+                  if project.lower() not in occupied]
+    return candidates[:capacity] if respect_capacity or capacity == 0 else candidates
+
+
+def read_env(path: str) -> Dict[str, str]:
+    values = {}
+    for line in Path(path).read_text().splitlines():
+        if line.strip() and not line.lstrip().startswith('#') and '=' in line:
+            key, value = line.split('=', 1)
+            values[key.strip()] = ' '.join(shlex.split(value, comments=True))
+    return values
+
+
+def fetch_queue(credentials_path: str) -> dict:
+    # Reuse the host's existing dispatcher credentials; never log them, their
+    # contents, request headers, or HTTP exception messages.
+    settings = read_env(credentials_path)
+    server = settings['WOODPECKER_SERVER'].rstrip('/')
+    if not server.startswith('https://'):
+        raise ValueError('dispatcher queue endpoint must use HTTPS')
+    request = urllib.request.Request(server + '/api/queue/info',
+                                    headers={'Authorization': 'Bearer ' + settings['WOODPECKER_TOKEN']})
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+    with urllib.request.build_opener(NoRedirect).open(request, timeout=15) as response:
+        return json.load(response)
+
+
+def submission(project: str, budget: Resources, config_path: Path, config: dict) -> List[str]:
+    for key in ['job_name', 'partition', 'reservation']:
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', config[key]):
+            raise ValueError('invalid scheduler setting')
+    for key in ['cluster_file', 'launcher', 'state_dir', 'log_dir']:
+        if not Path(config[key]).is_absolute() or any(c in config[key] for c in ',\n\r'):
+            raise ValueError('invalid dispatcher path')
+    walltime = config['walltime']
+    if not re.fullmatch(r'[0-9]{2}:[0-5][0-9]:[0-5][0-9]', walltime):
+        raise ValueError('walltime must be HH:MM:SS')
+    return ['sbatch', '--parsable', '--job-name=' + config['job_name'],
+            '--partition=' + config['partition'], '--reservation=' + config['reservation'],
+            '--nodes=1', '--ntasks=1', '--cpus-per-task=' + str(budget.cpus),
+            '--mem=' + str(budget.memory_mib) + 'M', '--time=' + walltime,
+            '--no-requeue', '--signal=B:TERM@180', '--comment=wpci-project:' + project.lower(),
+            '--output=' + str(Path(config['log_dir']) / 'project-agent-%j.out'),
+            '--export=ALL,WPCI_CLUSTER_FILE=' + config['cluster_file'] + ',WPCI_DOCKER_PROJECT=' + project,
+            config['launcher']]
+
+
+def definitive_refusal(stderr: str) -> bool:
+    # Only controller refusals known not to create a job. Transport failures,
+    # timeouts and unknown responses retain the uncertainty marker.
+    refusals = ('Invalid partition name specified',
+                'Invalid account or account/partition combination specified',
+                'Invalid reservation', 'Invalid time limit',
+                'Requested node configuration is not available',
+                'Memory specification can not be satisfied')
+    return any('Batch job submission failed: ' + reason in stderr for reason in refusals)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('config', type=Path)
+    parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--validate-config', action='store_true')
+    args = parser.parse_args()
+    config = json.loads(args.config.read_text())
+    policy = parse_policy(config['policy'])
+    # Validate settings before consulting CI or Slurm.
+    submission('validation/project', policy.defaults, args.config, config)
+    if args.validate_config:
+        print('project resource configuration valid')
+        return 0
+    state = Path(config['state_dir'])
+    state.mkdir(parents=True, exist_ok=True)
+    with (state / 'project-dispatch.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        uncertain = state / 'submission-uncertain'
+        if uncertain.exists():
+            raise ValueError('submission outcome uncertain; reconcile Slurm before removing the submission-uncertain marker')
+        if config.get('slurm_bin'):
+            os.environ['PATH'] = config['slurm_bin'] + ':' + os.environ['PATH']
+        os.environ['SLURM_CONF'] = config.get('slurm_conf', '/etc/slurm/slurm.conf')
+        output = subprocess.check_output(['squeue', '-a', '-h', '-t', 'all', '-u', getpass.getuser(),
+                    '-n', config['job_name'] + ',wpci-whiteale-docker', '-o', '%i|%T|%k'], text=True, timeout=30)
+        try:
+            jobs = parse_jobs(output)
+        except LegacyAllocation:
+            print('legacy Docker workers still draining; project submissions deferred', flush=True)
+            return 0
+        queue = fetch_queue(config['dispatch_env'])
+        capacity = len(plan_projects(policy, queue, jobs))
+        submitted = 0
+        for project, budget in plan_projects(policy, queue, jobs, respect_capacity=False):
+            if submitted >= capacity:
+                break
+            command = submission(project, budget, args.config, config)
+            if args.dry_run:
+                print(shlex.join(command))
+                submitted += 1
+                continue
+            # Persist before submission: a crash or timeout must never allow
+            # a second allocation for the same project on the next timer tick.
+            with uncertain.open('x') as marker:
+                marker.write(project + '\n')
+                marker.flush()
+                os.fsync(marker.fileno())
+            try:
+                result = subprocess.run(command, text=True, capture_output=True, timeout=30)
+            except FileNotFoundError:
+                uncertain.unlink()
+                raise
+            if result.returncode != 0:
+                if definitive_refusal(result.stderr):
+                    uncertain.unlink()
+                    if any(reason in result.stderr for reason in ('Requested node configuration is not available',
+                                                                  'Memory specification can not be satisfied')):
+                        print('project=' + project + ' resource request refused; trying other projects', flush=True)
+                        continue
+                raise RuntimeError('Slurm submission did not succeed; inspect scheduler and uncertainty marker')
+            job = result.stdout.strip().split(';')[0]
+            if not job.isdigit():
+                raise RuntimeError('Slurm submission returned an unexpected result; reconcile uncertainty marker')
+            uncertain.unlink()
+            submitted += 1
+            print('submitted project=' + project + ' job=' + job + ' cpus=' + str(budget.cpus)
+                  + ' memory_mib=' + str(budget.memory_mib), flush=True)
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
+        # Exception text from HTTP/subprocess/config can contain credentials.
+        print('wpci-project-dispatch failed (' + type(error).__name__ + '); no further submissions', file=sys.stderr)
+        sys.exit(1)

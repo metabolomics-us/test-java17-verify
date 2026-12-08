@@ -1,0 +1,115 @@
+---
+# Docker CI belongs to Slurm allocations, never the controller host daemon.
+# Keep credentials untouched; this retirement path needs no CI credentials.
+- name: Discover installed services before retiring the direct agent
+  ansible.builtin.service_facts:
+
+- name: Direct agent policy directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/woodpecker-agent.service.d
+    state: directory
+    mode: "0755"
+
+- name: Prevent manual starts of the retired direct agent
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/woodpecker-agent.service.d/90-slurm-only.conf
+    content: |
+      # Docker CI must be submitted through Slurm (wpci-docker-pool.timer).
+      [Service]
+      ExecCondition=/usr/bin/false
+    mode: "0644"
+
+- name: Load the direct agent policy
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Inspect direct agent admission state after loading the start guard
+  ansible.builtin.systemd:
+    name: woodpecker-agent.service
+  register: woodpecker_direct_admission
+  when: "'woodpecker-agent.service' in ansible_facts.services"
+  changed_when: false
+  check_mode: false
+
+# Admission must already be stopped by the operator after draining the agent.
+# Checking Docker and then stopping a live agent has an unavoidable race.
+- name: Refuse automatic retirement while the direct agent can accept work
+  ansible.builtin.assert:
+    that:
+      - >-
+        'woodpecker-agent.service' not in ansible_facts.services or
+        (woodpecker_direct_admission.status.ActiveState | default('unknown')) == 'inactive'
+    fail_msg: >-
+      Drain the direct agent through CI, then stop woodpecker-agent.service
+      before converging this retirement. Ansible will not interrupt a live
+      agent or race its workflow admission. Existing Slurm workers stay up.
+
+- name: Check whether the Docker socket exists
+  ansible.builtin.stat:
+    path: /var/run/docker.sock
+  register: woodpecker_retire_docker_socket
+
+- name: Require Docker visibility on a previously provisioned head
+  ansible.builtin.assert:
+    that:
+      - woodpecker_retire_docker_socket.stat.exists or 'woodpecker-agent.service' not in ansible_facts.services
+    fail_msg: >-
+      The old agent is installed but the Docker socket is unavailable.
+      Restore Docker visibility before retirement; live-restore containers
+      can survive without the daemon and must be checked explicitly.
+
+- name: Require idle CI before stopping the direct agent
+  ansible.builtin.include_tasks: require-idle-head-ci.yml
+  when: woodpecker_retire_docker_socket.stat.exists
+
+- name: Stop and disable the direct head agent
+  ansible.builtin.systemd:
+    name: woodpecker-agent.service
+    state: stopped
+    enabled: false
+  when: "'woodpecker-agent.service' in ansible_facts.services"
+
+# Recheck after admission stops to catch a workflow racing with retirement.
+- name: Prove the head has no detached CI workloads before removing its watchdog
+  ansible.builtin.include_tasks: require-idle-head-ci.yml
+  when: woodpecker_retire_docker_socket.stat.exists
+
+- name: Inspect the existing Slurm worker replenishment timer
+  ansible.builtin.stat:
+    path: /etc/systemd/system/wpci-docker-pool.timer
+  register: woodpecker_slurm_pool_timer
+
+- name: Inspect whether project scheduling has replaced the legacy pool
+  ansible.builtin.stat:
+    path: /etc/systemd/system/wpci-project-dispatch.timer
+  register: woodpecker_retire_project_timer
+
+- name: Keep the existing Slurm worker pool enabled
+  ansible.builtin.systemd:
+    name: wpci-docker-pool.timer
+    enabled: true
+    state: started
+  when: woodpecker_slurm_pool_timer.stat.exists and not (woodpecker_project_ci | default(false) | bool) and not woodpecker_retire_project_timer.stat.exists
+
+- name: Find the obsolete direct agent watchdog
+  ansible.builtin.command:
+    argv:
+      - docker
+      - --host=unix:///var/run/docker.sock
+      - ps
+      - --all
+      - --quiet
+      - --filter
+      - name=^/woodpecker-agent-watchdog$
+  register: woodpecker_retire_watchdog
+  changed_when: false
+  check_mode: false
+  when: woodpecker_retire_docker_socket.stat.exists
+
+- name: Retire the obsolete direct agent watchdog
+  ansible.builtin.command:
+    argv: [docker, --host=unix:///var/run/docker.sock, rm, -f, woodpecker-agent-watchdog]
+  changed_when: true
+  when:
+    - woodpecker_retire_docker_socket.stat.exists
+    - woodpecker_retire_watchdog.stdout | default('') | trim | length > 0

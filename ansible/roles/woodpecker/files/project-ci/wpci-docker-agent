@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Run a dedicated Docker agent inside one Whiteale Slurm allocation.
+
+The per-job rootless daemon and its containers inherit Slurm's cgroup.
+Never start this daemon through systemd or connect it to the host socket:
+both would place build processes outside the allocation. A real container
+must prove cgroup containment before this agent registers with CI.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def read_env(path):
+    result = {}
+    for line in Path(path).read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        values = shlex.split(value, comments=True)
+        result[key.strip()] = ' '.join(values)
+    return result
+
+
+def identity(env):
+    job = env.get('SLURM_JOB_ID', '')
+    if not re.fullmatch(r'[1-9][0-9]*', job):
+        raise ValueError('a real SLURM_JOB_ID is required')
+    return 'whiteale-docker-' + job
+
+
+def allocation_group(text):
+    # Slurm 26 uses an opaque allocation key; earlier versions use job_N.
+    match = re.fullmatch(r'0::(/system.slice/slurmstepd.scope/[^/]+)/step_batch/user/[^/]+\n?', text)
+    if not match:
+        raise ValueError('launcher must run inside a Slurm cgroup-v2 batch allocation')
+    return match.group(1)
+
+
+def check_container_group(group, text):
+    if not text.startswith('0::' + group + '/'):
+        raise ValueError('Docker container escaped its Slurm allocation')
+
+
+def check_limits(directory, cpus, memory_mb):
+    memory = (directory / 'memory.max').read_text().strip()
+    cpu_list = (directory / 'cpuset.cpus.effective').read_text().strip()
+    count = 0
+    for item in cpu_list.split(','):
+        limits = [int(n) for n in item.split('-')]
+        count += limits[-1] - limits[0] + 1
+    if count < 1 or count > cpus:
+        raise ValueError('Slurm CPU cgroup is broader than the requested allocation')
+    if memory == 'max' or not 0 < int(memory) <= memory_mb * 1024**2:
+        raise ValueError('Slurm memory cgroup is absent or broader than the allocation')
+
+
+def private_base(path):
+    base = Path(path)
+    st = base.lstat()
+    if base.is_symlink() or not base.is_dir() or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise ValueError('Docker base must be a private directory owned by the job user: ' + str(base))
+    return base
+
+
+def agent_environment(base, secrets, name, socket, project=None):
+    # No forge/dispatch credentials or ambient Docker settings reach the agent.
+    env = {k: v for k, v in base.items() if k in ('PATH', 'LANG', 'HOME', 'TMPDIR')}
+    for key in ('WOODPECKER_SERVER', 'WOODPECKER_AGENT_SECRET'):
+        env[key] = secrets[key]
+    env.update(WOODPECKER_GRPC_SECURE='true', WOODPECKER_GRPC_VERIFY='true',
+               WOODPECKER_BACKEND='docker', WOODPECKER_MAX_WORKFLOWS='1',
+               WOODPECKER_AGENT_SINGLE_WORKFLOW='false', WOODPECKER_AGENT_CONFIG_FILE='',
+               WOODPECKER_AGENT_LABELS='platform=linux/amd64,cluster=hive,!backend=docker',
+               WOODPECKER_HOSTNAME=name, WOODPECKER_HEALTHCHECK='false',
+               WOODPECKER_BACKEND_DOCKER_VOLUMES='/var/run/docker.sock:/var/run/docker.sock',
+               DOCKER_HOST='unix://' + str(socket))
+    if project is not None:
+        if (not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,38}/[A-Za-z0-9_.-]{1,100}', project)
+                or project.split('/')[-1] in ('.', '..')):
+            raise ValueError('invalid project filter')
+        env['WOODPECKER_AGENT_LABELS'] += ',!repo=' + project
+        env['WOODPECKER_AGENT_SINGLE_WORKFLOW'] = 'true'
+    return env
+
+
+def daemon_environment(base, runtime):
+    env = {k: v for k, v in base.items() if k in ('PATH', 'HOME', 'LANG')}
+    env.update(XDG_RUNTIME_DIR=str(runtime), DOCKER_HOST='unix://' + str(runtime / 'docker.sock'),
+               DOCKERD_ROOTLESS_ROOTLESSKIT_NET='slirp4netns',
+               DOCKERD_ROOTLESS_ROOTLESSKIT_STATE_DIR=str(runtime / 'rootlesskit'),
+               # Warewulf boots these nodes from rootfs, where pivot_root is
+               # unavailable. Docker's supported RAM-disk mode keeps the same
+               # namespaces and inherited Slurm resource limits.
+               DOCKER_RAMDISK='true')
+    return env
+
+
+def stop(process, timeout):
+    if process is not None and process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=10)
+
+
+def remap_socket(rootless_pid, socket, env):
+    if os.readlink('/proc/%s/ns/mnt' % rootless_pid) == os.readlink('/proc/self/ns/mnt'):
+        raise ValueError('RootlessKit must have its own mount namespace')
+    if os.readlink('/proc/%s/ns/pid' % rootless_pid) != os.readlink('/proc/self/ns/pid'):
+        raise ValueError('unexpected RootlessKit PID namespace; cannot verify container host PID')
+    # /run is RootlessKit's private copy-up. Replace only its copied socket
+    # symlink; the node's real Docker socket is never touched. Existing
+    # trusted pipelines bind this conventional path explicitly.
+    subprocess.run(['nsenter', '--target', str(rootless_pid), '--user', '--mount',
+                    'sh', '-eu', '-c',
+                    'test -L /run/docker.sock || test ! -e /run/docker.sock; '
+                    'rm -f /run/docker.sock; ln -s "$1" /run/docker.sock',
+                    'wpci-socket', str(socket)], env=env, check=True, timeout=15)
+
+
+def main():
+    name = identity(os.environ)
+    if os.getuid() == 0:
+        raise ValueError('the Docker agent must run as an unprivileged Slurm user')
+    if os.access('/var/run/docker.sock', os.W_OK):
+        raise ValueError('job user must not have access to the host Docker socket')
+    cfg = read_env(os.environ['WPCI_CLUSTER_FILE'])
+    group = allocation_group(Path('/proc/self/cgroup').read_text())
+    check_limits(Path('/sys/fs/cgroup' + group), int(os.environ['SLURM_CPUS_PER_TASK']),
+                 int(os.environ['SLURM_MEM_PER_NODE']))
+    for executable in ('dockerd-rootless.sh', 'rootlesskit', 'slirp4netns', 'newuidmap', 'newgidmap', 'docker', 'nsenter'):
+        if not shutil.which(executable):
+            raise ValueError('missing rootless Docker prerequisite: ' + executable)
+    runtime_base = private_base(cfg['WPCI_DOCKER_RUNTIME_BASE'])
+    data_base = private_base(cfg['WPCI_DOCKER_DATA_BASE'])
+    runtime = Path(tempfile.mkdtemp(prefix=name + '-', dir=runtime_base))
+    data = Path(tempfile.mkdtemp(prefix=name + '-', dir=data_base))
+    daemon = agent = None
+    stopping = False
+
+    def interrupted(signum, frame):
+        nonlocal stopping
+        stopping = True
+
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, interrupted)
+    daemon_env = daemon_environment(os.environ, runtime)
+    # An empty explicit daemon config avoids inherited user daemon settings.
+    (runtime / 'daemon.json').write_text('{}')
+    docker = ['docker', '--host=' + daemon_env['DOCKER_HOST']]
+    try:
+        daemon = subprocess.Popen(['dockerd-rootless.sh', '--config-file=' + str(runtime / 'daemon.json'),
+                                   '--host=' + daemon_env['DOCKER_HOST'], '--data-root=' + str(data),
+                                   '--exec-root=' + str(runtime / 'exec'), '--pidfile=' + str(runtime / 'daemon.pid'),
+                                   '--exec-opt=native.cgroupdriver=cgroupfs'], env=daemon_env)
+        deadline = time.monotonic() + 90
+        while True:
+            if stopping:
+                return 0
+            if daemon.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError('per-job rootless Docker daemon did not become ready')
+            result = subprocess.run(docker + ['info', '--format={{json .}}'], env=daemon_env,
+                                    capture_output=True, text=True, timeout=10)
+            if result.returncode == 0:
+                info = json.loads(result.stdout)
+                if info.get('CgroupDriver') != 'none' or not any('rootless' in s for s in info.get('SecurityOptions', [])):
+                    raise ValueError('expected rootless Docker with inherited Slurm cgroups, without systemd delegation')
+                break
+            time.sleep(1)
+        rootless_pid = int((runtime / 'rootlesskit' / 'child_pid').read_text())
+        remap_socket(rootless_pid, runtime / 'docker.sock', daemon_env)
+        # RootlessKit does not create a PID namespace unless --pidns is set.
+        # Our clean daemon environment does not permit that override, so the
+        # daemon's State.Pid is a host PID, even though the container has PID 1.
+        probe = subprocess.check_output(docker + ['run', '-d', '--name', 'wpci-cgroup-probe',
+                                                 '-v', '/var/run/docker.sock:/var/run/docker.sock',
+                                                 cfg.get('WPCI_DOCKER_PROBE_IMAGE', 'busybox:1.37'), 'sleep', '600'],
+                                        env=daemon_env, text=True, timeout=180).strip()
+        try:
+            host_pid = int(subprocess.check_output(docker + ['inspect', '--format={{.State.Pid}}', probe],
+                                                    env=daemon_env, text=True, timeout=15))
+            if host_pid <= 1:
+                raise ValueError('probe container is not running')
+            check_container_group(group, Path('/proc/%s/cgroup' % host_pid).read_text())
+            mounted_socket = subprocess.check_output(docker + ['exec', probe, 'stat', '-c', '%d:%i', '/var/run/docker.sock'],
+                                                     env=daemon_env, text=True, timeout=15).strip()
+            socket_stat = (runtime / 'docker.sock').stat()
+            if mounted_socket != '%d:%d' % (socket_stat.st_dev, socket_stat.st_ino):
+                raise ValueError('workflow socket does not point to this allocation Docker daemon')
+        finally:
+            subprocess.run(docker + ['rm', '-f', probe], env=daemon_env, capture_output=True, timeout=20)
+        if stopping:
+            return 0
+        print(name + ': rootless container cgroup verified inside ' + group, flush=True)
+        env = agent_environment(os.environ, read_env(cfg['WPCI_DOCKER_AGENT_ENV']), name, runtime / 'docker.sock',
+                                project=os.environ.get('WPCI_DOCKER_PROJECT'))
+        agent = subprocess.Popen([cfg['WPCI_DOCKER_AGENT_BINARY']], env=env, cwd=runtime)
+        # Container absence does not prove idleness: image pulls happen after
+        # the agent claims work. Only agent exit or Slurm walltime ends this job.
+        while agent.poll() is None and not stopping:
+            if daemon.poll() is not None:
+                raise RuntimeError('per-job Docker daemon exited while the agent was running')
+            time.sleep(1)
+        return 0 if stopping else agent.returncode
+    finally:
+        # Keep Docker alive while Woodpecker stops its workflow and unregisters.
+        stop(agent, 90)
+        stop(daemon, 30)
+        # Image layers use subordinate IDs. Remove them inside the same UID map.
+        subprocess.run(['rootlesskit', 'rm', '-rf', '--', str(data)], env=daemon_env,
+                       timeout=60, check=False)
+        shutil.rmtree(runtime)
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (ValueError, RuntimeError, KeyError, OSError, subprocess.SubprocessError) as error:
+        print('wpci-docker-agent: ' + str(error), file=sys.stderr)
+        sys.exit(1)

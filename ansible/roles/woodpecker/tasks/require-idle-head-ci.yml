@@ -1,0 +1,21 @@
+---
+- name: Inspect live container names and Compose project ownership
+  ansible.builtin.command:
+    argv:
+      - docker
+      - --host=unix:///var/run/docker.sock
+      - ps
+      - --format
+      - '{% raw %}{{.Names}}|{{.Label "com.docker.compose.project"}}{% endraw %}'
+  register: woodpecker_head_containers
+  changed_when: false
+  check_mode: false
+
+- name: Refuse to retire while direct CI workloads remain
+  ansible.builtin.assert:
+    that:
+      - woodpecker_head_containers.stdout_lines | select('search', '^wp_|^woodpecker-agent[|]|[|]agar-e2e-') | list | length == 0
+    fail_msg: >-
+      Direct CI containers or agar-e2e Compose stacks still run on the head.
+      Let workflows finish and remove their owned test stacks before retrying.
+      The watchdog is retained; hosted application containers are not removed.

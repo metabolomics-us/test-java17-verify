@@ -1,0 +1,12 @@
+[Unit]
+Description=Submit one Slurm Docker allocation per CI project
+After=network-online.target slurmctld.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ woodpecker_project_ci_user }}
+Group={{ woodpecker_project_ci_user }}
+ExecStart=/usr/local/libexec/wpci-project-dispatch /etc/woodpecker/project-ci.json
+TimeoutStartSec={{ 60 + 30 * (woodpecker_project_ci_max_projects | int) }}
+UMask=0077

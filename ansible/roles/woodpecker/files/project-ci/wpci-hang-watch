@@ -1,0 +1,182 @@
+#!/bin/bash
+# wpci-hang-watch PID HANG_SECS CPU_SECS SAMPLE_SECS
+#
+# Ends a workflow that has stopped using CPU. Every SAMPLE_SECS it reads the
+# CPU burned by PID and everything under it; once a full HANG_SECS of history
+# exists and the tree gained less than CPU_SECS of CPU over that window, it
+# sends TERM to PID and exits 0. PID gone: exits 0, signals nothing.
+# HANG_SECS=0 disables. Inside a Slurm job the CPU of the job's cgroup is read instead of walking
+# the process tree (WPCI_HANG_MODE=tree forces the walk). After TERM it waits
+# WPCI_HANG_KILL_GRACE_SECS (60) and then sends KILL to the agent's whole tree. Bad arguments: exit 2, nothing is signalled.
+#
+# Same asymmetry as the idle exit in wpci-agent: a busy process must never be
+# killed, a hung one holding its allocation for days is merely wasteful. So the
+# CPU reading never goes backwards (a descendant that exits and is reaped by
+# init would otherwise look like lost CPU): the window runs on an accumulator of positive deltas.
+set -u
+
+# ---- Slurm job cgroup measurement -------------------------------------------------------------
+# Walking `pgrep -P` misses apptainer instances, daemonised helpers and srun steps, so inside a
+# Slurm job the CPU of the job's cgroup is preferred. cgroup v2: usage_usec of cpu.stat in the
+# directory named by the `0::<path>` line of /proc/<pid>/cgroup. v1: cpuacct.usage (ns) of the
+# cpuacct controller's directory. Helpers print nothing and fail when the cgroup cannot be read.
+
+# The cgroup path of PID as "<cpuacct-dir>|<path>" (v1) or "|<path>" (v2).
+cgroup_line() {
+    local line
+    while IFS= read -r line; do
+        case "$line" in
+            0::*) printf '|%s' "${line#0::}"; return 0 ;;
+        esac
+    done < "/proc/$1/cgroup" 2>/dev/null
+    while IFS= read -r line; do
+        IFS=: read -r _ ctrl path <<< "$line"
+        case ",$ctrl," in
+            *,cpuacct,*) printf '%s|%s' "$ctrl" "$path"; return 0 ;;
+        esac
+    done < "/proc/$1/cgroup" 2>/dev/null
+    return 1
+}
+
+# Microseconds of CPU used by the cgroup PID is in.
+cgroup_usec() {
+    local line ctrl path root=${WPCI_HANG_CGROUP_ROOT:-/sys/fs/cgroup} v
+    line=$(cgroup_line "$1") || return 1
+    ctrl=${line%%|*} path=${line#*|}
+    if [ -z "$ctrl" ]; then
+        v=$(awk '$1 == "usage_usec" {print $2}' "$root$path/cpu.stat" 2>/dev/null)
+    else
+        v=$(cat "$root/$ctrl$path/cpuacct.usage" 2>/dev/null || cat "$root/cpuacct$path/cpuacct.usage" 2>/dev/null) || return 1
+        [ -n "$v" ] && v=$(( v / 1000 ))
+    fi
+    is_uint "$v" || return 1
+    printf '%s' "$v"
+}
+
+# Only a Slurm job's own cgroup is the agent's allocation; a login shell's or a user slice is not.
+is_slurm_cgroup() {
+    case "$1" in
+        */job_*) return 0 ;;
+        *slurm*) [ -n "${SLURM_JOB_ID:-}" ] ;;
+        *) return 1 ;;
+    esac
+}
+
+is_uint() { [[ "${1:-}" =~ ^[0-9]+$ ]]; }
+case "${1:-}" in
+    --cgroup-usec) cgroup_usec "${2:?}"; exit $? ;;
+    --is-slurm-cgroup) is_slurm_cgroup "${2:-}"; exit $? ;;
+esac
+for a in "$@"; do
+    is_uint "$a" || { echo "wpci-hang-watch: arguments must be non-negative integers: PID HANG_SECS CPU_SECS SAMPLE_SECS" >&2; exit 2; }
+done
+[ "$#" -eq 4 ] || { echo "usage: wpci-hang-watch PID HANG_SECS CPU_SECS SAMPLE_SECS" >&2; exit 2; }
+pid=$1 hang=$2 cpu_limit=$3 sample=$4
+[ "$sample" -ge 1 ] || { echo "wpci-hang-watch: SAMPLE_SECS must be at least 1" >&2; exit 2; }
+[ "$pid" -ge 1 ] || { echo "wpci-hang-watch: PID must be positive" >&2; exit 2; }
+[ "$hang" -eq 0 ] && exit 0
+[ "$hang" -le 9223372036 ] || { echo "wpci-hang-watch: HANG_SECS exceeds the monotonic window range" >&2; exit 2; }
+clock_now() { python3 -I -c 'import time; print(int(time.monotonic() * 1000000000))'; }
+if ! initial_clock=$(clock_now) || ! is_uint "$initial_clock"; then
+    echo "wpci-hang-watch: a working Python monotonic clock is required" >&2; exit 2;
+fi
+window_ns=$(( 10#$hang * 1000000000 ))
+grace=${WPCI_HANG_KILL_GRACE_SECS:-60}
+is_uint "$grace" || { echo "wpci-hang-watch: WPCI_HANG_KILL_GRACE_SECS must be a non-negative integer" >&2; exit 2; }
+
+# Tree mode: CPU ticks of a process, its already-reaped children, and all live descendants.
+cpu_ticks() {
+    local p=$1 k total
+    total=$(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null | awk '{print $12 + $13 + $14 + $15}')
+    total=${total:-0}
+    for k in $(pgrep -P "$p" 2>/dev/null); do
+        total=$(( total + $(cpu_ticks "$k") ))
+    done
+    printf '%s' "$total"
+}
+
+# A TERM-ignoring agent would hold its 7-day allocation: after the grace, KILL the whole tree.
+# The tree is collected before any signal so that killing a parent cannot orphan its children
+# out of view; descendants die first.
+tree_pids() {
+    local k
+    for k in $(pgrep -P "$1" 2>/dev/null); do tree_pids "$k"; done
+    echo "$1"
+}
+
+# Alive and not a zombie (a terminated but unreaped agent holds nothing).
+alive() {
+    local state
+    kill -0 "$1" 2>/dev/null || return 1
+    state=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -c1)
+    [ "$state" != Z ]
+}
+
+escalate() {
+    local waited=0 victims
+    while [ "$waited" -lt "$grace" ] && alive "$pid"; do
+        sleep 1
+        waited=$(( waited + 1 ))
+    done
+    alive "$pid" || return 0
+    victims=$(tree_pids "$pid")
+    echo "wpci-hang-watch: PID $pid ignored TERM for ${grace}s; sending KILL to its process tree" >&2
+    # shellcheck disable=SC2086
+    kill -KILL $victims 2>/dev/null
+}
+
+hz=$(getconf CLK_TCK 2>/dev/null || echo 100)
+
+# One source for the whole run, chosen now: the accumulator must not mix two clocks.
+# WPCI_HANG_MODE=tree forces the process-tree walk.
+mode=tree
+if [ "${WPCI_HANG_MODE:-}" != tree ]; then
+    cg=$(cgroup_line "$pid") && is_slurm_cgroup "${cg#*|}" && cgroup_usec "$pid" >/dev/null && mode=cgroup
+fi
+
+# CPU ticks used so far, from the chosen source.
+cpu_reading() {
+    local us
+    if [ "$mode" = cgroup ]; then
+        us=$(cgroup_usec "$pid") || return 1
+        printf '%s' $(( us * hz / 1000000 ))
+    else
+        cpu_ticks "$pid"
+    fi
+}
+
+times=() ticks=()
+acc=0 prev=
+while kill -0 "$pid" 2>/dev/null; do
+    # Whole wall-clock seconds can make a 3.1s interval look 4s old near a
+    # boundary; NTP steps can do worse. Measure an actual full elapsed window.
+    if ! now=$(clock_now) || ! is_uint "$now"; then
+        sleep "$sample"
+        continue
+    fi
+    # An unreadable cgroup is a missed sample, never an idle one: a busy job must not be killed.
+    raw=$(cpu_reading) || { sleep "$sample"; continue; }
+    # Only gains count: a descendant that leaves the tree takes its CPU out of the raw total,
+    # and clamping to a high-water mark would hide everything the rest burns until it catches up.
+    d=$(( raw - ${prev:-$raw} ))
+    prev=$raw
+    [ "$d" -gt 0 ] && acc=$(( acc + d ))
+    t=$acc
+    times+=("$now") ticks+=("$t")
+    # Keep the newest sample that is at least HANG old as the baseline; older ones go.
+    while [ "${#times[@]}" -gt 1 ] && [ $(( now - times[1] )) -ge "$window_ns" ]; do
+        times=("${times[@]:1}") ticks=("${ticks[@]:1}")
+    done
+    if [ $(( now - times[0] )) -ge "$window_ns" ]; then
+        gained_ticks=$(( t - ticks[0] ))
+        if [ "$gained_ticks" -lt $(( cpu_limit * hz )) ]; then
+            gained=$(( gained_ticks / hz ))
+            echo "wpci-hang-watch: ${gained}s CPU in the last ${hang}s; ending hung workflow" >&2
+            kill -TERM "$pid" 2>/dev/null
+            escalate
+            exit 0
+        fi
+    fi
+    sleep "$sample"
+done
+exit 0

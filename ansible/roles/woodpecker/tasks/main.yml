@@ -222,6 +222,18 @@
   ansible.builtin.include_tasks: dispatcher.yml
   when: woodpecker_dispatcher
 
+- name: Retire direct execution when the local agent is disabled
+  ansible.builtin.include_tasks: retire-local-agent.yml
+  when: not woodpecker_local_agent
+
+- name: Stop project scheduling when disabled without restoring a generic fallback
+  ansible.builtin.include_tasks: retire-project-ci.yml
+  when: not (woodpecker_project_ci | bool)
+
+- name: Manage project-scoped Slurm Docker CI resources
+  ansible.builtin.include_tasks: project-ci.yml
+  when: woodpecker_project_ci | bool
+
 - name: Local Docker agent next to the server
   ansible.builtin.include_tasks: local-agent.yml
   when: woodpecker_local_agent

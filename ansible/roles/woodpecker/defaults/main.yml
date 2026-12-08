@@ -305,3 +305,21 @@ woodpecker_local_agent_labels: []
 # schedule pipelines. scripts/ci-cutover.sh stops the old one, then converges
 # with the default (true).
 woodpecker_start: true
+
+# One shared Docker CI allocation per repository, always submitted with sbatch.
+woodpecker_project_ci: false
+woodpecker_project_ci_defaults: {cpus: 4, memory_mib: 8192}
+woodpecker_project_ci_maximum: {cpus: 24, memory_mib: 55296}
+woodpecker_project_ci_resources: {}
+woodpecker_project_ci_max_projects: 2
+woodpecker_project_ci_user: wohlgemuth
+woodpecker_project_ci_dispatch_env: /mnt/beegfs/home/wohlgemuth/.woodpecker-ci/dispatch.env
+woodpecker_project_ci_cluster_file: /mnt/beegfs/home/wohlgemuth/woodpecker/runner/clusters/whiteale-docker.env
+woodpecker_project_ci_runner: /mnt/beegfs/home/wohlgemuth/woodpecker/project-runner
+woodpecker_project_ci_state: /var/lib/woodpecker-project-ci
+woodpecker_project_ci_logs: /mnt/beegfs/home/wohlgemuth/woodpecker/logs/project-ci
+woodpecker_project_ci_slurm_bin: ""
+woodpecker_project_ci_slurm_conf: /etc/slurm/slurm.conf
+woodpecker_project_ci_partition: compute
+woodpecker_project_ci_reservation: whiteale-ci-share
+woodpecker_project_ci_walltime: "04:00:00"

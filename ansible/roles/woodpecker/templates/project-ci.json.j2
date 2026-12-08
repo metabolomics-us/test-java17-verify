@@ -1,0 +1,19 @@
+{{ {
+  'policy': {
+    'defaults': woodpecker_project_ci_defaults,
+    'maximum': woodpecker_project_ci_maximum,
+    'projects': woodpecker_project_ci_resources,
+    'max_projects': woodpecker_project_ci_max_projects
+  },
+  'job_name': 'wpci-whiteale-project',
+  'partition': woodpecker_project_ci_partition,
+  'reservation': woodpecker_project_ci_reservation,
+  'walltime': woodpecker_project_ci_walltime,
+  'dispatch_env': woodpecker_project_ci_dispatch_env,
+  'cluster_file': woodpecker_project_ci_cluster_file,
+  'launcher': woodpecker_project_ci_runner ~ '/wpci-docker-agent',
+  'state_dir': woodpecker_project_ci_state,
+  'log_dir': woodpecker_project_ci_logs,
+  'slurm_bin': woodpecker_project_ci_slurm_bin if woodpecker_project_ci_slurm_bin else slurm_spack_prefix ~ '/bin',
+  'slurm_conf': woodpecker_project_ci_slurm_conf
+} | to_nice_json }}

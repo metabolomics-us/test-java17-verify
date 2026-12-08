@@ -1,0 +1,45 @@
+---
+- name: State migration start guard directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/wpci-project-dispatch.service.d
+    state: directory
+    mode: "0755"
+
+- name: Block new submissions during controller state migration
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/wpci-project-dispatch.service.d/90-state-migration.conf
+    content: |
+      [Service]
+      ExecCondition=/usr/bin/false
+    mode: "0644"
+
+- name: Load the migration guard and stop future timer submissions
+  ansible.builtin.systemd:
+    name: wpci-project-dispatch.timer
+    state: stopped
+    daemon_reload: true
+
+- name: Wait for the old state writer to finish
+  ansible.builtin.systemd:
+    name: wpci-project-dispatch.service
+  register: woodpecker_migration_dispatch_state
+  changed_when: false
+  check_mode: false
+  until: (woodpecker_migration_dispatch_state.status.ActiveState | default('unknown')) in ['inactive', 'failed']
+  retries: 30
+  delay: 5
+
+- name: Inspect the old uncertainty record after submissions stop
+  ansible.builtin.stat:
+    path: "{{ woodpecker_previous_project_state }}/submission-uncertain"
+    get_checksum: false
+    get_mime: false
+  register: woodpecker_migration_uncertainty
+
+- name: Require reconciliation before leaving an uncertain submission behind
+  ansible.builtin.assert:
+    that:
+      - not woodpecker_migration_uncertainty.stat.exists
+    fail_msg: >-
+      Reconcile the previous state's submission-uncertain record before migrating.
+      The project timer is stopped and guarded; no existing allocation was canceled.

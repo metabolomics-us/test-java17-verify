@@ -1,9 +1,9 @@
 ---
 # Woodpecker CI on the head (ci.metabolomics.us): the server and the Cognito
 # proxy run from pinned OCI images under Apptainer (the default runtime here),
-# against the shared PostgreSQL on hazy. Docker runs only the Docker-backend
-# agent; every Apptainer-based job runs on hive, whose dispatcher in
-# woodpecker-slurm dials this server by hostname.
+# against the shared PostgreSQL on hazy. Docker CI agents run only in Slurm
+# allocations on compute nodes; the head Docker daemon hosts applications.
+# Hive also dispatches Slurm agents to this server by hostname.
 #
 # The secrets are vault vars: scripts/ci-import-secrets.sh copies them from the
 # running server so nobody retypes them.
@@ -22,13 +22,13 @@ woodpecker_database_datasource: "{{ vault_woodpecker_database_dsn }}"
 # calls at once, and every connection opened beyond the idle pool pays a fresh dial.
 woodpecker_database_idle_connections: 10
 
-# Pipelines that need a Docker daemon run on this host's Docker agent.
-woodpecker_local_agent: true
+# Docker CI runs only inside Slurm allocations via wpci-docker-pool.timer.
+# Never restore the unrestricted controller-host agent.
+woodpecker_local_agent: false
 woodpecker_local_agent_labels:
   - backend=docker
-# Restarts a wedged local agent and reaps hung agar-e2e stacks; runbook:
-# docs/runbooks/woodpecker-agent-watchdog.md.
-woodpecker_agent_watchdog: true
+# The obsolete direct-agent watchdog is retired with the head agent.
+woodpecker_agent_watchdog: false
 # The CI vhost is a file in the nginx role (it owns conf.d here), not this role's.
 woodpecker_nginx_vhost: false
 # Hive dispatches its own agents; the whiteale-era Slurm dispatcher stays off.
@@ -36,3 +36,8 @@ woodpecker_dispatcher: false
 # The live server keeps step logs in the database (no file store), so history
 # stays readable only if the new server reads the same store.
 woodpecker_log_store: database
+
+# Per-project Docker budgets; workflow YAML still uses backend: docker.
+woodpecker_project_ci: true
+woodpecker_project_ci_defaults: {cpus: 4, memory_mib: 8192}
+woodpecker_project_ci_resources: {}

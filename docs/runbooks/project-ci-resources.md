@@ -1,0 +1,85 @@
+# Per-project Docker CI resources
+
+Each repository has one shared Slurm CPU/RAM budget. Multiple branches,
+pipelines and workflows from that repository do not get separate budgets:
+one allocation runs one workflow at a time, then exits. The next pending
+workflow gets a new allocation using the current project policy.
+All nested Docker builds and service containers stay inside that allocation.
+
+Configure the cluster Ansible `group_vars/head.yml`:
+
+```yaml
+woodpecker_project_ci: true
+woodpecker_project_ci_defaults: {cpus: 4, memory_mib: 8192}
+woodpecker_project_ci_resources:
+  metabolomics-us/RTQC_v1:
+    cpus: 8
+    memory_mib: 16384
+```
+
+The override above is an example, not the installed default. Omitted projects
+receive 4 logical CPUs and 8192 MiB. CPU counts must be positive and even on
+this SMT/core-scheduled pool. Current operator ceilings are 24 logical CPUs
+and 55296 MiB per project; at most two projects are allocated concurrently.
+These ceilings are configurable in the role defaults. Compute nodes are
+scheduled normally by Slurm; the controller runs no CI jobs and the earlier
+50% head-resource policy is not consumed by this pool.
+
+Keep `labels: {backend: docker}` in workflow YAML. The server supplies the
+repository identity; project agents require that exact repository label.
+No resource labels are necessary in individual steps or workflows.
+Changing Ansible policy affects future allocations, not an already running
+build. Invalid or above-ceiling policies fail validation before installation.
+
+`wpci-project-dispatch.timer` checks pending work every minute. It submits
+`wpci-whiteale-project` jobs into the existing `whiteale-ci-share` reservation.
+Pending, running and completing allocations all count toward the project
+budget. Queue or scheduler errors stop submission. An uncertain `sbatch`
+result leaves a `submission-uncertain` marker in the configured state directory;
+reconcile scheduler jobs before removing that marker. Never delete it blindly.
+
+The role stops replenishing the old generic Docker pool but does not cancel
+its running allocations. Project scheduling waits until those jobs finish,
+so the two paths cannot allocate the same project's budget simultaneously.
+The direct head agent remains disabled. Each project allocation is bounded by its Slurm walltime. Container absence
+is not used as an idle signal: an already-claimed job may be pulling an image.
+
+The role uses the existing protected dispatcher credentials and worker
+configuration; it does not render, copy or print credentials. The canonical
+runner sources are `network/services/woodpecker-slurm/bin`; the role vendors
+those two files so the original Slurm Ansible repository can deploy them too.
+The network asset test checks the vendored copies against the canonical files.
+
+Verify `systemctl is-active wpci-project-dispatch.timer`, inspect the project
+names/resource requests with `squeue`, and inspect the allocation cgroup's
+`memory.max` and `cpuset.cpus.effective` together with its agent's exact repo
+filter. A Docker container must be inside the same Slurm allocation subtree.
+
+## Verification on 2026-12-08
+
+The runner syntax checks and all 126 regression tests passed inside a real
+Slurm allocation on Whiteale. Test allocation 10283 requested 2 logical CPUs
+and 4096 MiB; its project-filtered agent and a real Docker container were
+verified in the same cgroup with CPU set `8,20` and `memory.max=4294967296`.
+The test agent used a synthetic repository filter, executed no production
+workflow, and its short-lived allocation ended. A real project-scoped allocation subsequently completed WCMC lab-board
+pipeline 6 successfully. The generic worker was paused for new assignments,
+its existing Agar workload charged to Agar, and the idle legacy allocation
+stopped only after CI reported zero active workflows and Docker reported
+zero running containers. No active build was canceled.
+
+Disabling project CI stops and synchronizes its submission service. It does
+not cancel running allocations or automatically restore the generic pool.
+Rollback requires explicitly draining project allocations before removing
+the generic service start guard. Dispatcher locks and uncertainty markers
+live on the controller at `/var/lib/woodpecker-project-ci`, separate from
+shared job output. Cgroups provide resource accounting for these trusted CI
+repositories; they are not an adversarial multi-tenant isolation boundary.
+
+The initial PR gates failed at checkout because the `metabolomics-us` read
+credential returned HTTP 401 in both runtime and the authoritative vault.
+A replacement read credential was subsequently validated against repository
+contents on GitHub (HTTP 200 for network and fiehnlab-slurm-cluster), installed
+in the protected runtime files, and encrypted into both Ansible vaults. The
+vault update was round-trip verified to change only that owner's credential.
+Required CI gates must still pass; authentication repair is not a gate bypass.

@@ -1,0 +1,169 @@
+---
+- name: Refuse direct head execution alongside project CI
+  ansible.builtin.assert:
+    that:
+      - not woodpecker_local_agent
+      - woodpecker_project_ci_max_projects | int > 0
+
+- name: Resolve the active head-native Slurm client
+  ansible.builtin.include_tasks: "{{ role_path }}/../../playbooks/_resolve-slurm-client.yml"
+  when: not woodpecker_project_ci_slurm_bin
+
+- name: Check existing dispatcher credentials and worker configuration
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  loop:
+    - "{{ woodpecker_project_ci_dispatch_env }}"
+    - "{{ woodpecker_project_ci_cluster_file }}"
+  register: woodpecker_project_prerequisites
+
+- name: Require existing credentials without rewriting them
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.isreg
+    quiet: true
+    fail_msg: Existing Slurm CI credentials and worker configuration must be provisioned first
+  loop: "{{ woodpecker_project_prerequisites.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Inspect the existing project configuration before changing state paths
+  ansible.builtin.stat:
+    path: /etc/woodpecker/project-ci.json
+  register: woodpecker_previous_project_config
+
+- name: Read the non-secret project scheduler configuration
+  ansible.builtin.slurp:
+    src: /etc/woodpecker/project-ci.json
+  register: woodpecker_previous_project_settings
+  when: woodpecker_previous_project_config.stat.exists
+
+- name: Preserve the previous controller state path
+  ansible.builtin.set_fact:
+    woodpecker_previous_project_state: "{{ (woodpecker_previous_project_settings.content | b64decode | from_json).state_dir }}"
+  when: woodpecker_previous_project_config.stat.exists
+
+- name: Safely migrate controller state without losing uncertainty records
+  ansible.builtin.include_tasks: migrate-project-state.yml
+  when:
+    - woodpecker_previous_project_config.stat.exists
+    - woodpecker_previous_project_state != woodpecker_project_ci_state
+
+- name: Project CI directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /usr/local/libexec, owner: root, mode: "0755"}
+    - {path: /etc/woodpecker, owner: root, mode: "0755"}
+    - {path: "{{ woodpecker_project_ci_runner }}", owner: root, mode: "0755"}
+    - {path: "{{ woodpecker_project_ci_state }}", owner: "{{ woodpecker_project_ci_user }}", mode: "0700"}
+    - {path: "{{ woodpecker_project_ci_logs }}", owner: "{{ woodpecker_project_ci_user }}", mode: "0750"}
+
+- name: Install project dispatcher
+  ansible.builtin.copy:
+    src: project-ci/wpci-project-dispatch
+    dest: /usr/local/libexec/wpci-project-dispatch
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install project-scoped Docker launcher on shared storage
+  ansible.builtin.copy:
+    src: project-ci/wpci-docker-agent
+    dest: "{{ woodpecker_project_ci_runner }}/wpci-docker-agent"
+    owner: root
+    group: root
+    mode: "0755"
+
+# The live local-backend fallback launcher already requires this helper.
+# Restore the upstream component if missing; do not overwrite local updates.
+- name: Restore the required shared agent hang watchdog if missing
+  ansible.builtin.copy:
+    src: project-ci/wpci-hang-watch
+    dest: "{{ woodpecker_project_ci_cluster_file | dirname | dirname }}/bin/wpci-hang-watch"
+    owner: "{{ woodpecker_project_ci_user }}"
+    group: "{{ woodpecker_project_ci_user }}"
+    mode: "0755"
+    force: false
+
+- name: Project CPU and memory policy
+  ansible.builtin.template:
+    src: project-ci.json.j2
+    validate: /usr/local/libexec/wpci-project-dispatch --validate-config %s
+    dest: /etc/woodpecker/project-ci.json
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Project dispatcher service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [wpci-project-dispatch.service, wpci-project-dispatch.timer]
+
+- name: Inspect the legacy generic worker timer
+  ansible.builtin.stat:
+    path: /etc/systemd/system/wpci-docker-pool.timer
+  register: woodpecker_project_legacy_timer
+
+- name: Stop replenishing generic Docker workers without cancelling their jobs
+  ansible.builtin.systemd:
+    name: wpci-docker-pool.timer
+    enabled: false
+    state: stopped
+  when: woodpecker_project_legacy_timer.stat.exists
+
+- name: Legacy dispatcher start guard directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/wpci-docker-pool.service.d
+    state: directory
+    mode: "0755"
+  when: woodpecker_project_legacy_timer.stat.exists
+
+- name: Block future manual or automatic generic submissions
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/wpci-docker-pool.service.d/90-project-ci.conf
+    content: |
+      [Service]
+      ExecCondition=/usr/bin/false
+    mode: "0644"
+  when: woodpecker_project_legacy_timer.stat.exists
+
+- name: Load the legacy dispatcher start guard before waiting for quiescence
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Wait for an already-triggered generic supervisor to finish submitting
+  ansible.builtin.systemd:
+    name: wpci-docker-pool.service
+  register: woodpecker_legacy_dispatch_state
+  changed_when: false
+  check_mode: false
+  until: (woodpecker_legacy_dispatch_state.status.ActiveState | default('unknown')) in ['inactive', 'failed']
+  retries: 30
+  delay: 5
+  when: woodpecker_project_legacy_timer.stat.exists
+
+- name: Remove the project dispatcher disabled guard when explicitly enabled
+  ansible.builtin.file:
+    path: "/etc/systemd/system/wpci-project-dispatch.service.d/{{ item }}"
+    state: absent
+  loop: [90-disabled.conf, 90-state-migration.conf]
+
+- name: Enable project-scoped scheduling after existing generic workers finish
+  ansible.builtin.systemd:
+    name: wpci-project-dispatch.timer
+    enabled: true
+    state: started
+    daemon_reload: true

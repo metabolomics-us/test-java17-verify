@@ -1,0 +1,44 @@
+---
+- name: Inspect installed project dispatcher timer
+  ansible.builtin.stat:
+    path: /etc/systemd/system/wpci-project-dispatch.timer
+  register: woodpecker_disable_project_timer
+
+- name: Disable future project submissions
+  ansible.builtin.systemd:
+    name: wpci-project-dispatch.timer
+    enabled: false
+    state: stopped
+  when: woodpecker_disable_project_timer.stat.exists
+
+- name: Disabled project dispatcher guard directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/wpci-project-dispatch.service.d
+    state: directory
+    mode: "0755"
+  when: woodpecker_disable_project_timer.stat.exists
+
+- name: Prevent manual submissions while project scheduling is disabled
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/wpci-project-dispatch.service.d/90-disabled.conf
+    content: |
+      [Service]
+      ExecCondition=/usr/bin/false
+    mode: "0644"
+  when: woodpecker_disable_project_timer.stat.exists
+
+- name: Load disabled project scheduling policy
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: woodpecker_disable_project_timer.stat.exists
+
+- name: Wait for an in-flight project submission pass to finish
+  ansible.builtin.systemd:
+    name: wpci-project-dispatch.service
+  register: woodpecker_disable_project_state
+  changed_when: false
+  check_mode: false
+  until: (woodpecker_disable_project_state.status.ActiveState | default('unknown')) in ['inactive', 'failed']
+  retries: 30
+  delay: 5
+  when: woodpecker_disable_project_timer.stat.exists
