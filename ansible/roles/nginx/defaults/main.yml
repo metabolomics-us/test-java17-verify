@@ -43,6 +43,7 @@ nginx_hive_remote_write_token: "{{ vault_hive_remote_write_token | default('') }
 nginx_prereq_certs:
   - insight.metabolomics.us
   - lcb.mcp.metabolomics.us
+  - cts-lite.mcp.metabolomics.us
 
 # conf.d files this role RENDERS from templates/ (not shipped from files/conf.d).
 # Listed so the purge planner treats them as managed.

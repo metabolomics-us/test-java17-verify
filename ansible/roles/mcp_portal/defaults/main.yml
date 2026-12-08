@@ -26,6 +26,7 @@ mcp_portal_probes:
   - { id: flasheic, url: "http://127.0.0.1:8181/healthz" }
   - { id: masswiki, url: "https://masswiki.mcp.metabolomics.us/healthz" }
   - { id: denoise, url: "https://denoise.mcp.metabolomics.us/healthz" }
+  - { id: cts-lite, url: "https://cts-lite.mcp.metabolomics.us/healthz" }
 
 # ---- Cognito login for the portal pages (not for the MCP endpoints) ----
 # oauth2-proxy on loopback; conf.d/mcp.conf gates ONLY the static portal

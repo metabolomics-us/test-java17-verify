@@ -52,8 +52,8 @@ certbot_account_email: berlinguyinca@gmail.com
 # DNS-01 certificates this role issues when missing. DNS-01 because nginx
 # already holds :80, and an unprivileged certbot could not bind it anyway.
 # The IAM user behind the Route53 key can only touch the
-# _acme-challenge.{flasheic,flasheic-onprem,mcp,ci,denoise,insight} TXT records, so a name outside
-# those fails; widen that policy first.
+# _acme-challenge.{artifacts,ci,cts-lite.mcp,denoise,flasheic,flasheic-onprem,insight,mcp,s3} TXT
+# records, so a name outside those fails; widen that policy first.
 certbot_dns_certs:
   - name: flasheic-onprem.metabolomics.us
     domains: [flasheic.metabolomics.us, flasheic-onprem.metabolomics.us]
@@ -66,6 +66,10 @@ certbot_dns_certs:
   # docs/runbooks/insight-service.md.
   - name: insight.metabolomics.us
     domains: [insight.metabolomics.us]
+  # CTS-Lite MCP, the portal's <id>.mcp.metabolomics.us vhost for the
+  # cts-lite service (proxied to its public ALB; see cts-lite-mcp.conf).
+  - name: cts-lite.mcp.metabolomics.us
+    domains: [cts-lite.mcp.metabolomics.us]
 
 # HTTP-01 (webroot) certificates this role issues when missing. For names the
 # Route53 key cannot touch (its policy only covers the _acme-challenge names
