@@ -15,5 +15,7 @@
   'state_dir': woodpecker_project_ci_state,
   'log_dir': woodpecker_project_ci_logs,
   'slurm_bin': woodpecker_project_ci_slurm_bin if woodpecker_project_ci_slurm_bin else slurm_spack_prefix ~ '/bin',
-  'slurm_conf': woodpecker_project_ci_slurm_conf
+  'slurm_conf': woodpecker_project_ci_slurm_conf,
+  'bootstrap_archive': woodpecker_project_ci_bootstrap_archive if woodpecker_project_ci_bootstrap_stat.stat.exists else '',
+  'bootstrap_sha256': woodpecker_project_ci_bootstrap_sha256 | default('')
 } | to_nice_json }}

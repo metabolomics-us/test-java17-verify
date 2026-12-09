@@ -323,3 +323,9 @@ woodpecker_project_ci_slurm_conf: /etc/slurm/slurm.conf
 woodpecker_project_ci_partition: compute
 woodpecker_project_ci_reservation: whiteale-ci-share
 woodpecker_project_ci_walltime: "04:00:00"
+
+# Immutable public bootstrap images, exported once from the controller cache.
+woodpecker_project_ci_bootstrap_dir: /mnt/beegfs/opt/woodpecker-ci/docker-images
+woodpecker_project_ci_bootstrap_images:
+  - busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+  - docker.io/woodpeckerci/plugin-git:2.11.0@sha256:9802cb7852dcf31f9c5c1d1ddeadfb9002d4fae85751f7b6a792eedb267bcc59

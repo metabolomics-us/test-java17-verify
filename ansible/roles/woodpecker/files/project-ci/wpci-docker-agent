@@ -7,6 +7,8 @@ both would place build processes outside the allocation. A real container
 must prove cgroup containment before this agent registers with CI.
 """
 import json
+import hashlib
+import stat
 import os
 from pathlib import Path
 import re
@@ -17,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Mapping, Optional, Tuple
 
 
 def read_env(path):
@@ -93,6 +96,33 @@ def agent_environment(base, secrets, name, socket, project=None):
     return env
 
 
+def bootstrap_spec(base: Mapping[str, str]) -> Optional[Tuple[str, str]]:
+    archive = base.get('WPCI_DOCKER_BOOTSTRAP_ARCHIVE', '')
+    checksum = base.get('WPCI_DOCKER_BOOTSTRAP_SHA256', '')
+    if not archive and not checksum:
+        return None
+    if not Path(archive).is_absolute() or not re.fullmatch(r'[0-9a-f]{64}', checksum):
+        raise ValueError('bootstrap images require an absolute archive path and SHA256')
+    return archive, checksum
+
+
+def preload_images(docker: list[str], environment: Mapping[str, str], archive: str, checksum: str) -> None:
+    # Open once, reject symlinks and worker-writable data, then hash and load
+    # that same descriptor so a path replacement cannot change checked bytes.
+    with os.fdopen(os.open(archive, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError('bootstrap archive must be a root-owned, non-writable regular file')
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+        if digest.hexdigest() != checksum:
+            raise ValueError('bootstrap archive checksum mismatch')
+        stream.seek(0)
+        subprocess.run(docker + ['image', 'load'], stdin=stream, env=environment,
+                       check=True, capture_output=True, timeout=120)
+
+
 def daemon_environment(base, runtime):
     env = {k: v for k, v in base.items() if k in ('PATH', 'HOME', 'LANG')}
     env.update(XDG_RUNTIME_DIR=str(runtime), DOCKER_HOST='unix://' + str(runtime / 'docker.sock'),
@@ -137,6 +167,7 @@ def main():
     if os.access('/var/run/docker.sock', os.W_OK):
         raise ValueError('job user must not have access to the host Docker socket')
     cfg = read_env(os.environ['WPCI_CLUSTER_FILE'])
+    bootstrap = bootstrap_spec(os.environ)
     group = allocation_group(Path('/proc/self/cgroup').read_text())
     check_limits(Path('/sys/fs/cgroup' + group), int(os.environ['SLURM_CPUS_PER_TASK']),
                  int(os.environ['SLURM_MEM_PER_NODE']))
@@ -179,6 +210,8 @@ def main():
                     raise ValueError('expected rootless Docker with inherited Slurm cgroups, without systemd delegation')
                 break
             time.sleep(1)
+        if bootstrap is not None:
+            preload_images(docker, daemon_env, *bootstrap)
         rootless_pid = int((runtime / 'rootlesskit' / 'child_pid').read_text())
         remap_socket(rootless_pid, runtime / 'docker.sock', daemon_env)
         # RootlessKit does not create a PID namespace unless --pidns is set.

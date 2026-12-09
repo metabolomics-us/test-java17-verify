@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Verify Docker save metadata against pinned registry and configuration digests."""
+import hashlib
+import json
+import os
+import stat
+from pathlib import Path
+import re
+import sys
+import tarfile
+from typing import Mapping
+
+DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
+
+
+def normalize_tag(value: str) -> str:
+    return value.removeprefix('docker.io/').removeprefix('library/')
+
+
+def verify_archive(path: Path, expected: Mapping[str, str]) -> None:
+    with tarfile.open(path, 'r:') as archive:
+        files = [m.name for m in archive.getmembers() if m.isfile()]
+        if len(files) != len(set(files)):
+            raise ValueError('duplicate archive members')
+
+        def read(name: str) -> bytes:
+            if name.startswith('/') or '..' in Path(name).parts:
+                raise ValueError('invalid archive member path')
+            matches = [member for member in archive.getmembers() if member.name == name]
+            if len(matches) != 1:
+                raise ValueError('ambiguous image metadata member')
+            member = matches[0]
+            if not member.isfile() or not 0 < member.size <= 1024 * 1024:
+                raise ValueError('invalid image metadata member')
+            with archive.extractfile(member) as stream:
+                return stream.read()
+
+        def read_blob(digest: str) -> dict:
+            if not DIGEST.fullmatch(digest):
+                raise ValueError('invalid content digest')
+            content = read('blobs/sha256/' + digest[7:])
+            if 'sha256:' + hashlib.sha256(content).hexdigest() != digest:
+                raise ValueError('image bytes differ from pinned digest')
+            return json.loads(content)
+
+        def pinned_configs(digest: str, depth: int = 0) -> set[str]:
+            if depth > 8:
+                raise ValueError('excessively nested image indexes')
+            manifest = read_blob(digest)
+            if 'manifests' in manifest:
+                result = set()
+                for descriptor in manifest['manifests']:
+                    platform = descriptor.get('platform', {})
+                    if platform.get('os') == 'linux' and platform.get('architecture') == 'amd64':
+                        result.update(pinned_configs(descriptor['digest'], depth + 1))
+                if not result:
+                    raise ValueError('pinned image has no Linux amd64 configuration')
+                return result
+            config_digest = manifest['config']['digest']
+            config = read_blob(config_digest)
+            if config.get('os') != 'linux' or config.get('architecture') != 'amd64':
+                raise ValueError('image configuration is not Linux amd64')
+            return {config_digest}
+
+        configurations = {}
+        index = json.loads(read('index.json'))
+        observed = set()
+        for descriptor in index['manifests']:
+            tag = normalize_tag(descriptor['annotations']['io.containerd.image.name'])
+            if tag not in expected or tag in observed:
+                raise ValueError('unexpected or duplicate image alias')
+            digest = descriptor['digest']
+            if digest != expected[tag] or not DIGEST.fullmatch(digest):
+                raise ValueError('saved registry digest differs from pin')
+            configurations[tag] = pinned_configs(digest)
+            observed.add(tag)
+        if observed != set(expected):
+            raise ValueError('missing pinned image alias')
+        observed = set()
+        for image in json.loads(read('manifest.json')):
+            digest = 'sha256:' + hashlib.sha256(read(image['Config'])).hexdigest()
+            for value in image['RepoTags']:
+                tag = normalize_tag(value)
+                if tag not in expected or tag in observed or digest not in configurations[tag]:
+                    raise ValueError('saved configuration differs from pinned image')
+                observed.add(tag)
+        if observed != set(expected):
+            raise ValueError('missing legacy image alias')
+
+
+def expected_images(references: list[str]) -> dict[str, str]:
+    if not references:
+        raise ValueError('expected pinned image references')
+    expected = {}
+    for reference in references:
+        tag, digest = reference.rsplit('@', 1)
+        tag = normalize_tag(tag)
+        if tag in expected or not DIGEST.fullmatch(digest):
+            raise ValueError('invalid pinned image identity')
+        expected[tag] = digest
+    return expected
+
+
+def archive_checksum(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def receipt_for_archive(path: Path, pairs: list[str]) -> dict:
+    verify_archive(path, expected_images(pairs))
+    return {'images': pairs, 'sha256': archive_checksum(path)}
+
+
+def verify_receipt(path: Path, receipt: dict, references: list[str]) -> None:
+    if not isinstance(receipt, dict) or set(receipt) != {'images', 'sha256'}:
+        raise ValueError('invalid cache verification receipt')
+    pairs = receipt['images']
+    if not isinstance(pairs, list) or pairs != references:
+        raise ValueError('cache receipt belongs to different image pins')
+    expected = expected_images(pairs)
+    if not isinstance(receipt['sha256'], str) or not re.fullmatch(r'[0-9a-f]{64}', receipt['sha256']):
+        raise ValueError('invalid cache receipt checksum')
+    if archive_checksum(path) != receipt['sha256']:
+        raise ValueError('archive changed since verification')
+    verify_archive(path, expected)
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    mode = args.pop(0) if args and args[0] in ('--record', '--reuse') else '--verify'
+    if len(args) < (3 if mode == '--reuse' else 2):
+        raise ValueError('missing image verification arguments')
+    path = Path(args[0])
+    if mode == '--reuse':
+        with os.fdopen(os.open(args[1], os.O_RDONLY | os.O_NOFOLLOW), 'r') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_size > 1024 * 1024:
+                raise ValueError('untrusted cache verification receipt')
+            receipt = json.load(stream)
+        verify_receipt(path, receipt, args[2:])
+        print('Verified cached bootstrap images and checksum')
+    elif mode == '--record':
+        print(json.dumps(receipt_for_archive(path, args[1:])))
+    else:
+        verify_archive(path, expected_images(args[1:]))
+        print('Verified pinned bootstrap image identities')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as error:
+        print('Image archive verification failed: ' + type(error).__name__, file=sys.stderr)
+        sys.exit(1)

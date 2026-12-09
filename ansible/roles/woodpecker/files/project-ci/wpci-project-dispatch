@@ -197,13 +197,21 @@ def submission(project: str, budget: Resources, config_path: Path, config: dict)
     walltime = config['walltime']
     if not re.fullmatch(r'[0-9]{2}:[0-5][0-9]:[0-5][0-9]', walltime):
         raise ValueError('walltime must be HH:MM:SS')
+    export = '--export=ALL,WPCI_CLUSTER_FILE=' + config['cluster_file'] + ',WPCI_DOCKER_PROJECT=' + project
+    archive, checksum = config.get('bootstrap_archive', ''), config.get('bootstrap_sha256', '')
+    if archive or checksum:
+        if (not isinstance(archive, str) or not Path(archive).is_absolute()
+                or any(c in archive for c in ',\n\r')
+                or not isinstance(checksum, str) or not re.fullmatch(r'[0-9a-f]{64}', checksum)):
+            raise ValueError('invalid bootstrap archive settings')
+        export += ',WPCI_DOCKER_BOOTSTRAP_ARCHIVE=' + archive + ',WPCI_DOCKER_BOOTSTRAP_SHA256=' + checksum
     return ['sbatch', '--parsable', '--job-name=' + config['job_name'],
             '--partition=' + config['partition'], '--reservation=' + config['reservation'],
             '--nodes=1', '--ntasks=1', '--cpus-per-task=' + str(budget.cpus),
             '--mem=' + str(budget.memory_mib) + 'M', '--time=' + walltime,
             '--no-requeue', '--signal=B:TERM@180', '--comment=wpci-project:' + project.lower(),
             '--output=' + str(Path(config['log_dir']) / 'project-agent-%j.out'),
-            '--export=ALL,WPCI_CLUSTER_FILE=' + config['cluster_file'] + ',WPCI_DOCKER_PROJECT=' + project,
+            export,
             config['launcher']]
 
 

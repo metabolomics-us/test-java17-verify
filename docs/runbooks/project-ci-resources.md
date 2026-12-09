@@ -83,3 +83,18 @@ contents on GitHub (HTTP 200 for network and fiehnlab-slurm-cluster), installed
 in the protected runtime files, and encrypted into both Ansible vaults. The
 vault update was round-trip verified to change only that owner's credential.
 Required CI gates must still pass; authentication repair is not a gate bypass.
+
+## Bootstrap image cache
+
+Workers verify and load a root-owned SHA256-checked archive before starting the
+containment probe. The archive contains the pinned public BusyBox probe and
+Git clone plugin images. It is exported once from the controller's existing
+Docker image cache; a cold controller must first have those exact pinned images
+available. No build runs on the controller. Each worker still has its own
+rootless daemon and Slurm cgroup. The archive never contains CI credentials.
+This avoids repeated Docker Hub bootstrap pulls and HTTP 429 startup failures.
+Archive checks fail closed, and ordinary workflow images retain normal pulling
+behavior. Export is serialized and atomic; changed pins create a new archive.
+A root-owned verification receipt binds the original archive checksum to its
+pinned images. Reuse checks that receipt before publishing the checksum;
+receiptless archives are fully verified before adoption.

@@ -94,6 +94,9 @@
     mode: "0755"
     force: false
 
+- name: Prepare immutable local bootstrap images
+  ansible.builtin.include_tasks: project-bootstrap-images.yml
+
 - name: Project CPU and memory policy
   ansible.builtin.template:
     src: project-ci.json.j2

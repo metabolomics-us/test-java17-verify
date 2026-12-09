@@ -118,6 +118,28 @@ class ProjectResourcesTests(unittest.TestCase):
         queue = {'pending': [self.task('org/repo')], 'running': [self.task('org/repo')]}
         self.assertEqual(self.dispatch.plan_projects(self.dispatch.parse_policy(self.policy), queue, {}), [])
 
+    def test_bootstrap_archive_requires_an_absolute_path_and_checksum(self):
+        self.assertIsNone(self.agent.bootstrap_spec({}))
+        good = {'WPCI_DOCKER_BOOTSTRAP_ARCHIVE': '/shared/bootstrap.tar',
+                'WPCI_DOCKER_BOOTSTRAP_SHA256': 'a' * 64}
+        self.assertEqual(self.agent.bootstrap_spec(good), ('/shared/bootstrap.tar', 'a' * 64))
+        for data in [{'WPCI_DOCKER_BOOTSTRAP_ARCHIVE': '/shared/bootstrap.tar'},
+                     dict(good, WPCI_DOCKER_BOOTSTRAP_ARCHIVE='relative.tar'),
+                     dict(good, WPCI_DOCKER_BOOTSTRAP_SHA256='invalid')]:
+            with self.assertRaises(ValueError):
+                self.agent.bootstrap_spec(data)
+
+    def test_bootstrap_archive_rejects_worker_owned_files_before_docker(self):
+        import os, tempfile
+        from pathlib import Path
+        if os.getuid() == 0:
+            self.skipTest('This boundary test requires an unprivileged process')
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / 'untrusted.tar'
+            archive.write_bytes(b'not an image archive')
+            with self.assertRaises(ValueError):
+                self.agent.preload_images(['docker'], {}, str(archive), 'a' * 64)
+
     def test_project_agent_matches_only_its_project_and_exits_after_workflow(self):
         env = self.agent.agent_environment({'PATH': '/bin'},
                 {'WOODPECKER_SERVER': 'ci.example:443', 'WOODPECKER_AGENT_SECRET': 'unused-test-value'},
@@ -167,6 +189,15 @@ class ProjectConfigurationIntegrationTests(unittest.TestCase):
         self.assertIn('--no-requeue', command)
         self.assertIn('--export=ALL,WPCI_CLUSTER_FILE=/shared/cluster.env,WPCI_DOCKER_PROJECT=owner/repository', command)
         self.assertEqual(command[-1], '/shared/agent')
+        config.update(bootstrap_archive='/shared/bootstrap.tar', bootstrap_sha256='a' * 64)
+        command = dispatch.submission('owner/repository', dispatch.Resources(8, 16384), Path('/policy.json'), config)
+        export = next(arg for arg in command if arg.startswith('--export='))
+        self.assertIn(',WPCI_DOCKER_BOOTSTRAP_ARCHIVE=/shared/bootstrap.tar', export)
+        self.assertIn(',WPCI_DOCKER_BOOTSTRAP_SHA256=' + 'a' * 64, export)
+        config['bootstrap_sha256'] = 'invalid'
+        with self.assertRaises(ValueError):
+            dispatch.submission('owner/repository', dispatch.Resources(8, 16384), Path('/policy.json'), config)
+
 
 
 if __name__ == '__main__':

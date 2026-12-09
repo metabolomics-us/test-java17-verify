@@ -1,0 +1,108 @@
+---
+- name: Root-owned public image cache directory
+  ansible.builtin.file:
+    path: "{{ woodpecker_project_ci_bootstrap_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Name the immutable archive from its pinned image references
+  ansible.builtin.set_fact:
+    woodpecker_project_ci_bootstrap_archive: >-
+      {{ woodpecker_project_ci_bootstrap_dir }}/{{ woodpecker_project_ci_bootstrap_images |
+      join(' ') | hash('sha256') }}.tar
+
+- name: Install the pinned archive verifier
+  ansible.builtin.copy:
+    src: project-ci/wpci-verify-image-archive
+    dest: /usr/local/libexec/wpci-verify-image-archive
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Export pinned images already present on the controller
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 077
+    cache_archive={{ woodpecker_project_ci_bootstrap_archive | quote }}
+    exec 9>{{ (woodpecker_project_ci_bootstrap_dir ~ '/bootstrap.lock') | quote }}
+    flock 9
+    if [ -f "$cache_archive" ] && [ -f "$cache_archive.receipt" ]; then
+      /usr/local/libexec/wpci-verify-image-archive --reuse "$cache_archive" "$cache_archive.receipt" \
+        {{ woodpecker_project_ci_bootstrap_images | map('quote') | join(' ') }}
+      printf '%s\n' cached
+      exit 0
+    fi
+    cache_expected=()
+    {% for image in woodpecker_project_ci_bootstrap_images %}
+    cache_pinned_id=$(docker --host=unix:///var/run/docker.sock image inspect \
+      {{ image | quote }} --format '{% raw %}{{.Id}}{% endraw %}')
+    cache_tag_id=$(docker --host=unix:///var/run/docker.sock image inspect \
+      {{ image.split('@')[0] | quote }} --format '{% raw %}{{.Id}}{% endraw %}')
+    [[ "$cache_pinned_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+    test "$cache_pinned_id" = "$cache_tag_id"
+    cache_expected+=({{ image | quote }})
+    {% endfor %}
+    cache_tmp=$(mktemp {{ (woodpecker_project_ci_bootstrap_dir ~ '/.bootstrap.XXXXXX') | quote }})
+    cache_receipt_tmp=$(mktemp {{ (woodpecker_project_ci_bootstrap_dir ~ '/.receipt.XXXXXX') | quote }})
+    trap 'rm -f "$cache_tmp" "$cache_receipt_tmp"' EXIT
+    cache_input="$cache_archive"
+    if [ ! -f "$cache_archive" ]; then
+      cache_input="$cache_tmp"
+    docker --host=unix:///var/run/docker.sock image save --output "$cache_tmp" \
+      {{ woodpecker_project_ci_bootstrap_images |
+      map('regex_replace', '@.*$', '') | map('quote') | join(' ') }}
+    fi
+    /usr/local/libexec/wpci-verify-image-archive --record "$cache_input" "${cache_expected[@]}" > "$cache_receipt_tmp"
+    chmod 0644 "$cache_receipt_tmp"
+    if [ "$cache_input" = "$cache_tmp" ]; then
+      chmod 0644 "$cache_tmp"
+      mv "$cache_tmp" "$cache_archive"
+    fi
+    mv "$cache_receipt_tmp" "$cache_archive.receipt"
+    printf '%s\n' created
+  args:
+    executable: /bin/bash
+  register: woodpecker_project_ci_bootstrap_export
+  changed_when: "'created' in (woodpecker_project_ci_bootstrap_export.stdout_lines | default([]))"
+
+- name: Measure the archive that workers will verify before loading
+  ansible.builtin.stat:
+    path: "{{ woodpecker_project_ci_bootstrap_archive }}"
+    checksum_algorithm: sha256
+  register: woodpecker_project_ci_bootstrap_stat
+
+- name: Require the export to exist after an actual deployment
+  ansible.builtin.assert:
+    that:
+      - woodpecker_project_ci_bootstrap_stat.stat.exists
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Require a protected readable bootstrap archive
+  ansible.builtin.assert:
+    that:
+      - woodpecker_project_ci_bootstrap_stat.stat.isreg
+      - woodpecker_project_ci_bootstrap_stat.stat.uid == 0
+      - woodpecker_project_ci_bootstrap_stat.stat.mode == '0644'
+    quiet: true
+  when: woodpecker_project_ci_bootstrap_stat.stat.exists
+
+- name: Read the verified public cache receipt
+  ansible.builtin.slurp:
+    src: "{{ woodpecker_project_ci_bootstrap_archive }}.receipt"
+  register: woodpecker_project_ci_bootstrap_receipt
+  when: woodpecker_project_ci_bootstrap_stat.stat.exists
+
+- name: Keep the verified checksum rather than trusting changed cache bytes
+  ansible.builtin.set_fact:
+    woodpecker_project_ci_bootstrap_sha256: "{{ (woodpecker_project_ci_bootstrap_receipt.content | b64decode | from_json).sha256 }}"
+  when: woodpecker_project_ci_bootstrap_stat.stat.exists
+
+- name: Require the published archive to match its verification receipt
+  ansible.builtin.assert:
+    that:
+      - woodpecker_project_ci_bootstrap_stat.stat.checksum == woodpecker_project_ci_bootstrap_sha256
+    quiet: true
+  when: woodpecker_project_ci_bootstrap_stat.stat.exists
