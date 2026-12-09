@@ -30,6 +30,7 @@ progress report on stderr shows only lengths and hash prefixes.
 """
 import base64
 import glob
+import os
 import hashlib
 import json
 import re
@@ -72,6 +73,21 @@ def _json_path(*keys):
                 return None
             node = node[k]
         return node if isinstance(node, str) else None
+    return get
+
+
+def _json_string(key):
+    """KEY=<json string>, as roles/monitoring now writes with | to_json.
+    Files written before that template change hold the bare value."""
+    def get(b):
+        raw = _line(key)(b)
+        if not raw:
+            return None
+        try:
+            v = json.loads(raw)
+        except ValueError:
+            return raw
+        return v if isinstance(v, str) else raw
     return get
 
 
@@ -136,6 +152,37 @@ SOURCES = [
     # so `key = value` lines, same as the env files above.
     ("vault_certbot_aws_access_key_id",     "/var/lib/certbot/.aws/credentials", _line("aws_access_key_id")),
     ("vault_certbot_aws_secret_access_key", "/var/lib/certbot/.aws/credentials", _line("aws_secret_access_key")),
+    # Added 2026-12-09: group_vars/head.yml now reads the Woodpecker server and
+    # CI-proxy secrets from vault_woodpecker_* names. Same files as the
+    # unprefixed woodpecker_* entries above; both name sets stay in the vault
+    # until the unprefixed ones are retired.
+    ("vault_woodpecker_github_client",     "/etc/woodpecker/server.env",      _line("WOODPECKER_GITHUB_CLIENT")),
+    ("vault_woodpecker_github_secret",     "/etc/woodpecker/server.env",      _line("WOODPECKER_GITHUB_SECRET")),
+    ("vault_woodpecker_agent_secret",      "/etc/woodpecker/server.env",      _line("WOODPECKER_AGENT_SECRET")),
+    ("vault_woodpecker_grpc_secret",       "/etc/woodpecker/server.env",      _line("WOODPECKER_GRPC_SECRET")),
+    ("vault_woodpecker_database_dsn",      "/etc/woodpecker/server.env",      _line("WOODPECKER_DATABASE_DATASOURCE")),
+    ("vault_woodpecker_oidc_client_id",    "/etc/oauth2-proxy/ci.env",        _line("OAUTH2_PROXY_CLIENT_ID")),
+    ("vault_woodpecker_oidc_client_secret", "/etc/oauth2-proxy/ci.env",       _line("OAUTH2_PROXY_CLIENT_SECRET")),
+    ("vault_woodpecker_oauth2_cookie_secret", "/etc/oauth2-proxy/ci.env",     _line("OAUTH2_PROXY_COOKIE_SECRET")),
+    # MCP servers on whiteale (masswiki_deploy, mcp_portal, gcbinbase_deploy,
+    # minix_deploy). The two venus DB passwords are absent until the first
+    # converge of those roles writes their env files.
+    ("vault_masswiki_db_password",         "/etc/masswiki-mcp/env",           _line("MASSWIKI_DB_PASSWORD")),
+    ("vault_mcp_portal_oauth2_cookie_secret", "/etc/oauth2-proxy/mcp-portal.env", _line("OAUTH2_PROXY_COOKIE_SECRET")),
+    ("vault_gcbinbase_db_password",        "/etc/gcbinbase-mcp/env",          _line("GCBINBASE_DB_PASSWORD")),
+    ("vault_minix_db_password",            "/etc/minix-mcp/env",              _line("MINIX_DB_PASSWORD")),
+    # Added 2026-12-09: the values that live OUTSIDE vault.yml, under the same
+    # vault password. The two BMC passwords belong in group_vars/all/vault_bmc.yml
+    # (roles/bmc writes /etc/fiehnlab/bmc-admin); the SNMP community and the
+    # MikroTik monitor password are inline !vault values in group_vars/all/main.yml.
+    # They print with the rest; move them to their files by hand.
+    # roles/bmc writes these single-quoted; main() strips the quotes from every
+    # value, so the recovered password is the bare 16 characters. The len= in
+    # the report is the JSON-quoted length (16 + 2).
+    ("vault_bmc_admin_password",           "/etc/fiehnlab/bmc-admin",         _line("IPMI_ADMIN_PASSWORD")),
+    ("vault_bmc_compute_password",         "/etc/fiehnlab/bmc-admin",         _line("IPMI_PASSWORD")),
+    ("vault_snmp_community",               "/opt/snmp_exporter/snmp.yml",     _quoted(rb"(?m)^\s*community:\s*(\S+)\s*$")),
+    ("vault_mikrotik_monitor_password",    "/etc/mikrotik-inventory.env",     _json_string("ROUTER_PASS")),
 ]
 
 
@@ -153,17 +200,23 @@ def read(path):
 
 
 # Optional individually, but the role asserts that at least one of them is
-# set, so the script does too.
+# set, so the script does too -- when the Slurm dispatcher is deployed. With
+# woodpecker_dispatcher: false (group_vars/head.yml) neither the dispatcher's
+# API token nor the clone credentials exist on the host, and the vault does not
+# need them. The dispatcher's dispatch.env is the marker.
 CLONE_CREDENTIALS = ("woodpecker_forge_tokens", "woodpecker_forge_token")
+DISPATCHER_ONLY = ("woodpecker_api_token",) + CLONE_CREDENTIALS
+DISPATCHER_MARKER = "/etc/woodpecker/dispatch.env"
 
 
 def main():
     out, missing = {}, []
+    dispatcher = os.path.exists(DISPATCHER_MARKER)
     for var, path, extract in SOURCES:
         blob, where = read(path)
         value = extract(blob) if blob else None
         if not value:
-            if var in CLONE_CREDENTIALS:
+            if var in CLONE_CREDENTIALS or (var in DISPATCHER_ONLY and not dispatcher):
                 print("%-38s absent    %s" % (var, where), file=sys.stderr)
             else:
                 missing.append(var)
@@ -180,7 +233,7 @@ def main():
     for var, value in out.items():
         print("%s: %s" % (var, json.dumps(value)))
 
-    if not any(c in out for c in CLONE_CREDENTIALS):
+    if dispatcher and not any(c in out for c in CLONE_CREDENTIALS):
         missing.append(" or ".join(CLONE_CREDENTIALS))
 
     if missing:

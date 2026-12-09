@@ -16,7 +16,9 @@ gcbinbase_deploy_from: "192.168.5.0/24,169.237.233.0/24"
 # generated (docs/runbooks/mcp-gcbinbase-minix.md): while empty the deploy
 # account gets NO authorized key, so nothing can reach the forced command.
 # Paste the whole "ssh-ed25519 AAAA... comment" line.
-gcbinbase_deploy_ci_pubkey: ""
+gcbinbase_deploy_ci_pubkey: >-
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEF3FCLw7ZwaQQdDEXQkb24PVfLJu2NVmZaqTKFU7mCr
+  woodpecker gcbinbase-mcp deploy (push to main only)
 
 # Database. The server is the venus Postgres 9.1 (binbase). Direct by default;
 # with venus_pg_tunnel_enabled (group_vars/all/main.yml, roles/venus_pg_tunnel)
@@ -31,7 +33,7 @@ gcbinbase_mcp_port: 8083
 gcbinbase_mcp_hostname: gcbinbase.mcp.metabolomics.us
 gcbinbase_mcp_allowed_groups: mcp-gcbinbase,Administrators
 # Chromatography columns the server exposes (comma list).
-gcbinbase_db_columns: rtx5,rtx5recal,binbasebt,volatile
+gcbinbase_db_columns: binbasebt,mdn35,rtx5,rtx5recal,spme,tbs,volatile,volatile2
 
 # Runtime configuration (/etc/gcbinbase-mcp/env). The DB password is vaulted; it is
 # referenced with a default so a converge before the vault entry exists renders

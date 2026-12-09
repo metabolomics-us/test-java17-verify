@@ -86,6 +86,12 @@ certbot_webroot_certs:
     domains: [gcbinbase.mcp.metabolomics.us]
   - name: minix.mcp.metabolomics.us
     domains: [minix.mcp.metabolomics.us]
+  # mona-mcp and specdenoise were issued by hand on 2026-12-09 (webroot); listed
+  # so a rebuilt head issues them before nginx ships their vhosts.
+  - name: mona.mcp.metabolomics.us
+    domains: [mona.mcp.metabolomics.us]
+  - name: specdenoise.metabolomics.us
+    domains: [specdenoise.metabolomics.us]
 
 # Older certificates that were issued with `--standalone` (certbot binding :80,
 # as root). The unprivileged certbot cannot do that, so renewal would fail
@@ -105,4 +111,6 @@ certbot_webroot_lineages:
   - masswiki.mcp.metabolomics.us
   - mcp.metabolomics.us
   - minix.mcp.metabolomics.us
+  - mona.mcp.metabolomics.us
+  - specdenoise.metabolomics.us
   - viking.metabolomics.us

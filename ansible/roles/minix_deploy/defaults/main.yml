@@ -16,7 +16,9 @@ minix_deploy_from: "192.168.5.0/24,169.237.233.0/24"
 # generated (docs/runbooks/mcp-gcbinbase-minix.md): while empty the deploy
 # account gets NO authorized key, so nothing can reach the forced command.
 # Paste the whole "ssh-ed25519 AAAA... comment" line.
-minix_deploy_ci_pubkey: ""
+minix_deploy_ci_pubkey: >-
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGgfsrpYv4isb5ZiSmChKDtgcYYdGd052pNX0LLTAlWG
+  woodpecker minix-mcp deploy (push to main only)
 
 # Database. The server is the venus Postgres 9.1 (minix). Direct by default;
 # with venus_pg_tunnel_enabled (group_vars/all/main.yml, roles/venus_pg_tunnel)
