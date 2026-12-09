@@ -32,12 +32,9 @@ masswiki_mcp_env:
   MASSWIKI_MCP_ALLOWED_HOSTS: masswiki.mcp.metabolomics.us,localhost,127.0.0.1
   MASSWIKI_MCP_ALLOWED_GROUPS: mcp-read,mcp-write,mcp-execute,Administrators,masswiki-admin,masswiki-lab,masswiki-community,masswiki-student
   PORT: "8081"
-  MASSWIKI_MCP_OIDC_ISSUER: https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0PCp
-  # The lc-binbase-scheduler client and LibreChat's login client, plus the public
-  # PKCE clients: mcp-claude-prod, claude code, codex, opencode, pi, claude.ai test.
-  # Access tokens are matched on client_id (they carry no aud); see masswiki-mcp #1.
-  MASSWIKI_MCP_OIDC_AUDIENCE: >-
-    6mcn0idau4b5uhtkd1b2g6c9qg,78h87juh9ojn3j79rnlm77aphs,hjbl8kp52jo1nfav1jbbnukv1,2kfapq9omtnq3tkebkrfq1l410,vmb1ce869duen51b2qgpres3a,1e5au2fhqjpoaicgedmeteseia,42mv5jecvpdpc6a4pj2n3cpd5o,6cjjcq11ll2ejclpqdqu9upgle
+  MASSWIKI_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
+  # Shared with gcbinbase/minix: group_vars/all/main.yml (mcp_cognito_client_ids).
+  MASSWIKI_MCP_OIDC_AUDIENCE: "{{ mcp_cognito_client_ids }}"
   # Advertised in RFC 9728 protected-resource metadata (masswiki-mcp discovery PR).
   MASSWIKI_MCP_PUBLIC_URL: https://masswiki.mcp.metabolomics.us/mcp
-  MASSWIKI_MCP_OIDC_JWKS_URI: https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0PCp/.well-known/jwks.json
+  MASSWIKI_MCP_OIDC_JWKS_URI: "{{ mcp_cognito_issuer }}/.well-known/jwks.json"

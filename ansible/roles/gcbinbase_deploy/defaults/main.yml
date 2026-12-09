@@ -1,0 +1,60 @@
+---
+# gcbinbase.mcp.metabolomics.us: the read-only GCBinBase MCP server on the head.
+# Code reaches it from metabolomics-us/gcbinbase-mcp by the masswiki pattern: a push
+# to main runs a Woodpecker step that asks, over a forced-command key, for
+# "deploy <sha>"; the head re-checks the SHA against GitHub and runs the
+# repo's deploy/whiteale/deploy.sh. nginx's vhost is in roles/nginx.
+# Runbook: docs/runbooks/mcp-gcbinbase-minix.md
+gcbinbase_deploy_user: gcbinbase-deploy
+gcbinbase_deploy_repo: git@github.com:metabolomics-us/gcbinbase-mcp.git
+gcbinbase_deploy_dir: /var/lib/gcbinbase-deploy
+gcbinbase_deploy_log_dir: /var/log/gcbinbase-deploy
+# Where the CI agents connect from (same ranges and evidence as masswiki_deploy_from).
+gcbinbase_deploy_from: "192.168.5.0/24,169.237.233.0/24"
+# Public half of the key held by the Woodpecker secret gcbinbase_deploy_ssh_key
+# (events: push only) on metabolomics-us/gcbinbase-mcp. EMPTY until that keypair is
+# generated (docs/runbooks/mcp-gcbinbase-minix.md): while empty the deploy
+# account gets NO authorized key, so nothing can reach the forced command.
+# Paste the whole "ssh-ed25519 AAAA... comment" line.
+gcbinbase_deploy_ci_pubkey: ""
+
+# Database. The server is the venus Postgres 9.1 (binbase). Direct by default;
+# with venus_pg_tunnel_enabled (group_vars/all/main.yml, roles/venus_pg_tunnel)
+# it goes through the loopback ssh tunnel instead. See the trade-off there.
+gcbinbase_db_host: "{{ '127.0.0.1' if venus_pg_tunnel_enabled | bool else venus_pg_host }}"
+gcbinbase_db_port: "{{ venus_pg_tunnel_local_port if venus_pg_tunnel_enabled | bool else venus_pg_port }}"
+gcbinbase_db_name: binbase
+gcbinbase_db_user: mcp_ro
+# Loopback port the node service listens on; the nginx upstream in
+# roles/nginx/files/conf.d/gcbinbase-mcp.conf must match.
+gcbinbase_mcp_port: 8083
+gcbinbase_mcp_hostname: gcbinbase.mcp.metabolomics.us
+gcbinbase_mcp_allowed_groups: mcp-gcbinbase,Administrators
+# Chromatography columns the server exposes (comma list).
+gcbinbase_db_columns: rtx5,rtx5recal,binbasebt,volatile
+
+# Runtime configuration (/etc/gcbinbase-mcp/env). The DB password is vaulted; it is
+# referenced with a default so a converge before the vault entry exists renders
+# an empty password (the service then fails to authenticate) instead of
+# aborting the play. Never put a real value here.
+gcbinbase_mcp_env:
+  GCBINBASE_DB_HOST: "{{ gcbinbase_db_host }}"
+  GCBINBASE_DB_PORT: "{{ gcbinbase_db_port }}"
+  GCBINBASE_DB_NAME: "{{ gcbinbase_db_name }}"
+  GCBINBASE_DB_USER: "{{ gcbinbase_db_user }}"
+  # venus's Postgres 9.1 TLS handshake is broken, so TLS cannot be required.
+  GCBINBASE_DB_SSLMODE: disable
+  GCBINBASE_DB_STATEMENT_TIMEOUT_MS: "15000"
+  GCBINBASE_DB_POOL_MAX: "5"
+  GCBINBASE_DB_PASSWORD: "{{ vault_gcbinbase_db_password | default('') }}"
+  GCBINBASE_DB_COLUMNS: "{{ gcbinbase_db_columns }}"
+  GCBINBASE_MCP_PORT: "{{ gcbinbase_mcp_port }}"
+  GCBINBASE_MCP_PATH: /mcp
+  GCBINBASE_MCP_ALLOWED_HOSTS: "{{ gcbinbase_mcp_hostname }},localhost,127.0.0.1"
+  GCBINBASE_MCP_ALLOWED_GROUPS: "{{ gcbinbase_mcp_allowed_groups }}"
+  PORT: "{{ gcbinbase_mcp_port }}"
+  # Same Cognito pool and client-id allowlist as masswiki (group_vars/all/main.yml).
+  GCBINBASE_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
+  GCBINBASE_MCP_OIDC_AUDIENCE: "{{ mcp_cognito_client_ids }}"
+  GCBINBASE_MCP_PUBLIC_URL: "https://{{ gcbinbase_mcp_hostname }}/mcp"
+  GCBINBASE_MCP_OIDC_JWKS_URI: "{{ mcp_cognito_issuer }}/.well-known/jwks.json"

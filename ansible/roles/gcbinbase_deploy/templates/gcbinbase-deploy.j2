@@ -1,0 +1,36 @@
+#!/bin/bash
+# {{ ansible_managed }}
+#
+# gcbinbase-deploy <sha> -- root entry point, reached only through sudo from
+# the deploy account's forced command.
+#
+# The work runs in its own transient systemd unit, in a session of its own,
+# and this script only follows its log. A cancelled pipeline, a step timeout
+# or an agent reaching its Slurm walltime then hangs up the SSH session and
+# nothing else: deploy.sh is never killed halfway through a rolling restart
+# with one node on the new image.
+set -euo pipefail
+sha=${1:-}
+if [[ $# -ne 1 || ! $sha =~ ^[0-9a-f]{40}$ ]]; then
+    echo "refused: expected exactly one 40-hex commit sha" >&2
+    exit 64
+fi
+
+unit="gcbinbase-deploy-${sha:0:12}"
+log="{{ gcbinbase_deploy_log_dir }}/$(date -u +%Y%m%dT%H%M%SZ)-${sha:0:12}.log"
+install -m 0600 /dev/null "$log"
+echo "==> $unit; full log on the head at $log"
+
+setsid systemd-run --quiet --unit="$unit" --collect --wait \
+    -p Environment=HOME={{ gcbinbase_deploy_dir }} \
+    -p StandardOutput="append:$log" -p StandardError="append:$log" \
+    /usr/local/sbin/gcbinbase-deploy-run "$sha" </dev/null &
+runner=$!
+tail -n +1 -F --pid="$runner" "$log" 2>/dev/null &
+tailer=$!
+
+rc=0
+wait "$runner" || rc=$?
+wait "$tailer" 2>/dev/null || true
+echo "==> $unit exited $rc"
+exit "$rc"

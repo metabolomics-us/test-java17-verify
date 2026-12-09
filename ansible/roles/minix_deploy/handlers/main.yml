@@ -1,0 +1,6 @@
+---
+- name: restart minix-mcp
+  ansible.builtin.systemd:
+    name: minix-mcp.service
+    state: restarted
+    daemon_reload: true

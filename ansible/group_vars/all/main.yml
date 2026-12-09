@@ -322,3 +322,30 @@ bmc_compute_nodes: [1, 3, 4, 5, 6, 7, 8, 9]
 bmc_network_prefix: "192.168.40."
 bmc_netmask: 255.255.255.0
 bmc_gateway: 192.168.40.1
+
+# ---- MCP servers on the head (masswiki, gcbinbase, minix) ----
+# One Cognito pool (the lab pool) and one client-id allowlist for every
+# <id>.mcp.metabolomics.us server that validates its own bearer tokens. The ids
+# are the lc-binbase-scheduler client and LibreChat's login client, plus the
+# public PKCE clients: mcp-claude-prod, claude code, codex, opencode, pi, claude.ai
+# test. Access tokens are matched on client_id (they carry no aud); see masswiki-mcp #1.
+# Not secrets. Used by masswiki_deploy, gcbinbase_deploy and minix_deploy.
+mcp_cognito_issuer: https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0PCp
+mcp_cognito_client_ids: >-
+  6mcn0idau4b5uhtkd1b2g6c9qg,78h87juh9ojn3j79rnlm77aphs,hjbl8kp52jo1nfav1jbbnukv1,2kfapq9omtnq3tkebkrfq1l410,vmb1ce869duen51b2qgpres3a,1e5au2fhqjpoaicgedmeteseia,42mv5jecvpdpc6a4pj2n3cpd5o,6cjjcq11ll2ejclpqdqu9upgle
+
+# ---- venus Postgres (BinBase + MiniX databases) ----
+# venus runs PostgreSQL 9.1, whose TLS handshake is broken for modern clients,
+# so the MCP servers connect with sslmode=disable. Two ways to reach it:
+#   direct (default): whiteale -> venus.fiehnlab.ucdavis.edu:5432 in CLEARTEXT on
+#     the campus LAN. Needs only a pg_hba.conf entry for whiteale's address
+#     (128.120.143.172) for the read-only role mcp_ro.
+#   tunnel (venus_pg_tunnel_enabled: true, roles/venus_pg_tunnel): an autossh
+#     local forward 127.0.0.1:15432 (venus_pg_tunnel_local_port) -> venus's own
+#     127.0.0.1:5432. The DB traffic is then encrypted by ssh and pg_hba only
+#     needs a loopback rule, but it needs a dedicated ssh account on venus
+#     (venus-tunnel) and a vaulted key (vault_venus_tunnel_ssh_key).
+venus_pg_tunnel_enabled: false
+venus_pg_host: venus.fiehnlab.ucdavis.edu
+venus_pg_port: 5432
+venus_pg_tunnel_local_port: 15432

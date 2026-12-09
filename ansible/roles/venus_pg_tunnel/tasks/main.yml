@@ -1,0 +1,112 @@
+---
+# Everything is gated on venus_pg_tunnel_enabled (group_vars/all/main.yml).
+# When it is false the role only makes sure no tunnel from an earlier
+# converge keeps running.
+- name: Is there a tunnel unit from an earlier converge
+  ansible.builtin.stat:
+    path: /etc/systemd/system/venus-pg-tunnel.service
+  register: venus_pg_tunnel_unit
+  when: not (venus_pg_tunnel_enabled | bool)
+
+- name: Stop and disable the tunnel (flag is off)
+  ansible.builtin.systemd:
+    name: venus-pg-tunnel.service
+    state: stopped
+    enabled: false
+  when:
+    - not (venus_pg_tunnel_enabled | bool)
+    - venus_pg_tunnel_unit.stat.exists
+
+- name: Refuse to enable the tunnel without its inputs
+  ansible.builtin.assert:
+    that:
+      - venus_pg_tunnel_known_hosts | length > 0
+      - venus_pg_tunnel_ssh_key | length > 0
+    fail_msg: >-
+      venus_pg_tunnel_enabled is true but venus_pg_tunnel_known_hosts (role
+      defaults) or vault_venus_tunnel_ssh_key (vault) is empty. See
+      docs/runbooks/mcp-gcbinbase-minix.md.
+    quiet: true
+  when: venus_pg_tunnel_enabled | bool
+
+- name: autossh (EPEL)
+  ansible.builtin.dnf:
+    name: [epel-release, autossh]
+    state: present
+  when: venus_pg_tunnel_enabled | bool
+
+- name: Tunnel account
+  ansible.builtin.user:
+    name: "{{ venus_pg_tunnel_user }}"
+    system: true
+    shell: /sbin/nologin
+    home: "{{ venus_pg_tunnel_home }}"
+    create_home: true
+    password: "!"
+  when: venus_pg_tunnel_enabled | bool
+
+- name: ~/.ssh for the tunnel account
+  ansible.builtin.file:
+    path: "{{ venus_pg_tunnel_home }}/.ssh"
+    state: directory
+    owner: "{{ venus_pg_tunnel_user }}"
+    group: "{{ venus_pg_tunnel_user }}"
+    mode: "0700"
+  when: venus_pg_tunnel_enabled | bool
+
+- name: Pinned venus host key
+  ansible.builtin.copy:
+    dest: "{{ venus_pg_tunnel_home }}/.ssh/known_hosts"
+    content: "{{ venus_pg_tunnel_known_hosts | trim }}\n"
+    owner: "{{ venus_pg_tunnel_user }}"
+    group: "{{ venus_pg_tunnel_user }}"
+    mode: "0644"
+  when: venus_pg_tunnel_enabled | bool
+
+- name: Fingerprint of the pinned host key
+  ansible.builtin.command: "ssh-keygen -lf {{ venus_pg_tunnel_home }}/.ssh/known_hosts"
+  register: venus_pg_tunnel_fp
+  changed_when: false
+  check_mode: false
+  when: venus_pg_tunnel_enabled | bool
+
+- name: The pinned key is the venus key we expect
+  ansible.builtin.assert:
+    that:
+      - venus_pg_tunnel_fp.stdout.split() | select('equalto', venus_pg_tunnel_host_fingerprint) | list | length == 1
+      - venus_pg_tunnel_fp.stdout_lines | length == 1
+    fail_msg: >-
+      venus_pg_tunnel_known_hosts does not hold exactly one key with
+      fingerprint {{ venus_pg_tunnel_host_fingerprint }}.
+    quiet: true
+  when: venus_pg_tunnel_enabled | bool
+
+- name: Tunnel private key (from the vault)
+  ansible.builtin.copy:
+    dest: "{{ venus_pg_tunnel_home }}/.ssh/id_ed25519"
+    content: "{{ venus_pg_tunnel_ssh_key | trim }}\n"
+    owner: "{{ venus_pg_tunnel_user }}"
+    group: "{{ venus_pg_tunnel_user }}"
+    mode: "0600"
+  no_log: true
+  diff: false
+  notify: restart venus-pg-tunnel
+  when: venus_pg_tunnel_enabled | bool
+
+- name: Tunnel unit
+  ansible.builtin.template:
+    src: venus-pg-tunnel.service.j2
+    dest: /etc/systemd/system/venus-pg-tunnel.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart venus-pg-tunnel
+  when: venus_pg_tunnel_enabled | bool
+
+- name: Tunnel enabled and running
+  ansible.builtin.systemd:
+    name: venus-pg-tunnel.service
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: venus_pg_tunnel_enabled | bool

@@ -91,6 +91,13 @@
     # masswiki.mcp.metabolomics.us: the service (unit + vaulted env) and the
     # same forced-command deploy hook as flasheic, for metabolomics-us/masswiki-mcp.
     - { role: masswiki_deploy, tags: [masswiki_deploy, ci] }
+    # gcbinbase.mcp / minix.mcp.metabolomics.us: same shape as masswiki (unit, vaulted
+    # env, forced-command deploy hook). venus_pg_tunnel is the optional ssh tunnel to
+    # the venus Postgres they read (does nothing unless venus_pg_tunnel_enabled).
+    # See docs/runbooks/mcp-gcbinbase-minix.md.
+    - { role: venus_pg_tunnel, tags: [venus_pg_tunnel] }
+    - { role: gcbinbase_deploy, tags: [gcbinbase_deploy, ci] }
+    - { role: minix_deploy, tags: [minix_deploy, ci] }
     # insight.metabolomics.us (internal only): the insight-service container under
     # Docker compose in /opt/insight, and the deploy/rollback wrapper. After nginx,
     # which owns the vhost, and after docker. Rollouts are `insight-deploy`, not a

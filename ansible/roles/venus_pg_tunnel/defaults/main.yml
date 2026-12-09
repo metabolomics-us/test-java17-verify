@@ -1,0 +1,42 @@
+---
+# Optional ssh tunnel from whiteale to the venus Postgres (BinBase + MiniX),
+# used by gcbinbase_deploy and minix_deploy when venus_pg_tunnel_enabled is true.
+#
+#   whiteale 127.0.0.1:15432  --ssh (autossh)-->  venus 127.0.0.1:5432
+#
+# TRADE-OFF. venus runs PostgreSQL 9.1 whose TLS is broken, so the MCP servers
+# must use sslmode=disable.
+#   * Direct (venus_pg_tunnel_enabled: false, the default): the DB protocol,
+#     including the mcp_ro password exchange and every result set, crosses the
+#     campus LAN in cleartext. Needs only a pg_hba.conf line on venus for
+#     whiteale's address.
+#   * Tunnel (true): the traffic is ssh-encrypted and pg_hba needs only a
+#     loopback rule, but venus needs a dedicated ssh account (venus-tunnel,
+#     port-forwarding only) and its private key lives in the vault. One more
+#     moving part: if the tunnel is down the MCP servers' DB calls fail.
+#
+# The flag and the shared endpoint vars (venus_pg_host, venus_pg_port,
+# venus_pg_tunnel_local_port) live in group_vars/all/main.yml because the two
+# deploy roles read them too. Runbook: docs/runbooks/mcp-gcbinbase-minix.md
+
+# Local account on whiteale that owns the tunnel process and key.
+venus_pg_tunnel_user: venus-tunnel
+venus_pg_tunnel_home: /var/lib/venus-tunnel
+# Account on venus the tunnel logs in as (same name by convention).
+venus_pg_tunnel_remote_user: venus-tunnel
+venus_pg_tunnel_ssh_port: 22
+
+# Private key for the remote account, from the vault. Never printed.
+venus_pg_tunnel_ssh_key: "{{ vault_venus_tunnel_ssh_key | default('') }}"
+
+# The ONE host key the tunnel trusts (StrictHostKeyChecking=yes, no
+# first-use trust). venus's ECDSA key must have this fingerprint, which the
+# role verifies against the line below before using it:
+venus_pg_tunnel_host_fingerprint: "SHA256:7/zZzLTv0Iq5cWpmPl9C0w7tuKREq6xzD5v1AKQZB5o"
+# TO BE FILLED IN: the full known_hosts line for that key, e.g.
+#   venus.fiehnlab.ucdavis.edu ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBB...
+# Get it on a trusted path and compare the fingerprint before committing:
+#   ssh-keyscan -t ecdsa venus.fiehnlab.ucdavis.edu | tee /dev/stderr | ssh-keygen -lf -
+# (must print SHA256:7/zZzLTv0Iq5cWpmPl9C0w7tuKREq6xzD5v1AKQZB5o). The role
+# refuses to start the tunnel while this is empty or its fingerprint differs.
+venus_pg_tunnel_known_hosts: ""

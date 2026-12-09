@@ -1,0 +1,15 @@
+[Unit]
+Description=MiniX MCP (read-only)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/node /opt/minix-mcp/dist/index.js
+WorkingDirectory=/opt/minix-mcp
+EnvironmentFile=/etc/minix-mcp/env
+Restart=always
+User=root
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=GCBinBase MCP (read-only)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/node /opt/gcbinbase-mcp/dist/index.js
+WorkingDirectory=/opt/gcbinbase-mcp
+EnvironmentFile=/etc/gcbinbase-mcp/env
+Restart=always
+User=root
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

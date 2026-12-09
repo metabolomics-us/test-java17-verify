@@ -27,6 +27,8 @@ mcp_portal_probes:
   - { id: masswiki, url: "https://masswiki.mcp.metabolomics.us/healthz" }
   - { id: denoise, url: "https://denoise.mcp.metabolomics.us/healthz" }
   - { id: cts-lite, url: "https://cts-lite.mcp.metabolomics.us/healthz" }
+  - { id: gcbinbase, url: "https://gcbinbase.mcp.metabolomics.us/healthz" }
+  - { id: minix, url: "https://minix.mcp.metabolomics.us/healthz" }
 
 # ---- Cognito login for the portal pages (not for the MCP endpoints) ----
 # oauth2-proxy on loopback; conf.d/mcp.conf gates ONLY the static portal
@@ -47,14 +49,14 @@ mcp_portal_oidc_client_id: "7ml3dkajbdas7331kg44erdaas"
 mcp_portal_oidc_client_secret: "{{ vault_grafana_oidc_client_secret | default('') }}"
 # This proxy's own session-cookie key. 32 hex chars (must decode to 16/24/32 BYTES).
 mcp_portal_oauth2_cookie_secret: "{{ vault_mcp_portal_oauth2_cookie_secret | default('') }}"
-# Cognito groups allowed in: the same groups the MCP servers accept (see
-# masswiki_deploy MASSWIKI_MCP_ALLOWED_GROUPS). Empty = any user of the lab pool.
-mcp_portal_oauth2_allowed_groups:
-  - mcp-read
-  - mcp-write
-  - mcp-execute
-  - Administrators
-  - masswiki-admin
-  - masswiki-lab
-  - masswiki-community
-  - masswiki-student
+# Cognito groups allowed in. EMPTY (decided 2026-12): any user who can sign in to
+# the lab Cognito pool may see the portal; per-server access is still enforced by
+# each MCP server's own *_MCP_ALLOWED_GROUPS (mcp-gcbinbase, mcp-minix, ...), so
+# the portal only shows status. Empty makes the env template omit
+# OAUTH2_PROXY_ALLOWED_GROUPS entirely (see oauth2-proxy-mcp-portal.env.j2) and
+# OAUTH2_PROXY_EMAIL_DOMAINS=* admits every email, so the only gate left is
+# "authenticated by the lab pool's OIDC provider". It does not mean nobody.
+# To restrict again, list groups here (the previous list: mcp-read, mcp-write,
+# mcp-execute, Administrators, masswiki-admin, masswiki-lab, masswiki-community,
+# masswiki-student).
+mcp_portal_oauth2_allowed_groups: []

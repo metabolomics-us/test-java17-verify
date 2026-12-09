@@ -1,0 +1,65 @@
+#!/bin/bash
+# {{ ansible_managed }}
+#
+# gcbinbase-deploy-run <sha> -- the deploy itself, inside its systemd unit.
+#
+# What CI asked for is checked against GitHub from here, not trusted:
+#   * sha == tip of origin/main  -> build, test, install, verify
+#   * sha an ancestor of the tip -> "superseded", exit 0; the newer commit's
+#                                   own pipeline deploys it
+#   * anything else              -> refused
+# Runs are serialised by a lock, so two merges in quick succession deploy
+# in order.
+set -euo pipefail
+sha=$1
+dir={{ gcbinbase_deploy_dir }}
+repo=$dir/repo
+
+exec 9>/run/gcbinbase-deploy.lock
+if ! flock -w 3600 9; then
+    echo "another deploy has held the lock for an hour; giving up"
+    exit 75
+fi
+
+export GIT_SSH_COMMAND="ssh -F /dev/null -i $dir/github_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$dir/github_known_hosts"
+[[ -d $repo/.git ]] || git clone --quiet --no-checkout {{ gcbinbase_deploy_repo }} "$repo"
+git -C "$repo" fetch --quiet --prune origin '+refs/heads/main:refs/remotes/origin/main'
+tip=$(git -C "$repo" rev-parse refs/remotes/origin/main)
+
+if [[ $sha != "$tip" ]]; then
+    if git -C "$repo" merge-base --is-ancestor "$sha" "$tip" 2>/dev/null; then
+        echo "superseded: main has moved on to $tip, whose own pipeline deploys it"
+        exit 0
+    fi
+    echo "refused: $sha is not on origin/main"
+    exit 65
+fi
+
+git -C "$repo" -c advice.detachedHead=false checkout --quiet --force --detach "$sha"
+git -C "$repo" clean -qffdx
+cd "$repo"
+echo "==> deploying $(git log --oneline -1)"
+
+# A retried pipeline for a commit that is already live verifies instead of
+# reinstalling.
+stamp=/opt/gcbinbase-mcp/.deployed-sha
+if [[ $(cat "$stamp" 2>/dev/null || true) == "$sha" ]]; then
+    echo "==> $sha is already live; verifying only"
+    exec deploy/whiteale/deploy.sh --verify
+fi
+
+# --build runs npm ci, the compile and the unit tests and only stages a tree,
+# so a failure here has changed nothing and needs no rollback.
+deploy/whiteale/deploy.sh --build
+
+if ! deploy/whiteale/deploy.sh --install; then
+    echo "==> install failed verification; restoring the previous tree"
+    if deploy/whiteale/deploy.sh --rollback; then
+        echo "==> rolled back; production is on the previous tree"
+    else
+        echo "==> ROLLBACK FAILED: investigate by hand (deploy.sh --verify)"
+    fi
+    exit 1
+fi
+printf '%s\n' "$sha" > "$stamp"
+echo "==> deployed $sha"

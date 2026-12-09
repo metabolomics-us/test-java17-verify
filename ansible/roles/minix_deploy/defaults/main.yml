@@ -1,0 +1,57 @@
+---
+# minix.mcp.metabolomics.us: the read-only MiniX MCP server on the head.
+# Code reaches it from metabolomics-us/minix-mcp by the masswiki pattern: a push
+# to main runs a Woodpecker step that asks, over a forced-command key, for
+# "deploy <sha>"; the head re-checks the SHA against GitHub and runs the
+# repo's deploy/whiteale/deploy.sh. nginx's vhost is in roles/nginx.
+# Runbook: docs/runbooks/mcp-gcbinbase-minix.md
+minix_deploy_user: minix-deploy
+minix_deploy_repo: git@github.com:metabolomics-us/minix-mcp.git
+minix_deploy_dir: /var/lib/minix-deploy
+minix_deploy_log_dir: /var/log/minix-deploy
+# Where the CI agents connect from (same ranges and evidence as masswiki_deploy_from).
+minix_deploy_from: "192.168.5.0/24,169.237.233.0/24"
+# Public half of the key held by the Woodpecker secret minix_deploy_ssh_key
+# (events: push only) on metabolomics-us/minix-mcp. EMPTY until that keypair is
+# generated (docs/runbooks/mcp-gcbinbase-minix.md): while empty the deploy
+# account gets NO authorized key, so nothing can reach the forced command.
+# Paste the whole "ssh-ed25519 AAAA... comment" line.
+minix_deploy_ci_pubkey: ""
+
+# Database. The server is the venus Postgres 9.1 (minix). Direct by default;
+# with venus_pg_tunnel_enabled (group_vars/all/main.yml, roles/venus_pg_tunnel)
+# it goes through the loopback ssh tunnel instead. See the trade-off there.
+minix_db_host: "{{ '127.0.0.1' if venus_pg_tunnel_enabled | bool else venus_pg_host }}"
+minix_db_port: "{{ venus_pg_tunnel_local_port if venus_pg_tunnel_enabled | bool else venus_pg_port }}"
+minix_db_name: minix
+minix_db_user: mcp_ro
+# Loopback port the node service listens on; the nginx upstream in
+# roles/nginx/files/conf.d/minix-mcp.conf must match.
+minix_mcp_port: 8084
+minix_mcp_hostname: minix.mcp.metabolomics.us
+minix_mcp_allowed_groups: mcp-minix,Administrators
+
+# Runtime configuration (/etc/minix-mcp/env). The DB password is vaulted; it is
+# referenced with a default so a converge before the vault entry exists renders
+# an empty password (the service then fails to authenticate) instead of
+# aborting the play. Never put a real value here.
+minix_mcp_env:
+  MINIX_DB_HOST: "{{ minix_db_host }}"
+  MINIX_DB_PORT: "{{ minix_db_port }}"
+  MINIX_DB_NAME: "{{ minix_db_name }}"
+  MINIX_DB_USER: "{{ minix_db_user }}"
+  # venus's Postgres 9.1 TLS handshake is broken, so TLS cannot be required.
+  MINIX_DB_SSLMODE: disable
+  MINIX_DB_STATEMENT_TIMEOUT_MS: "15000"
+  MINIX_DB_POOL_MAX: "5"
+  MINIX_DB_PASSWORD: "{{ vault_minix_db_password | default('') }}"
+  MINIX_MCP_PORT: "{{ minix_mcp_port }}"
+  MINIX_MCP_PATH: /mcp
+  MINIX_MCP_ALLOWED_HOSTS: "{{ minix_mcp_hostname }},localhost,127.0.0.1"
+  MINIX_MCP_ALLOWED_GROUPS: "{{ minix_mcp_allowed_groups }}"
+  PORT: "{{ minix_mcp_port }}"
+  # Same Cognito pool and client-id allowlist as masswiki (group_vars/all/main.yml).
+  MINIX_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
+  MINIX_MCP_OIDC_AUDIENCE: "{{ mcp_cognito_client_ids }}"
+  MINIX_MCP_PUBLIC_URL: "https://{{ minix_mcp_hostname }}/mcp"
+  MINIX_MCP_OIDC_JWKS_URI: "{{ mcp_cognito_issuer }}/.well-known/jwks.json"

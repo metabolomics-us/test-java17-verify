@@ -80,6 +80,12 @@ certbot_dns_certs:
 certbot_webroot_certs:
   - name: lcb.mcp.metabolomics.us
     domains: [lcb.mcp.metabolomics.us]
+  # gcbinbase/minix MCP: HTTP-01, so NO IAM change is needed (unlike cts-lite's
+  # DNS-01). Their Route53 A records must exist first (docs/runbooks/mcp-gcbinbase-minix.md).
+  - name: gcbinbase.mcp.metabolomics.us
+    domains: [gcbinbase.mcp.metabolomics.us]
+  - name: minix.mcp.metabolomics.us
+    domains: [minix.mcp.metabolomics.us]
 
 # Older certificates that were issued with `--standalone` (certbot binding :80,
 # as root). The unprivileged certbot cannot do that, so renewal would fail
@@ -93,8 +99,10 @@ certbot_webroot_certs:
 # say over _acme-challenge.flasheic.mcp.metabolomics.us.
 certbot_webroot_lineages:
   - flasheic.mcp.metabolomics.us
+  - gcbinbase.mcp.metabolomics.us
   - grafana.metabolomics.us
   - lcb.mcp.metabolomics.us
   - masswiki.mcp.metabolomics.us
   - mcp.metabolomics.us
+  - minix.mcp.metabolomics.us
   - viking.metabolomics.us
