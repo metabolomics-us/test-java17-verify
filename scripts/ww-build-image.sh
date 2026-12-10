@@ -85,7 +85,10 @@ run dnf --installroot="$CHROOT" --setopt=reposdir=/etc/yum.repos.d --releasever=
   kernel ohpc-base-compute hwloc-libs munge lmod-ohpc chrony \
   apptainer beegfs-client beegfs-helperd beegfs-utils kernel-devel gcc make ignition \
   vim-enhanced cvmfs git dbus-libs pmix-ohpc \
-  docker-ce docker-ce-cli containerd.io
+  docker-ce docker-ce-cli containerd.io slirp4netns
+# slirp4netns: rootless Docker's network backend. Without it the per-project Docker CI
+# agent exits at start ("missing rootless Docker prerequisite: slirp4netns"); it flapped
+# on kvm-node-7 for this reason (2026-12-09).
 # pmix-ohpc provides /opt/ohpc/admin/pmix/lib/libpmix.so.2, which the Spack slurmd's
 # mpi/pmix plugin dlopens. slurm.conf sets MpiDefault=pmix, so this plugin loads for
 # EVERY step (even a plain `srun hostname`); without libpmix, slurmstepd init fails
