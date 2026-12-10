@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Read-only preview of what wpci-project-dispatch would submit right now.
+
+Loads the dispatcher's own planner, reads the live Woodpecker queue with its
+fetch_queue() and the live allocations with squeue, then prints the plan. It
+never calls sbatch and writes nothing. The dispatcher source is read from the
+file given by --dispatcher, or base64-encoded from $WPCI_DISPATCHER_B64 (so it
+can be run on a host without installing anything: pipe this script to
+`python3 -` over ssh).
+
+  wpci-plan-preview /etc/woodpecker/project-ci.json [--dispatcher FILE] [--agents N]
+"""
+import argparse
+import base64
+import getpass
+import json
+import os
+import subprocess
+import sys
+import types
+
+
+def load_dispatcher(path):
+    source = open(path).read() if path else base64.b64decode(os.environ['WPCI_DISPATCHER_B64']).decode()
+    module = types.ModuleType('wpci_project_dispatch')
+    exec(compile(source, 'wpci-project-dispatch', 'exec'), module.__dict__)
+    return module
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('config')
+    parser.add_argument('--dispatcher')
+    parser.add_argument('--agents', type=int, help='override max_agents_per_project for this preview')
+    args = parser.parse_args()
+    d = load_dispatcher(args.dispatcher)
+    config = json.load(open(args.config))
+    raw = dict(config['policy'])
+    if args.agents is not None:
+        raw['max_agents_per_project'] = args.agents
+    policy = d.parse_policy(raw)
+    if config.get('slurm_bin'):
+        os.environ['PATH'] = config['slurm_bin'] + ':' + os.environ['PATH']
+    os.environ['SLURM_CONF'] = config.get('slurm_conf', '/etc/slurm/slurm.conf')
+    output = subprocess.check_output(['squeue', '-a', '-h', '-t', 'all', '-u', getpass.getuser(),
+                '-n', config['job_name'] + ',wpci-whiteale-docker', '-o', '%i|%T|%k'], text=True, timeout=30)
+    jobs = d.parse_jobs(output)
+    queue = d.fetch_queue(config['dispatch_env'])
+    pending = d.pending_workflows(queue)
+    running = [d.docker_project(t) for t in d.queue_tasks(queue, 'running') if d.docker_project(t)]
+    print('max_agents_per_project=%d max_projects=%d' % (policy.max_agents_per_project, policy.max_projects))
+    print('allocations (squeue):', {k: v for k, v in jobs.items()} or 'none')
+    print('running docker workflows:', dict(d.collections.Counter(running)) or 'none')
+    print('pending docker workflows:', dict(d.collections.Counter(pending)) or 'none')
+    plan = d.plan_projects(policy, queue, jobs)
+    print('plan (%d submissions, sbatch NOT called):' % len(plan))
+    for project, budget in plan:
+        print('  would submit project=%s cpus=%d memory_mib=%d' % (project, budget.cpus, budget.memory_mib))
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
+        print('wpci-plan-preview failed (' + type(error).__name__ + ')', file=sys.stderr)
+        sys.exit(1)

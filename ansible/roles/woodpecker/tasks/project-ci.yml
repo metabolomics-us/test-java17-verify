@@ -4,6 +4,7 @@
     that:
       - not woodpecker_local_agent
       - woodpecker_project_ci_max_projects | int > 0
+      - woodpecker_project_ci_max_agents_per_project | int > 0
 
 - name: Resolve the active head-native Slurm client
   ansible.builtin.include_tasks: "{{ role_path }}/../../playbooks/_resolve-slurm-client.yml"

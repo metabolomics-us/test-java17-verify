@@ -41,3 +41,10 @@ woodpecker_log_store: database
 woodpecker_project_ci: true
 woodpecker_project_ci_defaults: {cpus: 4, memory_mib: 8192}
 woodpecker_project_ci_resources: {}
+# Live since 2026-12-08 (hand-edited in /etc/woodpecker/project-ci.json, now recorded here):
+# the role default of 2 concurrent projects queued unrelated repositories behind each other.
+# Jobs go to partition `low`, so Slurm still orders all of them behind other users' work.
+woodpecker_project_ci_max_projects: 100
+# Up to 3 workflows of one repository run in parallel, each in its own allocation
+# with the repository's cpus/memory budget (see docs/runbooks/project-ci-resources.md).
+woodpecker_project_ci_max_agents_per_project: 3

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""One shared Slurm allocation per Docker CI project. Stdlib, Python >= 3.9."""
+"""Shared-budget Slurm allocations for Docker CI projects: each allocation runs one
+workflow, and a project may hold up to max_agents_per_project of them at once.
+Stdlib, Python >= 3.9."""
 import argparse
+import collections
 import fcntl
 import getpass
 import json
@@ -32,9 +35,16 @@ class Policy(NamedTuple):
     maximum: Resources
     projects: Dict[str, Resources]
     max_projects: int
+    # Parallel allocations (one workflow each) one project may hold. Older
+    # configuration files lack the key, which means the historical value 1.
+    max_agents_per_project: int = 1
+    project_agents: Dict[str, int] = {}
 
     def for_project(self, project: str) -> Resources:
         return self.projects.get(project.lower(), self.defaults)
+
+    def agents_for_project(self, project: str) -> int:
+        return self.project_agents.get(project.lower(), self.max_agents_per_project)
 
 
 def repository(value: str) -> str:
@@ -43,8 +53,17 @@ def repository(value: str) -> str:
     return value
 
 
-def resources(value: object) -> Resources:
-    if not isinstance(value, dict) or set(value) != {'cpus', 'memory_mib'}:
+def agent_count(value: object) -> int:
+    if type(value) is not int or not 1 <= value <= 100:
+        raise ValueError('max_agents_per_project must be an integer from 1 to 100')
+    return value
+
+
+def resources(value: object, *, per_project: bool = False) -> Resources:
+    # Only a per-project override may also carry max_agents_per_project.
+    required = {'cpus', 'memory_mib'}
+    optional = {'max_agents_per_project'} if per_project else set()
+    if not isinstance(value, dict) or not (required <= set(value) <= required | optional):
         raise ValueError('resources require cpus and memory_mib')
     cpus, memory = value['cpus'], value['memory_mib']
     if type(cpus) is not int or cpus < 2 or cpus % 2 or type(memory) is not int or memory < 1:
@@ -53,22 +72,26 @@ def resources(value: object) -> Resources:
 
 
 def parse_policy(raw: object) -> Policy:
-    if not isinstance(raw, dict) or set(raw) != {'defaults', 'maximum', 'projects', 'max_projects'}:
+    required = {'defaults', 'maximum', 'projects', 'max_projects'}
+    if not isinstance(raw, dict) or not required <= set(raw) <= required | {'max_agents_per_project'}:
         raise ValueError('invalid resource policy fields')
+    agents = agent_count(raw.get('max_agents_per_project', 1))
     defaults, maximum = resources(raw['defaults']), resources(raw['maximum'])
     cap = raw['max_projects']
     if type(cap) is not int or not 1 <= cap <= 100 or not isinstance(raw['projects'], dict):
         raise ValueError('invalid project capacity')
-    projects = {}
+    projects, project_agents = {}, {}
     for name, requested in raw['projects'].items():
         key = repository(name).lower()
         if key in projects:
             raise ValueError('duplicate case-insensitive repository policy')
-        projects[key] = resources(requested)
+        projects[key] = resources(requested, per_project=True)
+        if 'max_agents_per_project' in requested:
+            project_agents[key] = agent_count(requested['max_agents_per_project'])
     for requested in [defaults] + list(projects.values()):
         if requested.cpus > maximum.cpus or requested.memory_mib > maximum.memory_mib:
             raise ValueError('project budget exceeds operator maximum')
-    return Policy(defaults, maximum, projects, cap)
+    return Policy(defaults, maximum, projects, cap, agents, project_agents)
 
 
 def queue_tasks(queue: object, state: str) -> list:
@@ -113,23 +136,29 @@ def docker_project(task: dict) -> str:
     return repository(labels.get('repo', ''))
 
 
-def pending_projects(queue: object) -> List[str]:
+def pending_workflows(queue: object) -> List[str]:
+    """One entry per pending Docker workflow, oldest first (repeats are kept)."""
     tasks = queue_tasks(queue, 'pending')
     queue_tasks(queue, 'running')
     if queue.get('paused', False):
         return []
+    return [project for project in (docker_project(task) for task in
+            sorted(tasks, key=lambda item: item.get('created', 0))) if project]
+
+
+def pending_projects(queue: object) -> List[str]:
     seen = set()
     result = []
-    for task in sorted(tasks, key=lambda item: item.get('created', 0)):
-        project = docker_project(task)
-        if project and project.lower() not in seen:
+    for project in pending_workflows(queue):
+        if project.lower() not in seen:
             seen.add(project.lower())
             result.append(project)
     return result
 
 
-def parse_jobs(output: str) -> Dict[str, str]:
-    jobs = {}
+def parse_jobs(output: str) -> Dict[str, List[str]]:
+    """Live allocation job ids per (lower-case) project; several are allowed."""
+    jobs: Dict[str, List[str]] = {}
     for line in output.splitlines():
         fields = line.split('|')
         if len(fields) != 3 or not fields[0].isdigit() or not fields[1]:
@@ -142,24 +171,87 @@ def parse_jobs(output: str) -> Dict[str, str]:
         if not comment.startswith('wpci-project:'):
             raise ValueError('legacy or unknown Docker allocation remains; drain it before project dispatch')
         project = repository(comment.removeprefix('wpci-project:')).lower()
-        if project in jobs:
-            raise ValueError('duplicate live allocation for a project')
-        jobs[project] = job
+        jobs.setdefault(project, []).append(job)
     return jobs
 
 
-def plan_projects(policy: Policy, queue: object, jobs: Dict[str, str], *, respect_capacity: bool = True) -> List[Tuple[str, Resources]]:
-    pending = pending_projects(queue)
-    occupied = set(jobs)
-    # A running workflow on an untracked agent also blocks duplicate execution.
-    for task in queue_tasks(queue, 'running'):
-        project = docker_project(task)
-        if project:
-            occupied.add(project.lower())
-    capacity = max(0, policy.max_projects - len(occupied))
-    candidates = [(project, policy.for_project(project)) for project in pending
-                  if project.lower() not in occupied]
-    return candidates[:capacity] if respect_capacity or capacity == 0 else candidates
+def plan_projects(policy: Policy, queue: object, jobs: Dict[str, List[str]], *, respect_capacity: bool = True) -> List[Tuple[str, Resources]]:
+    """Allocations to submit now, oldest pending workflow first; one entry each.
+
+    Per project: allocations (queued or running) and running workflows both
+    occupy agent slots. A running workflow normally belongs to one of our
+    allocations, so occupancy is max(allocations, running workflows); the excess
+    of running workflows is an untracked agent. Allocations that run no workflow
+    yet are idle and will take pending workflows themselves, so they reduce the
+    need. want = min(pending - idle, max_agents - occupied).
+
+    max_projects caps the number of distinct projects holding allocations or
+    running workflows; a project that already holds one may still grow to its
+    own max_agents_per_project. With respect_capacity=False the project cap is
+    not applied: main() walks that list through a ProjectGate (project_gate()),
+    so a refused submission frees its project slot for the next project.
+    """
+    pending = pending_workflows(queue)
+    running = collections.Counter(docker_project(task).lower() for task in queue_tasks(queue, 'running')
+                                  if docker_project(task))
+    allocated = {project: len(ids) for project, ids in jobs.items()}
+    wanted = collections.Counter(project.lower() for project in pending)
+    room = {}
+    occupied_projects = set()
+    for key in set(allocated) | set(running) | set(wanted):
+        busy = max(allocated.get(key, 0), running.get(key, 0))
+        idle = max(0, allocated.get(key, 0) - running.get(key, 0))
+        if busy:
+            occupied_projects.add(key)
+        room[key] = max(0, min(wanted.get(key, 0) - idle, policy.agents_for_project(key) - busy))
+    free_projects = max(0, policy.max_projects - len(occupied_projects))
+
+    left = dict(room)
+    candidates = []
+    for project in pending:
+        key = project.lower()
+        if left[key] <= 0:
+            continue
+        left[key] -= 1
+        candidates.append((project, policy.for_project(project)))
+    if not respect_capacity:
+        return candidates
+    gate = ProjectGate(occupied_projects, free_projects)
+    return [entry for entry in candidates if gate.admit(entry[0]) and gate.started(entry[0]) is None]
+
+
+class ProjectGate:
+    """Applies max_projects while walking the age-ordered candidate list.
+
+    A project that already holds an allocation or a running workflow may always
+    grow (its own max_agents_per_project bounded the candidates). A project that
+    holds nothing takes one of the free project slots, but only once a submission
+    for it actually succeeds; a refused submission leaves the slot for the next
+    project. This keeps the plan a strict cap, unlike counting a capped plan and
+    walking an uncapped one (which could start a project beyond max_projects).
+    """
+
+    def __init__(self, occupied: set, free_projects: int):
+        self.occupied = set(occupied)
+        self.free = free_projects
+
+    def admit(self, project: str) -> bool:
+        key = project.lower()
+        return key in self.occupied or self.free > 0
+
+    def started(self, project: str):
+        key = project.lower()
+        if key not in self.occupied:
+            self.occupied.add(key)
+            self.free -= 1
+        return None
+
+
+def project_gate(policy: Policy, queue: object, jobs: Dict[str, List[str]]) -> ProjectGate:
+    """The occupancy gate main() applies while submitting plan_projects(respect_capacity=False)."""
+    running = {docker_project(task).lower() for task in queue_tasks(queue, 'running') if docker_project(task)}
+    occupied = {project for project, ids in jobs.items() if ids} | running
+    return ProjectGate(occupied, max(0, policy.max_projects - len(occupied)))
 
 
 def read_env(path: str) -> Dict[str, str]:
@@ -284,18 +376,18 @@ def main() -> int:
             print('legacy Docker workers still draining; project submissions deferred', flush=True)
             return 0
         queue = fetch_queue(config['dispatch_env'])
-        capacity = len(plan_projects(policy, queue, jobs))
-        if capacity and config['reservation'] and not reservation_exists(config['reservation']):
+        candidates = plan_projects(policy, queue, jobs, respect_capacity=False)
+        gate = project_gate(policy, queue, jobs)
+        if candidates and config['reservation'] and not reservation_exists(config['reservation']):
             print('reservation ' + config['reservation'] + ' does not exist; submitting without a reservation', flush=True)
             config = dict(config, reservation='')
-        submitted = 0
-        for project, budget in plan_projects(policy, queue, jobs, respect_capacity=False):
-            if submitted >= capacity:
-                break
+        for project, budget in candidates:
+            if not gate.admit(project):
+                continue
             command = submission(project, budget, args.config, config)
             if args.dry_run:
                 print(shlex.join(command))
-                submitted += 1
+                gate.started(project)
                 continue
             # Persist before submission: a crash or timeout must never allow
             # a second allocation for the same project on the next timer tick.
@@ -320,7 +412,7 @@ def main() -> int:
             if not job.isdigit():
                 raise RuntimeError('Slurm submission returned an unexpected result; reconcile uncertainty marker')
             uncertain.unlink()
-            submitted += 1
+            gate.started(project)
             print('submitted project=' + project + ' job=' + job + ' cpus=' + str(budget.cpus)
                   + ' memory_mib=' + str(budget.memory_mib), flush=True)
     return 0

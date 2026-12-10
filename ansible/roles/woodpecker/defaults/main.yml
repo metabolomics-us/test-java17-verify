@@ -312,6 +312,10 @@ woodpecker_project_ci_defaults: {cpus: 4, memory_mib: 8192}
 woodpecker_project_ci_maximum: {cpus: 24, memory_mib: 55296}
 woodpecker_project_ci_resources: {}
 woodpecker_project_ci_max_projects: 2
+# Parallel allocations (one workflow each) one repository may hold; the
+# dispatcher defaults to 1 when the key is absent. Per-repository override:
+# add max_agents_per_project to an entry of woodpecker_project_ci_resources.
+woodpecker_project_ci_max_agents_per_project: 1
 woodpecker_project_ci_user: wohlgemuth
 woodpecker_project_ci_dispatch_env: /mnt/beegfs/home/wohlgemuth/.woodpecker-ci/dispatch.env
 woodpecker_project_ci_cluster_file: /mnt/beegfs/home/wohlgemuth/woodpecker/runner/clusters/whiteale-docker.env

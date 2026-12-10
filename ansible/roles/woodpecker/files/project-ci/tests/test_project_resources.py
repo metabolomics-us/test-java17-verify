@@ -66,7 +66,6 @@ class ProjectResourcesTests(unittest.TestCase):
 
     def test_legacy_workers_and_duplicate_project_allocations_block_rollout(self):
         for rows in ['100|RUNNING|wpci-docker:kvm-node-3\n',
-                     '100|RUNNING|wpci-project:org/repo\n101|PENDING|wpci-project:org/repo\n',
                      'malformed']:
             with self.assertRaises(ValueError):
                 self.dispatch.parse_jobs(rows)
@@ -117,6 +116,147 @@ class ProjectResourcesTests(unittest.TestCase):
     def test_running_work_on_an_untracked_agent_does_not_duplicate_project(self):
         queue = {'pending': [self.task('org/repo')], 'running': [self.task('org/repo')]}
         self.assertEqual(self.dispatch.plan_projects(self.dispatch.parse_policy(self.policy), queue, {}), [])
+
+    # --- parallel agents per project -------------------------------------
+    def plan(self, pending, running=(), jobs='', agents=None, projects=None, max_projects=None):
+        data = copy.deepcopy(self.policy)
+        if agents is not None:
+            data['max_agents_per_project'] = agents
+        if projects is not None:
+            data['projects'] = projects
+        if max_projects is not None:
+            data['max_projects'] = max_projects
+        queue = {'pending': [self.task(r, 100 + i) for i, r in enumerate(pending)],
+                 'running': [self.task(r) for r in running]}
+        result = self.dispatch.plan_projects(self.dispatch.parse_policy(data), queue, self.dispatch.parse_jobs(jobs))
+        return [p for p, _ in result]
+
+    def test_pending_workflows_each_get_an_allocation_up_to_the_cap(self):
+        for count, expected in [(1, 1), (2, 2), (3, 3), (5, 3)]:
+            with self.subTest(pending=count):
+                self.assertEqual(self.plan(['org/repo'] * count, agents=3), ['org/repo'] * expected)
+
+    def submit(self, pending, running=(), jobs='', agents=None, max_projects=None, refused=()):
+        """What main() submits: the uncapped plan walked through the project gate.
+
+        `refused` names projects whose sbatch is refused for resources (they use no slot).
+        Uses the dispatcher's own functions; nothing is mocked.
+        """
+        data = copy.deepcopy(self.policy)
+        if agents is not None:
+            data['max_agents_per_project'] = agents
+        if max_projects is not None:
+            data['max_projects'] = max_projects
+        policy = self.dispatch.parse_policy(data)
+        queue = {'pending': [self.task(r, 100 + i) for i, r in enumerate(pending)],
+                 'running': [self.task(r) for r in running]}
+        parsed = self.dispatch.parse_jobs(jobs)
+        gate = self.dispatch.project_gate(policy, queue, parsed)
+        done = []
+        for project, _ in self.dispatch.plan_projects(policy, queue, parsed, respect_capacity=False):
+            if not gate.admit(project):
+                continue
+            if project in refused:
+                continue
+            gate.started(project)
+            done.append(project)
+        return done
+
+    def test_main_never_starts_a_project_beyond_max_projects(self):
+        # Review scenario 2: max_projects=1, agents=2, pending a, b, a: both of a's agents, never b.
+        self.assertEqual(self.submit(['org/a', 'org/b', 'org/a'], agents=2, max_projects=1), ['org/a', 'org/a'])
+
+    def test_occupied_project_grows_even_when_a_newer_project_is_older_in_the_queue(self):
+        # Review scenario 3: a holds an allocation and runs; b is older but max_projects=1 is used up.
+        self.assertEqual(self.submit(['org/b', 'org/a'], running=['org/a'], jobs='1|RUNNING|wpci-project:org/a',
+                                     agents=2, max_projects=1), ['org/a'])
+
+    def test_no_third_project_when_two_are_occupied(self):
+        # Review scenario 1: a and z each hold one running allocation, max_projects=2.
+        jobs = '1|RUNNING|wpci-project:org/a\n2|RUNNING|wpci-project:org/z'
+        self.assertEqual(self.submit(['org/c', 'org/a'], running=['org/a', 'org/z'], jobs=jobs,
+                                     agents=2, max_projects=2), ['org/a'])
+
+    def test_main_matches_the_capped_plan_when_nothing_is_refused(self):
+        cases = [(['org/a', 'org/b', 'org/a', 'org/c', 'org/b'], 3, 2),
+                 (['org/x'] * 5 + ['org/y'] * 2, 2, 5),
+                 (['org/a', 'org/b', 'org/c'], 1, 1)]
+        for pending, agents, max_projects in cases:
+            with self.subTest(pending=pending):
+                self.assertEqual(self.submit(pending, agents=agents, max_projects=max_projects),
+                                 self.plan(pending, agents=agents, max_projects=max_projects))
+
+    def test_a_refused_project_frees_its_slot_for_the_next_project(self):
+        self.assertEqual(self.submit(['org/a', 'org/b', 'org/c'], agents=1, max_projects=1, refused={'org/a'}),
+                         ['org/b'])
+
+    def test_missing_key_means_one_agent_per_project(self):
+        self.assertNotIn('max_agents_per_project', self.policy)
+        policy = self.dispatch.parse_policy(self.policy)
+        self.assertEqual(policy.max_agents_per_project, 1)
+        self.assertEqual(self.plan(['org/repo'] * 4), ['org/repo'])
+
+    def test_allocations_at_cap_submit_nothing_and_below_cap_submit_the_rest(self):
+        jobs = '1|RUNNING|wpci-project:org/repo\n2|RUNNING|wpci-project:org/repo\n3|PENDING|wpci-project:org/repo\n'
+        self.assertEqual(self.plan(['org/repo'] * 5, running=['org/repo'] * 2, jobs=jobs, agents=3), [])
+        jobs = '1|RUNNING|wpci-project:org/repo\n'
+        self.assertEqual(self.plan(['org/repo'] * 5, running=['org/repo'], jobs=jobs, agents=3), ['org/repo'] * 2)
+        self.assertEqual(self.plan(['org/repo'] * 5, running=['org/repo'], jobs=jobs, agents=1), [])
+
+    def test_agar_case_one_running_three_pending(self):
+        jobs = '1|RUNNING|wpci-project:berlinguyinca/agar\n'
+        self.assertEqual(self.plan(['berlinguyinca/agar'] * 3, running=['berlinguyinca/agar'], jobs=jobs, agents=3),
+                         ['berlinguyinca/agar'] * 2)
+
+    def test_allocation_not_yet_running_covers_a_pending_workflow(self):
+        jobs = '1|PENDING|wpci-project:org/repo\n'
+        self.assertEqual(self.plan(['org/repo'], jobs=jobs, agents=3), [])
+        self.assertEqual(self.plan(['org/repo'] * 3, jobs=jobs, agents=3), ['org/repo'] * 2)
+
+    def test_untracked_running_workflows_count_against_the_cap(self):
+        self.assertEqual(self.plan(['org/repo'] * 5, running=['org/repo'] * 2, agents=3), ['org/repo'])
+        self.assertEqual(self.plan(['org/repo'] * 5, running=['org/repo'] * 3, agents=3), [])
+        # one tracked allocation running one workflow is not counted twice
+        self.assertEqual(self.plan(['org/repo'] * 5, running=['org/repo'],
+                                   jobs='1|RUNNING|wpci-project:org/repo\n', agents=3), ['org/repo'] * 2)
+
+    def test_per_project_override_beats_the_global_value(self):
+        projects = {'org/big': {'cpus': 8, 'memory_mib': 16384, 'max_agents_per_project': 2}}
+        got = self.plan(['org/big'] * 4 + ['org/small'] * 4, agents=3, projects=projects, max_projects=5)
+        self.assertEqual(sorted(got), ['org/big'] * 2 + ['org/small'] * 3)
+        policy = self.dispatch.parse_policy(dict(self.policy, projects=projects))
+        self.assertEqual(policy.for_project('org/big'), (8, 16384))
+        self.assertEqual(policy.agents_for_project('ORG/Big'), 2)
+        self.assertEqual(policy.agents_for_project('org/other'), 1)
+
+    def test_every_allocation_of_a_project_gets_the_project_budget(self):
+        data = dict(self.policy, max_agents_per_project=2)
+        plan = self.dispatch.plan_projects(self.dispatch.parse_policy(data),
+                {'pending': [self.task('metabolomics-us/RTQC_v1')] * 2, 'running': []}, {})
+        self.assertEqual(plan, [('metabolomics-us/RTQC_v1', (8, 16384))] * 2)
+
+    def test_max_projects_caps_distinct_projects_not_agents(self):
+        pending = ['org/a', 'org/a', 'org/b', 'org/b', 'org/c']
+        # two project slots: a and b get both agents, c waits (oldest first)
+        self.assertEqual(self.plan(pending, agents=2, max_projects=2), ['org/a', 'org/a', 'org/b', 'org/b'])
+        # a project that already holds an allocation may grow even when slots are full
+        jobs = '1|RUNNING|wpci-project:org/a\n2|RUNNING|wpci-project:org/z\n'
+        self.assertEqual(self.plan(pending, running=['org/a', 'org/z'], jobs=jobs, agents=2, max_projects=2), ['org/a'])
+
+    def test_oldest_first_across_projects_with_repeats(self):
+        self.assertEqual(self.plan(['org/a', 'org/b', 'org/a'], agents=3, max_projects=5), ['org/a', 'org/b', 'org/a'])
+
+    def test_invalid_max_agents_per_project_is_rejected(self):
+        for bad in [0, -1, 101, True, '3', 2.0, None]:
+            with self.subTest(top=bad), self.assertRaises(ValueError):
+                self.dispatch.parse_policy(dict(self.policy, max_agents_per_project=bad))
+            with self.subTest(project=bad), self.assertRaises(ValueError):
+                self.dispatch.parse_policy(dict(self.policy, projects={
+                    'org/x': {'cpus': 4, 'memory_mib': 8192, 'max_agents_per_project': bad}}))
+        with self.assertRaises(ValueError):  # unknown key in an override
+            self.dispatch.parse_policy(dict(self.policy, projects={'org/x': {'cpus': 4, 'memory_mib': 8192, 'other': 1}}))
+        with self.assertRaises(ValueError):  # defaults/maximum stay strict
+            self.dispatch.parse_policy(dict(self.policy, defaults={'cpus': 4, 'memory_mib': 8192, 'max_agents_per_project': 2}))
 
     def test_bootstrap_archive_requires_an_absolute_path_and_checksum(self):
         self.assertIsNone(self.agent.bootstrap_spec({}))

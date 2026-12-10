@@ -8,5 +8,5 @@ Type=oneshot
 User={{ woodpecker_project_ci_user }}
 Group={{ woodpecker_project_ci_user }}
 ExecStart=/usr/local/libexec/wpci-project-dispatch /etc/woodpecker/project-ci.json
-TimeoutStartSec={{ 60 + 30 * (woodpecker_project_ci_max_projects | int) }}
+TimeoutStartSec={{ 60 + 30 * (woodpecker_project_ci_max_projects | int) * (woodpecker_project_ci_max_agents_per_project | int) }}
 UMask=0077

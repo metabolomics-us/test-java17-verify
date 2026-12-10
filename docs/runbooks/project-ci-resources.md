@@ -1,10 +1,21 @@
 # Per-project Docker CI resources
 
-Each repository has one shared Slurm CPU/RAM budget. Multiple branches,
-pipelines and workflows from that repository do not get separate budgets:
-one allocation runs one workflow at a time, then exits. The next pending
-workflow gets a new allocation using the current project policy.
-All nested Docker builds and service containers stay inside that allocation.
+Each repository has one Slurm CPU/RAM budget **per allocation**. One
+allocation still runs exactly one workflow, then exits, and all nested Docker
+builds and service containers stay inside it. Up to `max_agents_per_project`
+allocations of the same repository run in parallel (each with its own private
+rootless Docker daemon and the repository's cpus/memory), so one busy repository
+does not queue behind itself. Pending, running and completing allocations and
+running workflows on untracked agents all count against that limit. The role
+default is 1 (the old behaviour); the cluster `head.yml` sets 3, so a repository
+may use at most 3 x its budget at once.
+
+Per repository the dispatcher starts
+`min(pending - idle allocations, max_agents_per_project - occupied)` new
+allocations, oldest pending workflow first. `max_projects` still caps the number
+of distinct repositories that hold allocations at once (a repository that already
+holds one may grow to its own limit), so the worst case is
+`max_projects x max_agents_per_project` allocations.
 
 Configure the cluster Ansible `group_vars/head.yml`:
 
@@ -15,12 +26,14 @@ woodpecker_project_ci_resources:
   metabolomics-us/RTQC_v1:
     cpus: 8
     memory_mib: 16384
+    max_agents_per_project: 2   # optional per-repository override
+woodpecker_project_ci_max_agents_per_project: 3   # global value
 ```
 
 The override above is an example, not the installed default. Omitted projects
 receive 4 logical CPUs and 8192 MiB. CPU counts must be positive and even on
 this SMT/core-scheduled pool. Current operator ceilings are 24 logical CPUs
-and 55296 MiB per project; at most two projects are allocated concurrently.
+and 55296 MiB per project; at most two projects (`woodpecker_project_ci_max_projects`) are allocated concurrently.
 These ceilings are configurable in the role defaults. Compute nodes are
 scheduled normally by Slurm; the controller runs no CI jobs and the earlier
 50% head-resource policy is not consumed by this pool.
