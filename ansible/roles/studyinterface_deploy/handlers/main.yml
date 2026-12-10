@@ -1,0 +1,6 @@
+---
+- name: restart studyinterface-mcp
+  ansible.builtin.systemd:
+    name: studyinterface-mcp.service
+    state: restarted
+    daemon_reload: true

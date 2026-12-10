@@ -97,6 +97,10 @@ vault_mcp_portal_oauth2_cookie_secret: "CHANGE-ME"   # 32 hex chars; oauth2-prox
 vault_gcbinbase_db_password: CHANGE_ME
 vault_minix_db_password: CHANGE_ME
 
+# Coreomics API token for studyinterface-mcp (roles/studyinterface_deploy): the same
+# SUBMISSION_API_TOKEN the prod Study Interface ECS task uses (Authorization: Token ...).
+vault_studyinterface_submission_api_token: CHANGE_ME
+
 # Only when venus_pg_tunnel_enabled: true (roles/venus_pg_tunnel): the PRIVATE
 # ed25519 key for the venus-tunnel account on venus.fiehnlab.ucdavis.edu.
 vault_venus_tunnel_ssh_key: CHANGE_ME

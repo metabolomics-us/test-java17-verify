@@ -1,0 +1,158 @@
+---
+- name: Deploy account (reachable only through its forced command)
+  ansible.builtin.user:
+    name: "{{ studyinterface_deploy_user }}"
+    system: true
+    shell: /bin/bash
+    home: "/var/lib/{{ studyinterface_deploy_user }}-home"
+    create_home: true
+    password: "!"
+
+# Warewulf's /etc/profile.d/ssh_setup.sh runs on this account's first ssh
+# session (RHEL's /etc/bashrc sources profile.d even for `bash -c`), mints a
+# ~/.ssh/cluster key and appends it to authorized_keys UNRESTRICTED -- a
+# second way in that skips the forced command. The script does nothing when
+# ~/.ssh/config exists, so one is laid down, root-owned so the account
+# cannot remove it.
+- name: ~/.ssh for the deploy account
+  ansible.builtin.file:
+    path: "/var/lib/{{ studyinterface_deploy_user }}-home/.ssh"
+    state: directory
+    owner: "{{ studyinterface_deploy_user }}"
+    group: "{{ studyinterface_deploy_user }}"
+    mode: "0700"
+
+- name: Keep Warewulf's ssh_setup.sh from minting a key here
+  ansible.builtin.copy:
+    dest: "/var/lib/{{ studyinterface_deploy_user }}-home/.ssh/config"
+    content: |
+      # Managed by Ansible (studyinterface_deploy role). Its existence is what stops
+      # /etc/profile.d/ssh_setup.sh adding an unrestricted key for this account.
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Remove a key ssh_setup.sh already minted
+  ansible.builtin.file:
+    path: "/var/lib/{{ studyinterface_deploy_user }}-home/.ssh/{{ item }}"
+    state: absent
+  loop: [cluster, cluster.pub]
+
+- name: Only the CI key, only from the fabric, only the one command
+  ansible.posix.authorized_key:
+    user: "{{ studyinterface_deploy_user }}"
+    exclusive: true
+    key: >-
+      restrict,from="{{ studyinterface_deploy_from }}",command="/usr/local/bin/studyinterface-deploy-request"
+      {{ studyinterface_deploy_ci_pubkey }}
+  when: studyinterface_deploy_ci_pubkey | length > 0
+
+- name: Say the CI deploy key is still missing
+  ansible.builtin.debug:
+    msg: >-
+      studyinterface_deploy_ci_pubkey is empty: the deploy account has no authorized
+      key and CI cannot deploy yet (docs/runbooks/mcp-studyinterface.md).
+  when: studyinterface_deploy_ci_pubkey | length == 0
+
+- name: State and log directories (root only)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ studyinterface_deploy_dir }}"
+    - "{{ studyinterface_deploy_log_dir }}"
+
+# Generated here and never leaves the host. Registered on the GitHub repo
+# as a READ-ONLY deploy key; see the README note in the wrapper.
+- name: GitHub deploy key (read-only on metabolomics-us/studyinterface-mcp)
+  community.crypto.openssh_keypair:
+    path: "{{ studyinterface_deploy_dir }}/github_ed25519"
+    type: ed25519
+    comment: "whiteale studyinterface-deploy (read-only)"
+    owner: root
+    group: root
+    mode: "0600"
+  register: studyinterface_deploy_github_key
+
+- name: Pin github.com's host key
+  ansible.builtin.copy:
+    src: github_known_hosts
+    dest: "{{ studyinterface_deploy_dir }}/github_known_hosts"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Wrappers
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - { src: studyinterface-deploy-request.j2, dest: /usr/local/bin/studyinterface-deploy-request }
+    - { src: studyinterface-deploy.j2, dest: /usr/local/sbin/studyinterface-deploy }
+    - { src: studyinterface-deploy-run.j2, dest: /usr/local/sbin/studyinterface-deploy-run }
+
+# validate: a malformed drop-in disables sudo for everyone on the head.
+- name: The one privileged command the deploy account may run
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/studyinterface-deploy
+    content: |
+      # Managed by Ansible (studyinterface_deploy role); edits are overwritten.
+      {{ studyinterface_deploy_user }} ALL=(root) NOPASSWD: /usr/local/sbin/studyinterface-deploy
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "visudo -cf %s"
+
+- name: Say which public key to register on GitHub
+  ansible.builtin.debug:
+    msg: >-
+      Read-only deploy key for metabolomics-us/studyinterface-mcp:
+      {{ studyinterface_deploy_github_key.public_key }}
+  when: studyinterface_deploy_github_key.changed
+
+# ---- the service itself ----
+- name: Service unit
+  ansible.builtin.copy:
+    src: studyinterface-mcp.service
+    dest: /etc/systemd/system/studyinterface-mcp.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart studyinterface-mcp
+
+- name: Runtime env directory
+  ansible.builtin.file:
+    path: /etc/studyinterface-mcp
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Say the Coreomics token is not in the vault yet
+  ansible.builtin.debug:
+    msg: >-
+      vault_studyinterface_submission_api_token is not defined: /etc/studyinterface-mcp/env
+      gets an empty SUBMISSION_API_TOKEN and the service refuses to start.
+  when: vault_studyinterface_submission_api_token is not defined
+
+- name: Runtime env (Coreomics token from the vault)
+  ansible.builtin.template:
+    src: studyinterface-mcp.env.j2
+    dest: /etc/studyinterface-mcp/env
+    owner: root
+    group: root
+    mode: "0600"
+  diff: false
+  notify: restart studyinterface-mcp
+
+- name: Service enabled and running
+  ansible.builtin.systemd:
+    name: studyinterface-mcp.service
+    enabled: true
+    state: started
