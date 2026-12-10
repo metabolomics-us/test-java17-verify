@@ -26,6 +26,7 @@ check(){ if grep -qE -- "$2" "$TPL"; then echo "  ok: $1"
 check "compute is declared and is the default"  '^PartitionName=compute .*Default=YES'
 check "mpi is declared exclusive"               '^PartitionName=mpi .*OverSubscribe=EXCLUSIVE'
 check "bigmem is declared on kvm-node-9"        '^PartitionName=bigmem Nodes=kvm-node-9'
+check "docker feature only on the rootless-Docker nodes" '^NodeName=kvm-node-\[1,3\] .*Feature=g7,docker$'
 check "high exists for hive name-compatibility" '^PartitionName=high '
 check "low exists for hive name-compatibility"  '^PartitionName=low '
 check "low mirrors hive's 7-day walltime"       '^PartitionName=low .*MaxTime=7-00:00:00'
@@ -43,6 +44,36 @@ if grep -qE '^PartitionName=(high|low) .*Default=YES' "$TPL"; then
   fail=1
 else
   echo "  ok: neither high nor low claims the default"
+fi
+
+# CI runs in `low` and waits behind everyone: low must have a strictly lower
+# PriorityTier than every other partition, and preemption must stay off (Slurm
+# would otherwise let higher tiers kill running jobs when PreemptType is
+# preempt/partition_prio).
+tier(){ grep -E "^PartitionName=$1 " "$TPL" | grep -oE 'PriorityTier=[0-9]+' | head -1 | cut -d= -f2; }
+low_tier=$(tier low)
+if [ -z "$low_tier" ]; then
+  echo "  FAIL: low has no PriorityTier"; fail=1
+else
+  for p in compute mpi bigmem high; do
+    t=$(tier "$p")
+    if [ -n "$t" ] && [ "$low_tier" -lt "$t" ]; then
+      echo "  ok: low (tier $low_tier) is strictly below $p (tier $t)"
+    else
+      echo "  FAIL: low (tier $low_tier) must be strictly below $p (tier ${t:-unset})"; fail=1
+    fi
+  done
+fi
+if grep -qE '^[[:space:]]*PreemptType[[:space:]]*=[[:space:]]*preempt/partition_prio' "$TPL"; then
+  echo "  FAIL: PreemptType=preempt/partition_prio would let tiers preempt running jobs"; fail=1
+else
+  echo "  ok: PreemptType is not preempt/partition_prio"
+fi
+if grep -qE '^[[:space:]]*PreemptMode[[:space:]]*=[[:space:]]*[A-Za-z]' "$TPL" \
+   && ! grep -qE '^[[:space:]]*PreemptMode[[:space:]]*=[[:space:]]*OFF' "$TPL"; then
+  echo "  FAIL: PreemptMode must stay OFF/unset"; fail=1
+else
+  echo "  ok: PreemptMode is OFF or unset"
 fi
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

@@ -199,6 +199,124 @@ class ProjectConfigurationIntegrationTests(unittest.TestCase):
             dispatch.submission('owner/repository', dispatch.Resources(8, 16384), Path('/policy.json'), config)
 
 
+class DockerConstraintTests(unittest.TestCase):
+    """Docker CI only works on nodes with the `docker` Slurm feature (kvm-node-[1,3])."""
+
+    def config(self, **extra):
+        base = {'job_name': 'wpci-whiteale-project', 'partition': 'low', 'reservation': '',
+                'walltime': '04:00:00', 'state_dir': '/controller/state', 'log_dir': '/shared/logs',
+                'cluster_file': '/shared/cluster.env', 'launcher': '/shared/agent'}
+        base.update(extra)
+        return base
+
+    def test_constraint_is_requested(self):
+        dispatch = load('wpci-project-dispatch')
+        from pathlib import Path
+        command = dispatch.submission('o/r', dispatch.Resources(4, 8192), Path('/p'), self.config(constraint='docker'))
+        self.assertIn('--constraint=docker', command)
+        self.assertIn('--partition=low', command)
+        self.assertEqual(command[-1], '/shared/agent')
+
+    def test_empty_or_missing_constraint_adds_no_flag(self):
+        dispatch = load('wpci-project-dispatch')
+        from pathlib import Path
+        for config in (self.config(constraint=''), self.config()):
+            command = dispatch.submission('o/r', dispatch.Resources(4, 8192), Path('/p'), config)
+            self.assertFalse(any(arg.startswith('--constraint') for arg in command))
+
+    def test_constraint_cannot_inject_arguments(self):
+        dispatch = load('wpci-project-dispatch')
+        from pathlib import Path
+        for bad in ('docker --wrap=id', 'docker,--x', '-x', 'docker&gpu'):
+            with self.assertRaises(ValueError):
+                dispatch.submission('o/r', dispatch.Resources(4, 8192), Path('/p'), self.config(constraint=bad))
+
+
+class ReservationOptionalTests(unittest.TestCase):
+    """Drives the real wpci-project-dispatch main() with real subprocess calls.
+    Slurm is not installed on dev/CI hosts, so scontrol, squeue and sbatch are
+    small shell executables on 'slurm_bin' (first on PATH) that mimic Slurm's
+    exit codes and output; sbatch records its argv. Only fetch_queue (HTTPS to
+    Woodpecker) is replaced in-process with a one-project queue."""
+
+    def run_dispatch(self, reservation, existing, scontrol_rc=None):
+        import json, os, stat, subprocess, tempfile
+        program = Path(__file__).resolve().parents[1] / 'wpci-project-dispatch'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            def exe(name, body):
+                f = bindir / name
+                f.write_text('#!/bin/sh\n' + body)
+                f.chmod(f.stat().st_mode | stat.S_IEXEC)
+            # scontrol mimics Slurm: rc 0 + ReservationName= when present;
+            # rc 1 + "Reservation X not found" when absent.
+            if scontrol_rc is not None:
+                exe('scontrol', 'echo "slurm_load_resv: Unable to contact slurm controller" >&2; exit 1\n')
+            elif existing:
+                exe('scontrol', 'echo "ReservationName=$3 StartTime=2026-01-01T00:00:00"\n')
+            else:
+                exe('scontrol', 'echo "Reservation $3 not found" >&2; exit 1\n')
+            exe('squeue', 'exit 0\n')
+            exe('sbatch', 'echo "$@" > "%s/sbatch.args"; echo 42\n' % root)
+            dispatch = load('wpci-project-dispatch')
+            dispatch.fetch_queue = lambda _path: {'paused': False, 'stats': {'pending_count': 1, 'running_count': 0},
+                'pending': [{'labels': {'backend': 'docker', 'repo': 'o/r'}, 'created': 1}], 'running': []}
+            config = {'policy': {'defaults': {'cpus': 4, 'memory_mib': 8192},
+                                 'maximum': {'cpus': 24, 'memory_mib': 55296},
+                                 'projects': {}, 'max_projects': 2},
+                      'job_name': 'wpci-whiteale-project', 'partition': 'low', 'reservation': reservation,
+                      'walltime': '04:00:00', 'state_dir': str(root / 'state'), 'log_dir': str(root / 'logs'),
+                      'cluster_file': str(root / 'cluster.env'), 'launcher': str(root / 'agent'),
+                      'dispatch_env': str(root / 'unused'), 'slurm_bin': str(bindir)}
+            path = root / 'config.json'
+            path.write_text(json.dumps(config))
+            import io, sys, contextlib
+            out = io.StringIO()
+            old_argv, old_path = sys.argv, os.environ['PATH']
+            sys.argv = ['wpci-project-dispatch', str(path)]
+            try:
+                with contextlib.redirect_stdout(out):
+                    try:
+                        code = dispatch.main()
+                    except RuntimeError:
+                        code = 'error'
+            finally:
+                sys.argv, os.environ['PATH'] = old_argv, old_path
+            args = (root / 'sbatch.args')
+            return code, out.getvalue(), args.read_text() if args.exists() else None
+
+    def test_existing_reservation_is_passed(self):
+        code, out, args = self.run_dispatch('whiteale-ci-share', existing=True)
+        self.assertEqual(code, 0)
+        self.assertIn('--reservation=whiteale-ci-share', args)
+        self.assertIn('--partition=low', args)
+        self.assertNotIn('does not exist', out)
+
+    def test_missing_reservation_is_dropped_and_logged_once(self):
+        code, out, args = self.run_dispatch('whiteale-ci-share', existing=False)
+        self.assertEqual(code, 0)
+        self.assertNotIn('--reservation', args)
+        self.assertEqual(out.count('does not exist; submitting without a reservation'), 1)
+
+    def test_empty_reservation_never_asks_scontrol(self):
+        code, out, args = self.run_dispatch('', existing=True, scontrol_rc=1)  # scontrol would fail if called
+        self.assertEqual(code, 0)
+        self.assertNotIn('--reservation', args)
+        self.assertNotIn('does not exist', out)
+
+    def test_unclear_scontrol_answer_submits_nothing(self):
+        code, out, args = self.run_dispatch('whiteale-ci-share', existing=True, scontrol_rc=1)
+        self.assertEqual(code, 'error')
+        self.assertIsNone(args)
+
+    def test_empty_reservation_validates(self):
+        dispatch = load('wpci-project-dispatch')
+        config = {'job_name': 'j', 'partition': 'low', 'reservation': '', 'walltime': '04:00:00',
+                  'state_dir': '/s', 'log_dir': '/l', 'cluster_file': '/c', 'launcher': '/a'}
+        self.assertNotIn('--reservation', ' '.join(dispatch.submission('o/r', dispatch.Resources(4, 1), Path('/p'), config)))
+
 
 if __name__ == '__main__':
     unittest.main()

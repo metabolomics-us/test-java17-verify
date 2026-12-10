@@ -320,8 +320,14 @@ woodpecker_project_ci_state: /var/lib/woodpecker-project-ci
 woodpecker_project_ci_logs: /mnt/beegfs/home/wohlgemuth/woodpecker/logs/project-ci
 woodpecker_project_ci_slurm_bin: ""
 woodpecker_project_ci_slurm_conf: /etc/slurm/slurm.conf
-woodpecker_project_ci_partition: compute
+# CI runs in `low`, the lowest PriorityTier (slurm.conf.j2), so it waits behind
+# everyone else's jobs; there is no preemption.
+woodpecker_project_ci_partition: low
+# Optional. Used only while it exists (checked at every submission); "" = none.
+# Removal procedure: docs/runbooks/project-ci-resources.md.
 woodpecker_project_ci_reservation: whiteale-ci-share
+# Slurm node feature the Docker CI jobs need (slurm.conf.j2 sets it on kvm-node-[1,3]).
+woodpecker_project_ci_constraint: docker
 woodpecker_project_ci_walltime: "04:00:00"
 
 # Immutable public bootstrap images, exported once from the controller cache.

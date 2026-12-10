@@ -188,7 +188,10 @@ def fetch_queue(credentials_path: str) -> dict:
 
 
 def submission(project: str, budget: Resources, config_path: Path, config: dict) -> List[str]:
-    for key in ['job_name', 'partition', 'reservation']:
+    # An empty reservation means "no reservation"; every other setting is required.
+    for key in ['job_name', 'partition', 'reservation', 'constraint']:
+        if key in ('reservation', 'constraint') and config.get(key, '') == '':
+            continue
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', config[key]):
             raise ValueError('invalid scheduler setting')
     for key in ['cluster_file', 'launcher', 'state_dir', 'log_dir']:
@@ -205,14 +208,35 @@ def submission(project: str, budget: Resources, config_path: Path, config: dict)
                 or not isinstance(checksum, str) or not re.fullmatch(r'[0-9a-f]{64}', checksum)):
             raise ValueError('invalid bootstrap archive settings')
         export += ',WPCI_DOCKER_BOOTSTRAP_ARCHIVE=' + archive + ',WPCI_DOCKER_BOOTSTRAP_SHA256=' + checksum
+    reservation = ['--reservation=' + config['reservation']] if config['reservation'] else []
+    # Docker CI only works on nodes with the `docker` Slurm feature; without the
+    # constraint, Slurm may place the job on a node where it always fails.
+    constraint = ['--constraint=' + config['constraint']] if config.get('constraint', '') else []
     return ['sbatch', '--parsable', '--job-name=' + config['job_name'],
-            '--partition=' + config['partition'], '--reservation=' + config['reservation'],
+            '--partition=' + config['partition'], *reservation, *constraint,
             '--nodes=1', '--ntasks=1', '--cpus-per-task=' + str(budget.cpus),
             '--mem=' + str(budget.memory_mib) + 'M', '--time=' + walltime,
             '--no-requeue', '--signal=B:TERM@180', '--comment=wpci-project:' + project.lower(),
             '--output=' + str(Path(config['log_dir']) / 'project-agent-%j.out'),
             export,
             config['launcher']]
+
+
+def reservation_exists(name: str) -> bool:
+    """True if `scontrol show reservation NAME` lists it right now.
+
+    The reservation is optional: it may be deleted at any time, and a job that
+    names a missing reservation is refused. Anything other than a clear answer
+    (controller unreachable, timeout) raises, so no job is submitted blind.
+    """
+    result = subprocess.run(['scontrol', 'show', 'reservation', name], text=True,
+                            capture_output=True, timeout=30)
+    text = result.stdout + result.stderr
+    if result.returncode == 0 and re.search(r'(^|\s)ReservationName=' + re.escape(name) + r'(\s|$)', result.stdout):
+        return True
+    if 'not found' in text or 'No reservations' in text:
+        return False
+    raise RuntimeError('could not determine whether the reservation exists')
 
 
 def definitive_refusal(stderr: str) -> bool:
@@ -261,6 +285,9 @@ def main() -> int:
             return 0
         queue = fetch_queue(config['dispatch_env'])
         capacity = len(plan_projects(policy, queue, jobs))
+        if capacity and config['reservation'] and not reservation_exists(config['reservation']):
+            print('reservation ' + config['reservation'] + ' does not exist; submitting without a reservation', flush=True)
+            config = dict(config, reservation='')
         submitted = 0
         for project, budget in plan_projects(policy, queue, jobs, respect_capacity=False):
             if submitted >= capacity:

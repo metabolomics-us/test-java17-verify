@@ -32,7 +32,25 @@ Changing Ansible policy affects future allocations, not an already running
 build. Invalid or above-ceiling policies fail validation before installation.
 
 `wpci-project-dispatch.timer` checks pending work every minute. It submits
-`wpci-whiteale-project` jobs into the existing `whiteale-ci-share` reservation.
+`wpci-whiteale-project` jobs into partition `low` (the lowest PriorityTier, so
+CI waits behind other users' jobs; no preemption) and, while it exists, into the
+`woodpecker_project_ci_reservation` reservation (default `whiteale-ci-share`).
+At each submission the dispatcher runs `scontrol show reservation <name>`: if
+the reservation exists it passes `--reservation`; if it does not, it logs
+`reservation <name> does not exist; submitting without a reservation` and
+submits without it. If scontrol gives no clear answer, nothing is submitted.
+An empty `woodpecker_project_ci_reservation: ""` disables the reservation.
+
+### Removing the whiteale-ci-share reservation (no nodes reserved for CI)
+
+The reservation was created by hand and is not in this repo. Order:
+
+1. Merge and apply this change (head role for `slurm.conf`, woodpecker role for
+   the dispatcher). The dispatcher now tolerates the reservation being absent.
+2. As root on whiteale: `scontrol delete reservation=whiteale-ci-share`, then
+   `scontrol reconfigure` (picks up the `PriorityTier` change in `slurm.conf`).
+3. Follow-up PR: set `woodpecker_project_ci_reservation: ""` in
+   `ansible/roles/woodpecker/defaults/main.yml` and apply.
 Pending, running and completing allocations all count toward the project
 budget. Queue or scheduler errors stop submission. An uncertain `sbatch`
 result leaves a `submission-uncertain` marker in the configured state directory;
