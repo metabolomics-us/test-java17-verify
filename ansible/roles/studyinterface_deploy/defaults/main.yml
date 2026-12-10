@@ -1,0 +1,47 @@
+---
+# studyinterface.mcp.metabolomics.us: the read-only Study Interface MCP server on the head
+# (Coreomics submission data via metabolomics-us/studyinterface). Code reaches it from
+# metabolomics-us/studyinterface-mcp by the minix/masswiki pattern: a push to main runs a
+# Woodpecker step that asks, over a forced-command key, for "deploy <sha>"; the head re-checks
+# the SHA against GitHub and runs the repo's deploy/whiteale/deploy.sh. nginx's vhost is in
+# roles/nginx. Runbook: docs/runbooks/mcp-studyinterface.md
+studyinterface_deploy_user: studyinterface-deploy
+studyinterface_deploy_repo: git@github.com:metabolomics-us/studyinterface-mcp.git
+studyinterface_deploy_dir: /var/lib/studyinterface-deploy
+studyinterface_deploy_log_dir: /var/log/studyinterface-deploy
+# Where the CI agents connect from (same ranges and evidence as masswiki_deploy_from).
+studyinterface_deploy_from: "192.168.5.0/24,169.237.233.0/24"
+# Public half of the key held by the Woodpecker secret studyinterface_deploy_ssh_key
+# (events: push only) on metabolomics-us/studyinterface-mcp. While empty the deploy account
+# gets NO authorized key, so nothing can reach the forced command.
+studyinterface_deploy_ci_pubkey: >-
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIODQwTvfEvhCnCRe8TuP4YVgdsw5d7X+7pclJUV42sSR
+  woodpecker studyinterface-mcp deploy (push to main only)
+
+# The service runs from a Python 3.12 venv (the MCP SDK needs >= 3.10; the head's
+# python3 is 3.9). deploy/whiteale/deploy.sh builds the venv with this interpreter.
+studyinterface_mcp_python: /usr/bin/python3.12
+# Loopback port the service listens on; the nginx upstream in
+# roles/nginx/files/conf.d/studyinterface-mcp.conf must match.
+studyinterface_mcp_port: 8085
+studyinterface_mcp_hostname: studyinterface.mcp.metabolomics.us
+studyinterface_mcp_allowed_groups: mcp-studyinterface,Administrators
+
+# Runtime configuration (/etc/studyinterface-mcp/env). The Coreomics token is vaulted; it is
+# referenced with a default so a converge before the vault entry exists renders an empty
+# token (the service then refuses to start: its config fails closed) instead of aborting
+# the play. Never put a real value here.
+studyinterface_mcp_env:
+  STUDYINTERFACE_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
+  # Same Cognito pool and client-id allowlist as minix/masswiki (group_vars/all/main.yml).
+  STUDYINTERFACE_MCP_OIDC_CLIENT_IDS: "{{ mcp_cognito_client_ids }}"
+  STUDYINTERFACE_MCP_OIDC_JWKS_URI: "{{ mcp_cognito_issuer }}/.well-known/jwks.json"
+  STUDYINTERFACE_MCP_ALLOWED_GROUPS: "{{ studyinterface_mcp_allowed_groups }}"
+  STUDYINTERFACE_MCP_PUBLIC_URL: "https://{{ studyinterface_mcp_hostname }}/mcp"
+  STUDYINTERFACE_MCP_ALLOWED_HOSTS: "{{ studyinterface_mcp_hostname }},localhost:*,127.0.0.1:*"
+  STUDYINTERFACE_MCP_PORT: "{{ studyinterface_mcp_port }}"
+  # Production upstreams (studyinterface ECS service Study-interface, Route53 study.metabolomics.us).
+  STUDYINTERFACE_BASE_URL: https://study.metabolomics.us
+  COREOMICS_API_BASE_URL: https://ucdavis.coreomics.com
+  COREOMICS_LAB: META
+  SUBMISSION_API_TOKEN: "{{ vault_studyinterface_submission_api_token | default('') }}"
