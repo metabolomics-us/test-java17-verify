@@ -234,6 +234,31 @@
   ansible.builtin.include_tasks: project-ci.yml
   when: woodpecker_project_ci | bool
 
+# The hive failover needs only three things from dispatcher.yml -- the CI
+# directories, the published-state directory, and its own cron entry -- and
+# must NOT pull in the rest. That file also asserts the dispatcher API token
+# and installs the whiteale.env cron, so including it wholesale under a second
+# flag would silently re-enable a dispatcher that is deliberately off.
+- name: Hive failover dispatch (independent of the whiteale dispatcher)
+  ansible.builtin.include_tasks: hive-failover.yml
+  when: woodpecker_hive_failover
+
+# Turning the flag off must also uninstall the cron it installed. The include
+# above is skipped when the flag is false, so nothing inside hive-failover.yml
+# can ever run to remove the entry, and ansible.builtin.cron is additive: an
+# entry installed by an earlier converge with the flag on stays in the CI user's
+# crontab forever. That is the failure the comments in hive-failover.yml warn
+# about -- when hive returns and the operator sets woodpecker_hive_failover: false,
+# whiteale would keep dispatching agents that claim hive work. This task is the
+# other half of the flag, and it is idempotent: absent is already absent once
+# the entry is gone, so it reports no change on subsequent converges.
+- name: Remove the hive failover dispatch cron when the flag is off
+  ansible.builtin.cron:
+    name: woodpecker-dispatch-hive-failover
+    user: "{{ woodpecker_ci_user }}"
+    state: absent
+  when: not (woodpecker_hive_failover | bool)
+
 - name: Local Docker agent next to the server
   ansible.builtin.include_tasks: local-agent.yml
   when: woodpecker_local_agent

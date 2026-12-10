@@ -31,3 +31,8 @@ ansible/.ansible/
 # Written by bootstrap/handoff.sh on the head to record which commit it delivered. It names the
 # workstation that delivered the tree, so it is machine-local evidence, not repo content.
 .cluster-rev
+
+# Failover monitor runtime output (logs, pid) -- regenerated each run
+.ci-monitor/*.log
+.ci-monitor/*.out
+.ci-monitor/*.pid

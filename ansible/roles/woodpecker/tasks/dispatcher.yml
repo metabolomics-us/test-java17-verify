@@ -117,9 +117,17 @@
 # Where the dispatcher publishes the state hive reads (nginx serves it at
 # /ci-state/whiteale.json). Owned by the CI user: cron writes it, nginx
 # only reads it.
+#
+# This directory is created HERE and must exist before any dispatcher runs.
+# Observed 2026-12-07 on the head: /opt/woodpecker-ci did not exist, so the
+# failover dispatcher aborted its own state write with
+# "[Errno 13] Permission denied: '/opt/woodpecker-ci'" -- a MISSING directory
+# reported as a permissions problem, which is the kind of error that sends an
+# operator off fixing the wrong thing. Because woodpecker_dispatcher is false
+# on this host, the task that creates it had never run.
 - name: Directory for the published dispatcher state
   ansible.builtin.file:
-    path: /opt/woodpecker-ci/state
+    path: "{{ woodpecker_state_dir }}"
     state: directory
     owner: "{{ woodpecker_ci_user }}"
     group: "{{ woodpecker_ci_user }}"

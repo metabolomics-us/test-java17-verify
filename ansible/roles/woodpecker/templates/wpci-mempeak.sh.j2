@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Measure PEAK per-build memory on the CI nodes, so the pool's --mem can be
+# sized from evidence instead of a remembered figure.
+#
+# WHY THIS EXISTS. whiteale-hive-failover.env asks for --mem=18G and cites
+# "peak agent RSS is 16G (sacct MaxRSS)". That figure could not be reproduced:
+# sacct MaxRSS is EMPTY for the running agent on this cluster, even though
+# JobAcctGatherType=jobacct_gather/cgroup is configured. What was measured
+# directly on kvm-node-3 is far smaller -- woodpecker-agent at ~41 MB, and four
+# concurrent workflow containers at ~700 MB each. Either 16G was real during a
+# heavy build or it was a one-off spike that got generalised into the request.
+# Only watching a real build settles it, and that is what this does.
+#
+# WHAT IT RECORDS, and why per-build matters. A node-wide number would hide
+# exactly the thing worth knowing: different builds need different amounts. So
+# every sample is attributed to the WORKFLOW STEP that is running, using the
+# wp_step / wp_uuid labels Woodpecker puts on each container. The output is one
+# row per (step, node) with the peak seen, not an average that dilutes spikes.
+#
+# A CRITICAL CONSTRAINT this has to work around. Workflow containers are NOT
+# separate Slurm jobs -- they run inside an agent's allocation, so Slurm's
+# accounting sees only the agent job and cannot schedule against the memory a
+# container actually holds. ConstrainRAMSpace=yes means an under-sized request
+# gets the job killed rather than reclaimed. So this records what the agent's
+# single request has to cover: agent + every container it runs, concurrently.
+#
+# Usage:  wpci-mempeak.sh [interval_seconds] [output_file]
+# Runs in the foreground; pair with the cron entry in the role.
+set -uo pipefail
+
+INTERVAL="${1:-30}"
+OUT="${2:-/mnt/beegfs/home/wohlgemuth/woodpecker/logs/mempeak.tsv}"
+NODE="$(hostname -s)"
+
+mkdir -p "$(dirname "$OUT")"
+# Header only if new, so repeated runs append into one history.
+if [[ ! -f "$OUT" ]]; then
+  printf 'ts\tnode\tscope\tstep\trss_kb\tcontainer_mem\tcpu_pct\ttotal_used_mb\tavail_mb\n' >"$OUT"
+fi
+
+log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
+
+# Peak tracking is done in awk on read: a running max per (node, step) is what
+# the sizing question needs, and recomputing it from the full history keeps the
+# sampler stateless -- it can be restarted without losing the recorded peaks.
+summarise() {
+  awk -F'\t' 'NR>1 {
+    key=$2"\t"$4
+    if ($5+0 > peak[key]) { peak[key]=$5+0; who[key]=$2 }
+    cm=$6+0; if (cm > cmpeak[key]) cmpeak[key]=cm
+  } END {
+    printf "  %-12s %-22s %10s %12s\n","NODE","STEP","PEAK_RSS_KB","PEAK_CTR_MEM"
+    for (k in peak) {
+      n=split(k,a,"\t")
+      printf "  %-12s %-22s %10d %12s\n", a[1], (a[2]==""?"-":a[2]), peak[k], cmpeak[k]
+    }
+  }' "$OUT"
+}
+
+log "mempeak sampling node=$NODE every ${INTERVAL}s -> $OUT"
+
+# Each tick is one sample; a failure to read docker or scontrol must not kill
+# the loop, because the value of this is continuity across a long build.
+while :; do
+  ts="$(date -u +%FT%TZ)"
+
+  # Node-level memory pressure. free -m is in MB; avail is what a new job could
+  # actually get without evicting page cache.
+  #
+  # free's Mem row carries SIX numeric fields after the label: total, used, free,
+  # shared, buff/cache, available. awk's $1 is the "Mem:" label itself, so
+  # available is $7 and the variables must be ordered to land on it. The old line
+  # printed $2..$6 into five variables, which bound avail to the FOURTH field,
+  # shared. On the head that reads 2314 against a real available of 88268, so
+  # every TSV row understated free memory by a factor of 38 and an operator
+  # sizing --mem from it would have concluded the node was nearly out of memory.
+  # buff/cache is named and dropped; it is not what a new job gets.
+  #
+  # Both sides must move together. Widening the awk to $2..$7 on its own was tried
+  # first and does not work: read assigns positionally, so the new field has to be
+  # claimed by a variable or it is discarded and avail still binds to shared.
+  # Verified against the head's live output -- OLD bound avail=2314 (shared),
+  # NEW binds avail=88268 (available).
+  read -r total used free _shared _cache avail < <(free -m | awk '/^Mem:/{print $2,$3,$4,$5,$6,$7}')
+
+  # The agent process itself. pgrep, not a hardcoded name: the docker and
+  # apptainer agents have different binaries and both may be present. The role
+  # defines both wpci-agent and wpci-docker-agent, so the pattern has to cover
+  # both. 'wpci-.*-agent' does NOT: the literal dash between .* and agent is
+  # load-bearing, and wpci-agent has no separator there, so the Apptainer pool's
+  # agent was never sampled -- which is the pool this branch exists to size.
+  # Checked as anchored regexes: '^wpci-.*-agent$' matches wpci-docker-agent but
+  # not wpci-agent, while '^wpci-.*agent$' matches both.
+  #
+  # statm field 2 is resident memory, not field 1. The fields are in pages and are
+  # size, resident, shared, text, lib, data, dt. Measured on the head for one
+  # process, all three sources at once:
+  #     statm:             641 345 320 2 0 89 0
+  #     VmSize from status: 2564 kB      = 641 pages * 4 kB  (field 1)
+  #     VmRSS  from status: 1380 kB      = 345 pages * 4 kB  (field 2)
+  # Field 1 is the virtual address space. The column is named rss_kb and the whole
+  # point of this sampler is to give the numbers --mem gets resized from, so it has
+  # to be resident. Reading field 1 recorded VmSize under an RSS name, which on this
+  # node was 2564 against a real 1380; the inflation is a property of the process,
+  # not a fixed factor.
+  agent_kb="$(pgrep -f 'wpci-.*agent' 2>/dev/null | head -1 | \
+    xargs -r -I{} awk '{print $2}' /proc/{}/statm 2>/dev/null)"
+  [[ -n "${agent_kb:-}" ]] && agent_kb=$(( agent_kb * 4 ))
+
+  # Per-step container sampling. wp_step labels the step, wp_uuid the build;
+  # docker stats gives MemUsage as "used / limit".
+  docker ps --format '{{ '{{.Names}}' }}' 2>/dev/null | grep '^wp_' | while read -r cname; do
+    step="$(docker inspect --format '{{ '{{index .Config.Labels "wp_step"}}' }}' "$cname" 2>/dev/null)"
+    [[ -z "$step" ]] && step="unknown"
+    mem="$(docker stats --no-stream --format '{{ '{{.MemUsage}}' }}' "$cname" 2>/dev/null | cut -d/ -f1)"
+    cpu="$(docker stats --no-stream --format '{{ '{{.CPUPerc}}' }}' "$cname" 2>/dev/null)"
+    printf '%s\t%s\tcontainer\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "$ts" "$NODE" "$step" "${agent_kb:-0}" "${mem:-0}" "${cpu:-0}" "$used" "$avail" >>"$OUT"
+  done
+
+  # A row for the agent even when no container is running, so idle periods are
+  # visible in the history rather than silently absent.
+  if [[ -z "$(docker ps --format '{{ '{{.Names}}' }}' 2>/dev/null | grep '^wp_' || true)" ]]; then
+    printf '%s\t%s\tagent\t-\t%s\t0\t0\t%s\t%s\n' \
+      "$ts" "$NODE" "${agent_kb:-0}" "$used" "$avail" >>"$OUT"
+  fi
+
+  sleep "$INTERVAL"
+done

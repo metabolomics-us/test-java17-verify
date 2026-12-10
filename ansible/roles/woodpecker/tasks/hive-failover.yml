@@ -1,0 +1,223 @@
+---
+# The hive failover: keep hive-routed work moving while hive is down.
+#
+# WHY THIS EXISTS
+#
+# The server stamps `cluster=hive` on every workflow that declares no labels of
+# its own (WOODPECKER_DEFAULT_WORKFLOW_LABELS in server.env), because the local
+# Docker agent cannot run Apptainer workflows and must not steal them. While
+# hive is up, hive's own agents claim that work.
+#
+# hive has been in maintenance since 2026-12-07 (until 2026-12-14). With hive
+# down, no agent in the fleet advertises cluster=hive, so every task asking for
+# it sat `pending` forever -- a week of CI that never ran, across every repo.
+#
+# THE WORKAROUND, and why it is a workaround
+#
+# clusters/whiteale-hive-failover.env runs the Apptainer pool on whiteale
+# hardware -- hardware that CAN execute those workflows -- and declares NO
+# cluster label, so wpci-dispatch's compatible() accepts any cluster (it only
+# refuses a mismatch the pool itself declares). It also declares
+# backend=local explicitly, which is a negative capability: docker work stays
+# on the Docker agents instead.
+#
+# RELABELLING THE DOCKER AGENTS `cluster=hive` IS NOT AN OPTION. Those
+# workflows are written for the Apptainer pool (wpci-agent runs
+# `apptainer exec` inside one fixed image), so `image: bash` names an EXECUTABLE
+# there; a Docker agent reads it as an image reference and fails at checkout in
+# ~2s with exit 255 and no logs. That turns a silent queue into 57 fast
+# failures and burns the forge status API -- strictly worse.
+#
+# WHY IT IS ON A SCHEDULE AND NOT LAUNCHED BY HAND
+#
+# It was launched by hand once, on 2026-12-07 at 16:15. Ten agents were
+# submitted; ONE ran for a few minutes, and the other nine never started at all
+# (no log file; sacct shows them never ran, reaped PENDING (Priority)). Within
+# ten minutes the queue was back to where it started. A pool that has to be
+# relaunched by hand is not a fix: agents idle-exit by design after
+# WPCI_IDLE_EXIT_SECS (600), so something has to keep topping them up, and the
+# per-minute tick is that something. The dispatcher is idempotent -- it counts
+# its own pending and inflight work before submitting -- so ticking every
+# minute does not double-submit.
+#
+# SIZING, and why the numbers are small. POOL_hivefailover_MAX in the env file
+# says 12, and that is roughly 4x what the reservation can host. Measured on
+# 2026-12-07, not estimated: each agent is one Slurm job at --cpus-per-task=8
+# --mem=18G, and the reservation whiteale-ci-share is kvm-node-[1,3] at 24
+# cores -- of which kvm-node-1 has been DOWN+NOT_RESPONDING since 2026-10-21.
+# So the reservation's nominal 48 cores are really 24, all on kvm-node-3.
+#
+# MEMORY, not CPU, binds first. node-3 measures CPUTot=24 CPUAlloc=8
+# RealMemory=57000 AllocMem=24576 FreeMem=47546: 16 free CPUs but only 32424MB
+# free, because the long-running wpci-whiteale-docker and iw-whiteale-gateway
+# jobs hold 24576MB. 16//8 = 2 agents by CPU, 32424//18432 = 1 by memory.
+# MAX=12 would ask for 96 cores and 216G.
+#
+# Two ways this could grow, neither of them a config edit here:
+#   * Repair kvm-node-1 -- 48 cores and ~114G would admit about 4 agents.
+#   * The 18G request is a SCHEDULING reservation, not measured RSS (16G, per
+#     sacct MaxRSS, per the env's own comment). Several jobs DO share a node
+#     with unequal allocations -- verified on 2026-12-07 with 4G and 20G jobs
+#     co-resident on node-3 -- and cgroup enforces per job (ConstrainRAMSpace
+#     =yes), so a tighter request raises concurrency at the cost of OOM risk.
+# Do not raise MAX above what a live node can actually host: jobs that cannot be
+# satisfied sit PENDING and get reaped, which is the phantom capacity this role
+# exists to avoid.
+#
+# WHEN TO TURN THIS OFF. When hive returns. This is a maintenance-window
+# workaround with an expiry date; leaving it on means whiteale keeps claiming
+# hive work indefinitely. Setting woodpecker_hive_failover to false removes the
+# cron entry with it: the include below is skipped, and the matching
+# state: absent cron task in main.yml takes the entry out. That pair is why
+# flipping this flag is enough on its own -- if you move or rename either half,
+# the flag silently stops being a kill switch.
+#
+# This runs independently of the whiteale dispatcher in dispatcher.yml, which
+# stays off on this host: that file also asserts the dispatcher API token and
+# installs the whiteale.env cron, so sharing an include would re-enable a
+# dispatcher that is deliberately disabled.
+
+# The directories the dispatcher and its agents need on shared storage. Only
+# the two it actually writes to: the runner tree and the log dir. (The full
+# whiteale dispatcher also lays out bin/images/secrets, but those already exist
+# on this host from the earlier build, and recreating a secrets directory here
+# would widen what the failover touches for no benefit.)
+- name: Runner and log directories on shared storage (failover)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    mode: "0755"
+  loop:
+    - "{{ woodpecker_runner_dir }}"
+    - "{{ woodpecker_logs_dir }}"
+
+# Created here and nowhere else. On 2026-12-07 this directory did not exist, so
+# the failover dispatcher's own state write failed with
+# "[Errno 13] Permission denied: '/opt/woodpecker-ci'" -- a MISSING directory
+# reported as a permissions problem, which sends an operator off fixing the
+# wrong thing. Owned by the CI user: cron writes it, nginx only reads it.
+- name: Directory for the published dispatcher state (failover)
+  ansible.builtin.file:
+    path: "{{ woodpecker_state_dir }}"
+    state: directory
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    mode: "0755"
+
+# The failover env was hand-authored on the head during the outage and is not
+# managed by this role, so a re-cloned or rebuilt runner silently loses it and
+# the cron below then fails once a minute into a log nobody reads. Fail loudly
+# instead, the same way the dispatcher asserts the clone still has the paths it
+# points cron at.
+- name: The failover env file exists in the clone
+  ansible.builtin.stat:
+    path: "{{ woodpecker_runner_dir }}/clusters/whiteale-hive-failover.env"
+  register: woodpecker_failover_env
+
+- name: Refuse to schedule a failover whose env file is missing
+  ansible.builtin.assert:
+    that: woodpecker_failover_env.stat.exists
+    fail_msg: >-
+      woodpecker_hive_failover is on but
+      {{ woodpecker_runner_dir }}/clusters/whiteale-hive-failover.env does
+      not exist. That file was hand-authored on the head during the 2026-12-07
+      hive outage and is not managed here. Commit it into woodpecker-slurm and
+      bump woodpecker_slurm_version, or set woodpecker_hive_failover to false.
+
+- name: Dispatch the hive failover pool every minute
+  ansible.builtin.cron:
+    name: woodpecker-dispatch-hive-failover
+    user: "{{ woodpecker_ci_user }}"
+    minute: "*"
+    # Its own cron name, not woodpecker-dispatch: that entry drives
+    # clusters/whiteale.env and this one drives the failover env, and the two
+    # must be removable independently.
+    job: >-
+      {{ woodpecker_runner_dir }}/bin/wpci-dispatch
+      {{ woodpecker_runner_dir }}/clusters/whiteale-hive-failover.env
+      >> {{ woodpecker_logs_dir }}/dispatch-failover.log 2>&1
+
+- name: Say what this does and how long it should last
+  ansible.builtin.debug:
+    msg: >-
+      Hive failover dispatch is ON: clusters/whiteale-hive-failover.env runs
+      every minute. This is a maintenance-window workaround for hive being down
+      (2026-12-07 .. 2026-12-14) -- remove woodpecker_hive_failover when hive
+      returns. Concurrency is limited by MEMORY, not CPUs: the reservation's
+      only live node admits one 18G agent while its long-running jobs hold
+      43008MB. See the SIZING comment above before raising MAX.
+
+# ---- peak-memory sampler ----------------------------------------------------
+# The Apptainer pool asks Slurm for --mem=18G and justifies it with "peak agent
+# RSS is 16G (sacct MaxRSS)". That figure could not be reproduced: sacct MaxRSS
+# is EMPTY for the running agent here even though
+# JobAcctGatherType=jobacct_gather/cgroup is configured. Measured directly on
+# kvm-node-3, woodpecker-agent sits around 41 MB and four concurrent workflow
+# containers around 700 MB each. So either 16G was real during a heavy build, or
+# it was a one-off spike that became the request for every job.
+#
+# That distinction decides how many agents a node can host, and it cannot be
+# read off the scheduler: workflow containers are NOT separate Slurm jobs, they
+# run inside an agent's allocation, so Slurm sees only the agent job and cannot
+# schedule against memory a container actually holds. With
+# ConstrainRAMSpace=yes an under-sized request gets the job killed rather than
+# reclaimed, so guessing low is not a cheap mistake.
+#
+# wpci-mempeak.sh samples every container, attributed to its workflow step via
+# the wp_step label, and appends one row per sample. Peaks are recomputed from
+# the whole file on read, so the sampler is stateless and restarts lose no
+# history. It records per step deliberately: the question is how much each KIND
+# of build needs, and a node-wide average would hide exactly that spread.
+#
+# Off by default. It writes into the runner's logs directory continuously, so
+# enabling it is a deliberate act and the file is meant to be read after a heavy
+# build, then --mem resized from what it shows.
+- name: Install the peak-memory sampler
+  ansible.builtin.template:
+    src: wpci-mempeak.sh.j2
+    dest: "{{ woodpecker_runner_dir }}/bin/wpci-mempeak.sh"
+    mode: "0755"
+  when: woodpecker_mempeak_enabled | bool
+
+# The failover monitor. It exists because the pool's health is not readable from
+# any one command, and misreading it caused a wrong conclusion here: squeue shows
+# only QUEUED agent jobs, so a healthy pool running one agent at a time looks
+# identical to a dead one. sacct is the source of truth for progress; the
+# Woodpecker API is what shows whether the backlog is actually shrinking, which
+# is the question that matters -- a pool can be healthy and still be losing to
+# the rate new work arrives.
+#
+# Each tick records pending, running, queued agents, and the completed/running
+# agent tally. The trend across ticks is the signal; a single tick is noise.
+# It alerts on pending above 40, and on zero completed agents -- the latter with
+# a note to check sacct, so the failure mode that confused this session is
+# named in the alert rather than repeated.
+#
+# NOT started by this role. It writes a log continuously and needs the Woodpecker
+# token, which is not present on the head (verified: reading
+# ~/.config/woodpecker/token fails there), so it is meant to be run interactively
+# or wherever the token exists. The template guards the missing token and still
+# reports the Slurm side rather than exiting.
+- name: Install the failover monitor
+  ansible.builtin.template:
+    src: wpci-monitor.sh.j2
+    dest: "{{ woodpecker_runner_dir }}/bin/wpci-monitor.sh"
+    mode: "0755"
+  when: woodpecker_hive_failover | bool
+
+- name: Report the sampler state
+  ansible.builtin.debug:
+    msg: >-
+      {% if woodpecker_mempeak_enabled | bool %}
+      Peak-memory sampler installed at {{ woodpecker_runner_dir }}/bin/wpci-mempeak.sh,
+      writing to {{ woodpecker_runner_dir }}/logs/mempeak.tsv. It is NOT started
+      here: run it during a heavy build, read the per-step peaks, then resize
+      --mem from that evidence.
+      {% else %}
+      Peak-memory sampler not installed (woodpecker_mempeak_enabled is false).
+      {% endif %}
+      Failover monitor installed at {{ woodpecker_runner_dir }}/bin/wpci-monitor.sh;
+      run it with the Woodpecker token available -- it is not started automatically.
+  when: woodpecker_hive_failover | bool

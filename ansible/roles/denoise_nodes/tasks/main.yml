@@ -88,19 +88,84 @@
 
 # DRAIN rather than editing slurm.conf: it persists in Slurm's state save,
 # reverses with one command, and touches no config on the slurmctld host.
+#
+# Two defects, not one, and mirroring flasheic_nodes at the time copied both.
+#
+# The format has to be quoted, because ansible.builtin.command splits the line
+# shell-style and an unquoted second format word becomes a stray positional
+# operand that sinfo silently drops while still exiting 0.
+#
+# And the field has to be %E. flasheic_nodes asked for %R, which is Slurm's
+# PARTITION field, so the reason this block's conditions look for was never in the
+# output at all. Measured on kvm-node-7: %T %R prints "allocated compute" and the
+# other partitions, while %T %E prints "allocated none". ansible/playbooks/
+# health-check.yml, which predates this work, already reads '%N|%T|%E' and names
+# the task "Snapshot node states (node, state, reason)".
+#
+# The wrong field is not cosmetic here either: the resume and warn tasks below
+# test denoise_drain_reason against this stdout, so with %R neither condition can
+# ever be true, a node this role drained is never returned to scheduling, and the
+# warning prints the partition name as though Slurm had reported it as a reason.
 - name: Is each node already drained
-  ansible.builtin.command: "sinfo -h -N -n {{ item }} -o %T"
+  ansible.builtin.command: "sinfo -h -N -n {{ item }} -o '%T %E'"
   register: denoise_node_state
   changed_when: false
   check_mode: false
   loop: "{{ denoise_nodes }}"
 
+# The drain is now opt-in, mirroring flasheic_drain. Both roles manage the same
+# pair of nodes, so an unconditional drain here would resume-and-then-drain the
+# node in the same converge that flasheic_nodes released it, and the pair would
+# never rejoin scheduling no matter what flasheic_drain said.
 - name: Keep the nodes out of scheduling
   ansible.builtin.command: >-
     scontrol update NodeName={{ item.item }} State=DRAIN
     Reason="{{ denoise_drain_reason }}"
-  when: "'drain' not in item.stdout"
+  when:
+    - denoise_drain | bool
+    - "'drain' not in item.stdout"
   loop: "{{ denoise_node_state.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# Resume only what THIS role drained, which is why the reason is part of the
+# condition and not just the resume task's message. A node drained by an operator
+# or by another role is deliberately out of scheduling, and resuming it here would
+# put it back under a scheduler the person who drained it was trying to keep off.
+# Without the reason test this task would fight that decision on every converge.
+# Without the task at all, flipping denoise_drain to false would release nothing,
+# because nothing would ever undo a drain an earlier converge applied.
+- name: Return nodes this role previously drained to scheduling
+  ansible.builtin.command: >-
+    scontrol update NodeName={{ item.item }} State=RESUME
+    Reason="{{ denoise_resume_reason }}"
+  when:
+    - not (denoise_drain | bool)
+    - "'drain' in item.stdout"
+    - "denoise_drain_reason in item.stdout"
+  # The when-clause already guarantees the node is drained and the drain is ours,
+  # so a run that reaches this task has changed something; changed_when only
+  # matters because ansible.builtin.command reports changed by default and the
+  # linter cannot see that the when is the idempotence guard.
+  changed_when: true
+  loop: "{{ denoise_node_state.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# Report a drain this role did not set, rather than silently undoing it. If
+# denoise_drain is false and something OTHER than a prior run of this role
+# drained the node, say so; the reason column says who.
+- name: Warn about nodes drained for another reason
+  ansible.builtin.debug:
+    msg: >-
+      {{ item.item }} is drained by something other than denoise_drain, which is
+      false here; leaving it alone. Reason reported by Slurm:
+      {{ item.stdout.split(' ', 1)[1] | default('none', true) }}
+  loop: "{{ denoise_node_state.results }}"
+  when:
+    - not (denoise_drain | bool)
+    - "'drain' in item.stdout"
+    - "denoise_drain_reason not in item.stdout"
   loop_control:
     label: "{{ item.item }}"
 

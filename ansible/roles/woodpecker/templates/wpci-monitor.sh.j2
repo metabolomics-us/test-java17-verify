@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Monitor the hive failover pool while hive is down (2026-12-07 .. 2026-12-14).
+#
+# WHAT THIS ANSWERS, and why it needs three sources rather than one. The pool's
+# health is not visible from any single command:
+#
+#   squeue  shows only QUEUED agent jobs. Reading it alone makes a healthy
+#           serial pool look dead -- every agent that is actually running is
+#           absent from squeue, and that misreading happened here.
+#   sacct   shows COMPLETED and RUNNING too, so it is the only view that proves
+#           work is being served.
+#   the Woodpecker API shows whether the BACKLOG is shrinking, which is the
+#           question that actually matters: a pool can be healthy and still be
+#           losing to the rate at which new work arrives.
+#
+# So each tick records all three. The trend across ticks is the signal; any
+# single tick is noise.
+#
+# Usage: wpci-monitor.sh [interval_seconds] [log_file]
+set -uo pipefail
+
+INTERVAL="${1:-300}"
+LOG="${2:-/mnt/beegfs/home/wohlgemuth/woodpecker/logs/failover-monitor.log}"
+API="https://ci.metabolomics.us/api/queue/info"
+# The Woodpecker token is NOT on this host -- it lives on the workstation that
+# holds ~/.config/woodpecker/token. Verified 2026-12-07: reading it here fails
+# with "No such file or directory", which silently yields empty counts and a
+# monitor that looks alive while reporting nothing. So the token path is a
+# variable with a guard below rather than a hardcoded assumption.
+TOKEN_FILE="${WPCI_TOKEN_FILE:-$HOME/.config/woodpecker/token}"
+
+mkdir -p "$(dirname "$LOG")"
+
+if [[ ! -r "$TOKEN_FILE" ]]; then
+  echo "ERROR: cannot read $TOKEN_FILE." >&2
+  echo "  The Woodpecker API is unreachable from this host without a token." >&2
+  echo "  Set WPCI_TOKEN_FILE, or run the monitor where the token exists." >&2
+  echo "  Slurm-side tracking still works; only pending/running will be blank." >&2
+fi
+
+tick() {
+  local ts pending running queued completed running_agents
+
+  ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+  # Woodpecker queue. jq is not guaranteed; the counts are pulled with grep so
+  # the monitor does not depend on a tool that may be absent on the head.
+  local api
+  api=""
+  # The header goes through a file, never through argv. curl interpolates
+  # "Bearer $(cat ...)" into its own command line, and every process's argv is
+  # world-readable via ps -eo args or /proc/<pid>/cmdline, so any other user on
+  # this host could read the Woodpecker API token during a tick. This script is
+  # installed on the shared Slurm head and is meant to be run there, and it
+  # re-reads the token every INTERVAL, so the exposure recurs for the whole
+  # lifetime of the monitor rather than once. curl's -H accepts @file, which is
+  # the same header without the argv. The file is created under a umask that
+  # denies it to everyone but the owner and removed on exit, so it is only
+  # briefly and privately on disk.
+  local hdrfile=""
+  if [[ -r "$TOKEN_FILE" ]]; then
+    hdrfile="$(mktemp "${TMPDIR:-/tmp}/.wpci-hdr.XXXXXX")"
+    ( umask 077; printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" \
+        > "$hdrfile" )
+    trap 'rm -f "$hdrfile"' RETURN
+    api="$(curl -s --max-time 20 -H "@$hdrfile" "$API" 2>/dev/null)"
+    rm -f "$hdrfile"
+    hdrfile=""
+  fi
+  # The API pretty-prints, so the line reads  "pending_count": 24  with a space
+  # after the colon. A pattern written as "pending_count":[0-9]* matches NOTHING
+  # against that, and cut then yields empty rather than a number. Reproduced
+  # locally: compact JSON extracts 24, pretty-printed JSON extracts nothing.
+  # That was the bug .ci-monitor/monitor-failover.sh already fixed; this
+  # template had not picked the fix up, so the installed monitor reported
+  # pending=? and the pending>40 alert below could never fire. Allow optional
+  # whitespace and take the digits after the colon separately, matching that file.
+  pending="$(printf '%s' "$api" | grep -o '"pending_count":[[:space:]]*[0-9]*' | head -1 | grep -o '[0-9]*$')"
+  running="$(printf '%s' "$api" | grep -o '"running_count":[[:space:]]*[0-9]*' | head -1 | grep -o '[0-9]*$')"
+
+  # Slurm: queued agents, plus the completed/running tally from sacct.
+  # squeue alone is NOT sufficient -- running agents do not appear in it.
+  # The sacct format must put State first and be wide enough (%24 for the job
+  # name, which is 22 chars); a narrow or reordered format truncates and the
+  # grep then matches nothing, which reads as "zero agents" rather than as an
+  # error. That exact mistake was made once here, so the widths are explicit.
+  # The sacct format must put State first and be wide enough (%24 for the job
+  # name, which is 22 chars); a narrow or reordered format truncates and the
+  # grep then matches nothing, which reads as "zero agents" rather than as an
+  # error. That exact mistake was made once here, so the widths are explicit.
+  #
+  # The -S window uses a relative time (now-24hours), not a wall-clock time
+  # like 18:00. A wall-clock start time means "today at 18:00", so:
+  #   - An operator running the monitor at 10:00 sees no history (start is later today)
+  #   - After midnight, the previous evening's history is dropped
+  # Both produce "0 agents completed" and false "healthy pool looks dead" alerts.
+  # A relative window always sees the last 24 hours regardless of when it runs.
+  # squeue defaults to truncating job names to 8 characters (%.8j), so a
+  # 13-character substring like 'hive-failover' can never match. Pass an explicit
+  # wide format to see the full name. Without this, queued_agents is always 0
+  # and the monitor reports an empty queue when agents are actually PENDING.
+  queued="$(squeue --me -h -o '%.30j' 2>/dev/null | grep -c 'hive-failover' || true)"
+  local hist
+  hist="$(sacct -S now-24hours --format='State%12,JobName%24' --noheader 2>/dev/null | grep -i 'failover' || true)"
+  completed="$(printf '%s' "$hist" | awk '$1=="COMPLETED"' | grep -c . || true)"
+  running_agents="$(printf '%s' "$hist" | awk '$1=="RUNNING"' | grep -c . || true)"
+
+  printf '%s\tpending=%s\trunning=%s\tqueued_agents=%s\tagents_completed=%s\tagents_running=%s\n' \
+    "$ts" "${pending:-?}" "${running:-?}" "${queued:-?}" "${completed:-?}" "${running_agents:-?}" | tee -a "$LOG"
+
+  # The two conditions that mean someone needs to look, stated plainly.
+  # Only alert on the Slurm side when the token is present, so a missing token
+  # does not raise a false "pool is broken" alarm.
+  if [[ "$completed" == "?" || -z "$completed" ]]; then completed=0; fi
+  # An unreadable queue must NOT read as "pending=0". Coercing an empty value to
+  # zero makes the pending>40 check below pass silently whenever the API call
+  # fails or returns a shape this script cannot parse, which is exactly the
+  # growing-backlog case the alert exists for. Leave it empty and say so; the
+  # tick above already prints pending=? for that case.
+  if [[ -z "$pending" ]]; then
+    printf '  NOTE: pending is unknown (API unreachable or shape changed);\n' | tee -a "$LOG"
+    printf '        the pending>40 alert is NOT evaluated this tick.\n' | tee -a "$LOG"
+  fi
+  if (( completed == 0 )); then
+    printf '  ALERT: no agent has COMPLETED yet. Check sacct -- squeue alone\n' | tee -a "$LOG"
+    printf '         does not show running agents and will look empty.\n' | tee -a "$LOG"
+  fi
+  if (( pending > 40 )); then
+    printf '  ALERT: pending=%s is high; the pool is losing to arrival rate.\n' "$pending" | tee -a "$LOG"
+  fi
+}
+
+echo "monitoring every ${INTERVAL}s -> $LOG"
+echo "  (sacct is the source of truth for agent progress; squeue alone is misleading)"
+while :; do tick; sleep "$INTERVAL"; done

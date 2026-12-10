@@ -90,8 +90,45 @@
 
 # DRAIN rather than editing slurm.conf: it persists in Slurm's state save,
 # reverses with one command, and touches no config on the slurmctld host.
-- name: Is each node already drained
-  ansible.builtin.command: "sinfo -h -N -n {{ item }} -o %T"
+#
+# Both directions are handled, because the state save is the only record and an
+# earlier converge may already have drained these nodes. A role that only ever
+# adds a drain can never take one away: flipping flasheic_drain to false would
+# leave the nodes stranded in DRAIN and the capacity silently lost. So the
+# resume branch runs on the same `when` as the drain branch, keyed off the live
+# state, and each converge converges to the configured value rather than to
+# whatever the last converge happened to do.
+- name: Read each node's live scheduling state
+  # TWO separate defects were here, and the first fix only corrected the first.
+  #
+  # 1. The format must be quoted. ansible.builtin.command splits the line
+  #    shell-style, so an unquoted "-o %T %E" reaches sinfo as argv
+  #    [-o, %T, %E] and the second format word is taken as a stray positional
+  #    operand. Measured on whiteale 2026-12-09: the unquoted form exits 0 but
+  #    prints only "allocated". sinfo accepts it and says nothing, which is worse
+  #    than an error.
+  #
+  # 2. The field must be %E, NOT %R. The earlier "fix" quoted the format but
+  #    asked for the wrong column: %R is Slurm's PARTITION field. Measured on
+  #    kvm-node-7, %T %R prints "allocated compute", "allocated mpi", "allocated
+  #    high", "allocated low" -- the cluster's partition names -- while %T %E on
+  #    the same node prints "allocated none". This repo already had it right in
+  #    playbooks/health-check.yml, which reads '%N|%T|%E' under a task named
+  #    "Snapshot node states (node, state, reason)".
+  #
+  # Why the wrong field mattered more than a mislabel: the resume and warn
+  # branches below test flasheic_drain_reason against this stdout. With %R the
+  # stdout carries a partition and never a reason, so `flasheic_drain_reason in
+  # item.stdout` can never be true, the resume never fires, and a node this role
+  # drained stays in DRAIN for good behind a green converge -- the precise failure
+  # this branch exists to prevent. The warn branch additionally prints the field
+  # as "the reason Slurm reports", so with %R it would have reported "compute".
+  #
+  # The lesson recorded here is that quoting fixed the arity and I stopped there:
+  # verifying that the output now had two columns tests the mechanism, not the
+  # correctness. The check that catches this is comparing a column's VALUE against
+  # an independent source, and health-check.yml was that source.
+  ansible.builtin.command: "sinfo -h -N -n {{ item }} -o '%T %E'"
   register: flasheic_node_state
   changed_when: false
   check_mode: false
@@ -101,7 +138,44 @@
   ansible.builtin.command: >-
     scontrol update NodeName={{ item.item }} State=DRAIN
     Reason="{{ flasheic_drain_reason }}"
-  when: "'drain' not in item.stdout"
+  when:
+    - flasheic_drain | bool
+    - "'drain' not in item.stdout"
+  loop: "{{ flasheic_node_state.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# Resume only what this role drained. A node that is down, or drained for some
+# other reason, is left alone: resuming it here would put a node back into
+# scheduling that the operator deliberately pulled.
+- name: Return nodes this role previously drained to scheduling
+  ansible.builtin.command: >-
+    scontrol update NodeName={{ item.item }} State=RESUME
+    Reason="{{ flasheic_resume_reason }}"
+  when:
+    - not (flasheic_drain | bool)
+    - "'drain' in item.stdout"
+    - "flasheic_drain_reason in item.stdout"
+  loop: "{{ flasheic_node_state.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Warn about nodes drained for another reason
+  ansible.builtin.debug:
+    msg: >-
+      {{ item.item }} is drained but not by this role (reason: {{ item.stdout }});
+      left as it is. flasheic_drain is false, so this node is not serving the
+      pool -- clear it with scontrol update NodeName={{ item.item }} State=RESUME
+      if that is what you want.
+  when:
+    - not (flasheic_drain | bool)
+    - "'drain' in item.stdout"
+    - "flasheic_drain_reason not in item.stdout"
+  # This task reads item.stdout, so it needs the same loop as the two command
+  # tasks above it. Without it `item` is undefined, and since flasheic_drain now
+  # defaults to false the first two conditions pass on every converge and
+  # Ansible raises "'item' is undefined" -- failing the very converge that is
+  # supposed to resume kvm-node-7/8.
   loop: "{{ flasheic_node_state.results }}"
   loop_control:
     label: "{{ item.item }}"

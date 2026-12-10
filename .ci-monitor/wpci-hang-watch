@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# wpci-hang-watch -- end an ephemeral Woodpecker agent whose process tree has
+# stopped doing work.
+#
+#   wpci-hang-watch <agent-pid> <hang-secs> <hang-cpu-secs> <sample-secs>
+#
+# WHY THIS EXISTS AT ALL
+#
+# A failover agent holds a Slurm allocation for up to 13 hours. The idle
+# watchdog in bin/wpci-agent only covers the window before a workflow is
+# claimed: it waits IDLE_EXIT_SECS, looks for the "received execution" marker,
+# and exits if nothing claimed. Once the marker IS there, that logic hands over
+# to this script -- because from then on the only question is whether the agent
+# is still making progress, and "did it claim work" no longer answers it.
+#
+# An agent that claims a workflow and then wedges is worse than one that never
+# claimed. It holds its CPUs, it holds the workflow claimed on the server (which
+# is how a dead agent strands a workflow for ever -- see the RACE comment in
+# bin/wpci-agent about agent job 25875416), and it looks healthy from the
+# outside: the process exists, the allocation is live, nothing has failed.
+#
+# WHAT COUNTS AS A HANG
+#
+# CPU, not wall clock. The check is: over the last HANG_SECS, did this process
+# tree accumulate at most HANG_CPU_SECS of CPU? A build that is compiling is
+# burning CPU continuously; one that is deadlocked on a network call, waiting on
+# a lock, or stuck in a retry loop with backoff is not. Measuring CPU is what
+# separates "slow" from "stuck" without having to know anything about the
+# workflow.
+#
+# The defaults are deliberately lax: 30s of CPU across a 2 hour window is 0.4%
+# of one core. Anything doing real work clears that by orders of magnitude.
+#
+# FAIL-SAFE, AND WHY IT IS ONE-SIDED
+#
+# On 2026-09-23 the idle watchdog killed 20 of 20 agents at exactly 600s
+# regardless of what they were doing, because the marker it looked for had
+# silently stopped being written. wcmc, go-modules, inferweave and cts-lite
+# builds all died. The lesson recorded in bin/wpci-agent still governs here:
+# holding an idle agent wastes one allocation, killing a busy one destroys a
+# build that may have run for an hour.
+#
+# So this script only ever kills on POSITIVE evidence of a stall:
+#
+#   - a process that has disappeared is not killed, it is left alone;
+#   - a process whose /proc/<pid>/stat cannot be read is not killed;
+#   - a process whose CPU reading goes backwards (pid reuse) is not killed;
+#   - a sample that cannot be taken at all is not counted as a stall.
+#
+# Every one of those is a state where the truth is unknown, and unknown stays
+# up. The watchdog needs HANG_SECS of *consistent* stall before it acts, which
+# also means a single missed sample cannot kill anything.
+#
+# EXIT CODES
+#
+#   0  the agent exited on its own, or this watchdog was told to stand down
+#   1  the watchdog ended the agent (TERM, then KILL)
+#   2  bad arguments -- the caller treats this as fatal and does not run
+#
+# Exit 2 matters: bin/wpci-agent refuses to run an allocation unwatched, so a
+# broken watchdog must fail loudly at startup rather than silently do nothing
+# for 13 hours and then let the allocation expire.
+
+set -uo pipefail
+
+usage() {
+    echo "usage: ${0##*/} <agent-pid> <hang-secs> <hang-cpu-secs> <sample-secs>" >&2
+}
+
+# ---- arguments -------------------------------------------------------------
+
+if [ "$#" -ne 4 ]; then
+    usage
+    exit 2
+fi
+
+agent_pid=$1
+hang_secs=$2
+hang_cpu_secs=$3
+sample_secs=$4
+
+# The same validation bin/wpci-agent performs before it execs us. Duplicated on
+# purpose: this script is also reachable by hand, and a threshold of 0 here
+# would mean "kill the agent the instant it looks idle", which is exactly the
+# 2026-09-23 failure. bin/wpci-agent's comment states that bin/wpci-hang-watch
+# exits 2 rather than watching on a threshold it would reject -- this is that.
+for pair in "hang_secs:$hang_secs:0" "hang_cpu_secs:$hang_cpu_secs:1" "sample_secs:$sample_secs:1"; do
+    name=${pair%%:*}
+    rest=${pair#*:}
+    value=${rest%%:*}
+    minimum=${rest##*:}
+    case $value in
+        *[!0-9]*)
+            echo "${0##*/}: ${name}='${value}' is not an integer" >&2
+            exit 2
+            ;;
+    esac
+    if [ "$value" -lt "$minimum" ]; then
+        echo "${0##*/}: ${name}='${value}' must be >= ${minimum}; refusing to watch" >&2
+        exit 2
+    fi
+done
+
+# hang_secs=0 is the documented way to turn the watchdog off (bin/wpci-agent
+# allows it). Standing down is not an error: the agent runs, unwatched, by
+# operator choice.
+if [ "$hang_secs" -eq 0 ]; then
+    echo "${0##*/}: hang_secs=0, standing down (agent ${agent_pid} unwatched)" >&2
+    wait "$agent_pid" 2>/dev/null
+    exit 0
+fi
+
+if [ ! -d "/proc/$agent_pid" ]; then
+    echo "${0##*/}: agent ${agent_pid} is already gone" >&2
+    exit 0
+fi
+
+# ---- cpu accounting --------------------------------------------------------
+
+# CLK_TCK is not portable across kernels and is not always 100. getconf is what
+# bin/wpci-agent uses for the same conversion; using a hardcoded 100 here would
+# make this script and the idle watchdog disagree about how much CPU was spent.
+hz=$(getconf CLK_TCK 2>/dev/null || echo 100)
+case $hz in
+    *[!0-9]*|'') hz=100 ;;
+esac
+
+# Total CPU seconds for a process and every descendant, summed recursively.
+#
+# /proc/<pid>/stat field 2 (comm) can contain spaces and parentheses -- a build
+# step named "make (all)" would otherwise shift every later field. Stripping
+# through the LAST ") " first leaves utime and stime as fields 12 and 13. This
+# mirrors cpu_seconds() in bin/wpci-agent exactly, including that strip, so the
+# two watchers cannot drift apart.
+cpu_seconds() {
+    local p=$1 k total ticks
+    ticks=$(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null | awk '{print $12 + $13}')
+    total=${ticks:-0}
+    case $total in
+        *[!0-9]*) total=0 ;;
+    esac
+    for k in $(pgrep -P "$p" 2>/dev/null); do
+        # A child that vanished between pgrep and the read contributes nothing
+        # rather than failing the whole sum.
+        total=$(( total + $(cpu_seconds "$k") ))
+    done
+    printf '%s' "$total"
+}
+
+# ---- sampling loop ---------------------------------------------------------
+
+echo "${0##*/}: watching ${agent_pid} -- stall threshold ${hang_cpu_secs}s CPU in ${hang_secs}s, sampled every ${sample_secs}s" >&2
+
+# stall_samples counts consecutive samples that show no meaningful progress.
+# It is reset by any sample that shows progress, so a watchdog that misreads one
+# sample cannot accumulate toward a kill.
+stall_samples=0
+
+# samples_needed is how many consecutive stalled samples make up HANG_SECS.
+# Guarded against a sample period longer than the window, which would need
+# fewer than 1 sample and would kill on the first reading.
+samples_needed=$(( hang_secs / sample_secs ))
+[ "$samples_needed" -lt 1 ] && samples_needed=1
+
+last_cpu=$(cpu_seconds "$agent_pid")
+last_seen=$SECONDS
+
+while :; do
+    sleep "$sample_secs"
+
+    # The agent finishing on its own is the normal case, not a hang. Exit 0 so
+    # the caller's `wait` reports the agent's own status rather than a
+    # watchdog verdict.
+    if [ ! -d "/proc/$agent_pid" ]; then
+        echo "${0##*/}: agent ${agent_pid} exited" >&2
+        exit 0
+    fi
+
+    now_cpu=$(cpu_seconds "$agent_pid")
+
+    # CPU time going backwards means the pid was recycled or the tree was
+    # rebuilt. Unknown, so unknown.
+    if [ "$now_cpu" -lt "$last_cpu" ]; then
+        echo "${0##*/}: CPU for ${agent_pid} went backwards (${last_cpu}s -> ${now_cpu}s); assuming pid reuse, staying up" >&2
+        stall_samples=0
+        last_cpu=$now_cpu
+        last_seen=$SECONDS
+        continue
+    fi
+
+    window=$(( SECONDS - last_seen ))
+    used=$(( now_cpu - last_cpu ))
+
+    last_cpu=$now_cpu
+    last_seen=$SECONDS
+
+    # Progress in this window: reset and keep watching.
+    if [ "$used" -ge "$hang_cpu_secs" ]; then
+        if [ "$stall_samples" -gt 0 ]; then
+            echo "${0##*/}: ${used}s of CPU in the last ${window}s -- progress, reset" >&2
+        fi
+        stall_samples=0
+        continue
+    fi
+
+    stall_samples=$(( stall_samples + 1 ))
+    echo "${0##*/}: ${used}s of CPU in the last ${window}s (${stall_samples}/${samples_needed} stalled samples)" >&2
+
+    if [ "$stall_samples" -lt "$samples_needed" ]; then
+        continue
+    fi
+
+    # ---- positive evidence of a stall: act ---------------------------------
+    echo "${0##*/}: ${agent_pid} used ${used}s of CPU across ${hang_secs}s -- ending it" >&2
+    kill -TERM "$agent_pid" 2>/dev/null
+
+    # Give it the same graceful window the unit itself allows before escalating.
+    # A SIGTERM'd build that is merely slow gets a chance to flush and exit.
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 1
+        if [ ! -d "/proc/$agent_pid" ]; then
+            exit 1
+        fi
+    done
+
+    echo "${0##*/}: no exit after SIGTERM, sending SIGKILL" >&2
+    kill -KILL "$agent_pid" 2>/dev/null
+    exit 1
+done

@@ -1,14 +1,33 @@
 ---
 # The compute nodes that run the denoise service (denoise.metabolomics.us): a
 # plain systemd unit behind the head's nginx. The nodes are stateless Warewulf
-# nodes, so the unit comes from a SYSTEM overlay. They are the same drained
-# pair that serves FlashEIC; this role makes sure they stay out of Slurm and
-# adds a second overlay beside flasheic-service. The release tree, the
-# `current` symlink and the config live on BeeGFS and belong to denoise_deploy
-# (denoise_nodes / denoise_nodes_fabric_ips / denoise_root are defined there).
+# nodes, so the unit comes from a SYSTEM overlay. They are the SAME two nodes
+# that serve FlashEIC, and this role adds a second overlay beside
+# flasheic-service. The release tree, the `current` symlink and the config live
+# on BeeGFS and belong to denoise_deploy (denoise_nodes /
+# denoise_nodes_fabric_ips / denoise_root are defined there).
+#
+# THIS ROLE NO LONGER INSISTS THE NODES STAY DRAINED. It used to, unconditionally,
+# which quietly undid flasheic_drain: false. Both roles manage the same pair, so
+# whichever ran last won -- flasheic_nodes resumed them and denoise_nodes drained
+# them again in the same converge, leaving the pair out of scheduling with a green
+# run and a warning on every subsequent one.
+#
+# Draining was a blunt proxy for a real problem: the daemon is not a Slurm job, so
+# Slurm accounts for none of its memory and it has to be budgeted by hand. But the
+# unit already caps itself at MemoryMax=1G (see files/denoise-service.service), so
+# draining 114GB and 48 logical CPUs to host a 1GB-capped service was trading away
+# roughly everything to protect roughly nothing. The flasheic role measured this on
+# kvm-node-7 while its own service was up: RealMemory=57000 with AllocMem=0.
+#
+# So denoise_drain defaults to false and the nodes share with Slurm, matching
+# flasheic_drain. An operator who wants the old behaviour sets denoise_drain=true
+# without editing tasks, exactly as flasheic_drain allows.
 denoise_overlay: denoise-service
 denoise_overlay_root: "/srv/warewulf/overlays/{{ denoise_overlay }}/rootfs"
 # Where the helper scripts (ww-node-overlay-add.sh) live on the head; same default as node_register.
 cluster_repo_dir: /root/cluster
+denoise_drain: false
 denoise_drain_reason: denoise service host
+denoise_resume_reason: denoise service shares its node with Slurm jobs
 denoise_warewulf_keys_dir: /etc/warewulf/keys

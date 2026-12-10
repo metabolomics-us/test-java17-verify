@@ -116,6 +116,40 @@ woodpecker_oauth2_cookie_secret: ""
 # dispatches its own agents from the woodpecker-slurm clone), hence OFF
 # by default.
 woodpecker_dispatcher: false
+
+# ── hive failover dispatch ────────────────────────────────────────────
+#
+# While hive is in maintenance, tasks labelled cluster=hive (the server
+# default for every workflow) have no agent that can claim them and sit
+# pending forever. clusters/whiteale-hive-failover.env runs the Apptainer pool
+# on whiteale hardware with no cluster label declared, so it accepts any
+# cluster, and this flag puts THAT pool on the same per-minute dispatch cron as
+# the normal one. See dispatcher.yml for why a hand-launched pool is not a fix.
+#
+# OFF by default: the failover is a maintenance-window workaround with an
+# expiry date. Enable it in group_vars/head.yml while hive is down and remove
+# it when hive returns, which removes the cron entry with it.
+woodpecker_hive_failover: false
+
+# Where dispatchers publish the state the UI and nginx read. A variable rather
+# than an inline path because the directory has to be created by this role
+# before the dispatcher writes to it; on 2026-12-07 it did not exist and the
+# dispatcher's state write failed as a misleading "Permission denied".
+woodpecker_state_dir: /opt/woodpecker-ci/state
+
+# Where the runner clone actually lives on THIS host.
+#
+# NOT the woodpecker_ci_dir default above. Verified on the head 2026-12-07:
+# /home/wohlgemuth/woodpecker exists but contains only a stray `logs` directory,
+# while the runner is at /mnt/beegfs/home/wohlgemuth/woodpecker/runner. A cron
+# built from woodpecker_ci_dir would point at a file that does not exist and
+# fail once a minute into a log nobody reads -- the same silent-stop failure
+# this role is written to prevent, reintroduced by the wrong path.
+woodpecker_runner_dir: /mnt/beegfs/home/wohlgemuth/woodpecker/runner
+
+# Same tree as the runner, one level up. Dispatch logs go here, alongside the
+# whiteale dispatcher's own dispatch.log, so both pools' history is in one place.
+woodpecker_logs_dir: /mnt/beegfs/home/wohlgemuth/woodpecker/logs
 # The submitting user. Jobs are accounted to it, and pipeline steps run
 # as it, so it is deliberately a real cluster account rather than root.
 woodpecker_ci_user: wohlgemuth

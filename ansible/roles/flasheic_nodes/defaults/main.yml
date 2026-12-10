@@ -7,14 +7,33 @@
 # files/flasheic.service and files/flasheic-tmpfiles.conf are copies of
 # deploy/whiteale/overlay/ in metabolomics-us/flasheic (as of df5248b). That
 # repo's deploy.sh owns the build and the roll; this role owns where the unit
-# lives and that the nodes stay out of Slurm scheduling.
+# lives, and (when flasheic_drain is true) that the nodes stay out of Slurm
+# scheduling.
+#
+# THE SERVICE IS A SMALL RESIDENT DAEMON, NOT A BATCH WORKLOAD. The unit sets no
+# CPUQuota and no MemoryMax of its own, but what it runs is bounded: one
+# Apptainer container serving synchronous EIC requests through Gunicorn with a
+# 30s request timeout, plus a Prometheus multiproc directory. denoise, the
+# sibling service on the same two nodes, caps itself at MemoryMax=1G. Measured
+# footprint on kvm-node-7 while the service was up: RealMemory=57000 with
+# AllocMem=0, i.e. Slurm accounted for nothing at all -- the daemon is not a
+# Slurm job, so its memory is invisible to the scheduler and must be budgeted
+# by hand when a job is sized against these nodes.
+#
+# Draining therefore traded away 48 logical CPUs and 114GB of RAM to protect a
+# daemon that does not need a whole node. flasheic_drain defaults to false:
+# the nodes stay schedulable and share with everything else. A job that needs
+# the node to itself can still ask for it, and an operator can set
+# flasheic_drain=true to restore the old behaviour without editing tasks.
 flasheic_nodes: [kvm-node-7, kvm-node-8]
 flasheic_nodes_fabric_ips: [192.168.5.26, 192.168.5.27]
 flasheic_overlay: flasheic-service
 flasheic_overlay_root: "/srv/warewulf/overlays/{{ flasheic_overlay }}/rootfs"
 # Where the helper scripts (ww-node-overlay-add.sh) live on the head; same default as node_register.
 cluster_repo_dir: /root/cluster
+flasheic_drain: false
 flasheic_drain_reason: flasheic service host
+flasheic_resume_reason: flasheic service shares its node with Slurm jobs
 # Warewulf's own node host keys. The head holds them, so root on the head can
 # verify the nodes without trusting the first connection it sees.
 flasheic_warewulf_keys_dir: /etc/warewulf/keys
