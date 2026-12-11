@@ -1,0 +1,8 @@
+---
+- name: Woodpecker repos and deploy secrets
+  ansible.builtin.import_tasks: woodpecker.yml
+  tags: [woodpecker_deploy_repos]
+
+- name: GitHub read-only deploy keys
+  ansible.builtin.import_tasks: github_keys.yml
+  tags: [github_deploy_keys]

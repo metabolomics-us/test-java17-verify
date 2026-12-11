@@ -123,3 +123,7 @@ vault_artifact_studio_oidc_client_secret: CHANGE_ME   # Cognito app client 3ctmh
 vault_artifact_studio_encryption_key: CHANGE_ME       # ENCRYPTION_KEY: blob encryption; the nightly backup does NOT contain it
 vault_versitygw_root_access_key: CHANGE_ME            # ROOT_ACCESS_KEY_ID
 vault_versitygw_root_secret_key: CHANGE_ME            # ROOT_SECRET_ACCESS_KEY
+
+# Woodpecker admin API token for roles/woodpecker_deploy_repos (repo activation and the
+# <id>_deploy_ssh_key secrets, API on the head only). Never overwrite secrets without the force flag.
+vault_woodpecker_admin_api_token: "CHANGE-ME"

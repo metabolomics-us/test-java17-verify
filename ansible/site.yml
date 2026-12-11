@@ -107,6 +107,10 @@
     # which owns the vhost, and after docker. Rollouts are `insight-deploy`, not a
     # converge; see docs/runbooks/insight-service.md.
     - { role: insight_deploy, tags: [insight_deploy, insight] }
+    # Bookkeeping for the *_deploy roles above, after all of them (their deploy keys
+    # must exist): each repo ACTIVE in Woodpecker with its <id>_deploy_ssh_key secret,
+    # and the head's github_ed25519.pub registered READ-ONLY on the GitHub repo.
+    - { role: woodpecker_deploy_repos, tags: [woodpecker_deploy_repos, github_deploy_keys] }
     # The private memory stack behind viking.metabolomics.us. After nginx like
     # everything else here, because nginx owns its vhost; nothing in Slurm or
     # the cluster fabric depends on it, so it goes last.

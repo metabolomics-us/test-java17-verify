@@ -1,0 +1,101 @@
+---
+# Each deploy role generates a key pair on the head; its public half has to be a
+# READ-ONLY deploy key on the repo. Read the .pub on the head, then register it
+# from the controller with `gh` (GET compares by key material, POST only when
+# missing). Check mode only reports.
+- name: Read the public deploy keys on the head
+  ansible.builtin.slurp:
+    src: "{{ item.key_path }}.pub"
+  register: woodpecker_deploy_repos_pubs
+  check_mode: false
+  failed_when: false
+  changed_when: false
+  loop: "{{ woodpecker_deploy_repos_list }}"
+  loop_control: { label: "{{ item.repo }}" }
+
+- name: Is gh installed and authenticated on the controller?
+  ansible.builtin.command: gh auth status
+  delegate_to: localhost
+  become: false
+  run_once: true
+  register: woodpecker_deploy_repos_gh
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Report that gh is unavailable (deploy keys not checked)
+  ansible.builtin.debug:
+    msg: >-
+      gh is not installed or not authenticated on the controller
+      (rc {{ woodpecker_deploy_repos_gh.rc }}); skipping GitHub deploy key registration.
+      Register each <key_path>.pub as a read-only deploy key by hand.
+  run_once: true
+  when: woodpecker_deploy_repos_gh.rc != 0
+
+- name: List the deploy keys on each GitHub repo
+  ansible.builtin.command: gh api --paginate repos/{{ item.repo }}/keys
+  delegate_to: localhost
+  become: false
+  run_once: true
+  register: woodpecker_deploy_repos_gh_keys
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: woodpecker_deploy_repos_gh.rc == 0
+  loop: "{{ woodpecker_deploy_repos_list }}"
+  loop_control: { label: "{{ item.repo }}" }
+
+- name: Compare by key material
+  ansible.builtin.set_fact:
+    woodpecker_deploy_repos_gh_state: >-
+      {{ woodpecker_deploy_repos_gh_state | default([]) + [{
+        'repo': item.repo,
+        'title': item.key_title,
+        'pub': pub,
+        'listed': k.rc | default(1) == 0,
+        'match': (k.stdout | default('[]') | from_json | selectattr('key', 'eq', pub.split()[:2] | join(' ')) | list | first | default({}))
+                 if (k.rc | default(1) == 0 and pub | length > 0) else {}
+      }] }}
+  vars:
+    p: "{{ woodpecker_deploy_repos_pubs.results[idx] }}"
+    k: "{{ woodpecker_deploy_repos_gh_keys.results[idx] | default({}) }}"
+    pub: "{{ (p.content | b64decode | trim) if p.content is defined else '' }}"
+  loop: "{{ woodpecker_deploy_repos_list }}"
+  loop_control: { label: "{{ item.repo }}", index_var: idx }
+  run_once: true
+  when: woodpecker_deploy_repos_gh.rc == 0
+
+- name: Register missing keys as read-only deploy keys
+  ansible.builtin.command: >-
+    gh api -X POST repos/{{ item.repo }}/keys
+    -f title={{ item.title | quote }} -f key={{ (item.pub.split()[:2] | join(' ')) | quote }}
+    -F read_only=true
+  delegate_to: localhost
+  become: false
+  run_once: true
+  when:
+    - woodpecker_deploy_repos_gh.rc == 0
+    - item.listed and item.pub | length > 0 and item.match == {}
+  loop: "{{ woodpecker_deploy_repos_gh_state | default([]) }}"
+  loop_control: { label: "{{ item.repo }}" }
+
+- name: Report GitHub deploy key state
+  ansible.builtin.debug:
+    msg: >-
+      {{ item.repo }}:
+      {{ 'public key not found on the head (role not applied yet?)' if item.pub | length == 0
+         else ('could not list keys via gh' if not item.listed
+         else ('registered, READ-ONLY (' ~ item.match.title ~ ')' if item.match != {} and item.match.read_only
+         else ('registered but NOT read-only' if item.match != {}
+         else 'was missing: registered read-only' ))) }}
+  run_once: true
+  loop: "{{ woodpecker_deploy_repos_gh_state | default([]) }}"
+  loop_control: { label: "{{ item.repo }}" }
+
+- name: A registered deploy key must be read-only
+  ansible.builtin.fail:
+    msg: "{{ item.repo }}: the deploy key is registered with write access; delete it on GitHub and re-run"
+  run_once: true
+  when: item.match != {} and not item.match.read_only
+  loop: "{{ woodpecker_deploy_repos_gh_state | default([]) }}"
+  loop_control: { label: "{{ item.repo }}" }
