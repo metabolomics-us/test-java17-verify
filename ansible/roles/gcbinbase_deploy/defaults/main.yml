@@ -21,7 +21,7 @@ gcbinbase_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
 # account gets NO authorized key, so nothing can reach the forced command.
 # Paste the whole "ssh-ed25519 AAAA... comment" line.
 gcbinbase_deploy_ci_pubkey: >-
-  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEF3FCLw7ZwaQQdDEXQkb24PVfLJu2NVmZaqTKFU7mCr
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGYzVoa502KFluysNN9wSO0SgMQZxfv1wUJZaE0cRfqZ
   woodpecker gcbinbase-mcp deploy (push to main only)
 
 # Database. The server is the venus Postgres 9.1 (binbase). Direct by default;

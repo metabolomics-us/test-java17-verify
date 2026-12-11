@@ -31,7 +31,7 @@ flasheic_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
 # Public keys are not secrets; rotating means replacing both halves.
 # Replaced 2026-11-15: the previous private key was lost.
 flasheic_deploy_ci_pubkey: >-
-  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKcaQUTm4biS8McwIKmjLPTCPkTxy903Ah6UIofVc/XG
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMWkZdT4w1groaZSiTiUY6Zz1LH+pxzXIyeSaPtnum8n
   woodpecker flasheic deploy (push to main only)
 # What `deploy.sh --build` publishes, and the lock every roll/restart of the
 # flasheic nodes takes (the telemetry and nodes roles take the same one).

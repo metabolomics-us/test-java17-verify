@@ -71,6 +71,6 @@ insight_deploy_authorized_keys: "/etc/ssh/authorized_keys.d/{{ insight_deploy_us
 # Public half of the key held by the Woodpecker secret insight_deploy_ssh_key
 # (events: push only) on metabolomics-us/wcmc-data-portal-llm. Public keys are
 # not secrets; rotating means replacing both halves (docs/runbooks/insight-service.md).
-insight_deploy_ci_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHHibXOmh/D8kPUOCTmQALdVFrCy9/JAWf8+tQJj1ZD2 woodpecker insight-service deploy"
+insight_deploy_ci_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINGN8+gUCypmqocl3zYBdBib2FTOtRu2KFC7o9GcW+yI woodpecker insight-service deploy"
 # The sudoers command pattern: the wrapper plus a 40-character hex argument.
 insight_deploy_sudo_cmd: "/usr/local/sbin/insight-deploy --tip {{ '[0-9a-f]' * 40 }}"

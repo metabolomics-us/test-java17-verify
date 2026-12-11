@@ -20,7 +20,7 @@ studyinterface_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
 # (events: push only) on metabolomics-us/studyinterface-mcp. While empty the deploy account
 # gets NO authorized key, so nothing can reach the forced command.
 studyinterface_deploy_ci_pubkey: >-
-  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIODQwTvfEvhCnCRe8TuP4YVgdsw5d7X+7pclJUV42sSR
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/RjnIJVPtdQyjxsimcIaA2O1zqgqwUWD18RN/QqA+7
   woodpecker studyinterface-mcp deploy (push to main only)
 
 # The service runs from a Python 3.12 venv (the MCP SDK needs >= 3.10; the head's

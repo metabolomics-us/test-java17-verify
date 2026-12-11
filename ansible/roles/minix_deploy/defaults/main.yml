@@ -21,7 +21,7 @@ minix_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
 # account gets NO authorized key, so nothing can reach the forced command.
 # Paste the whole "ssh-ed25519 AAAA... comment" line.
 minix_deploy_ci_pubkey: >-
-  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGgfsrpYv4isb5ZiSmChKDtgcYYdGd052pNX0LLTAlWG
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDeTI9V/r2l9XeEqgU26/lFKqNUhm3DSpSzz16+AA+75
   woodpecker minix-mcp deploy (push to main only)
 
 # Database. The server is the venus Postgres 9.1 (minix). Direct by default;

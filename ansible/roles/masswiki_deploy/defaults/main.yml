@@ -20,7 +20,7 @@ masswiki_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
 # (events: push only) on metabolomics-us/masswiki-mcp. Rotated 2026-12-04: the
 # secret had never been created, so every push deploy failed before ssh.
 masswiki_deploy_ci_pubkey: >-
-  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKldUYDb+61Kl581mgVz4KuZsNIJMUExg0RXIRS8YSRY
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHjwPaBr7iEOq3eHNmzoarYTOyPPqCUoIhnGY1JzEIRr
   woodpecker masswiki-mcp deploy (push to main only)
 
 # Runtime configuration (/etc/masswiki-mcp/env). The DB password is vaulted.
