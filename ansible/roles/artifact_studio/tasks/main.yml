@@ -3,20 +3,6 @@
 # account in Apptainer, plus the metrics timer and the nightly cold copy. See
 # defaults/main.yml; reconstructed from the live head, so a converge is a no-op.
 
-- name: Look for the Artifact Studio image
-  ansible.builtin.stat:
-    path: "{{ artifact_studio_sif }}"
-  register: artifact_studio_sif_stat
-
-- name: Refuse to converge without the image
-  ansible.builtin.assert:
-    that:
-      - artifact_studio_sif_stat.stat.exists
-    fail_msg: >-
-      {{ artifact_studio_sif }} is missing. The SIF is placed by hand (its name
-      carries the upstream version and digest); this role only runs what is there.
-    quiet: true
-
 - name: Artifact Studio group
   ansible.builtin.group:
     name: "{{ artifact_studio_group }}"
@@ -45,12 +31,80 @@
     owner: "{{ artifact_studio_user }}"
     group: "{{ artifact_studio_group }}"
     mode: "{{ item.mode }}"
+    # A path under the account's home may be a link the account planted; never chown through it.
+    follow: false
   loop:
     - { path: "{{ artifact_studio_home }}", mode: "0700" }
     - { path: "{{ artifact_studio_data_dir }}", mode: "0700" }
     - { path: "{{ artifact_studio_temp_dir }}", mode: "0700" }
     - { path: "{{ artifact_studio_images_dir }}", mode: "0755" }
   when: artifact_studio_account_ready | bool
+
+# ---- image ---------------------------------------------------------------------
+# The SIF is built from the upstream image pinned by digest (artifact_studio_image_ref), so a
+# rebuilt head gets the same image the live one runs. The file name carries the
+# version and the digest's first 12 hex digits. The build runs only when the file is
+# missing; every converge checks that the file on disk was built from that digest.
+#
+# The image directory lives in the service account's home and is the account's own.
+# So root never writes, chowns, builds or inspects anything there (the account could
+# swap any path below its home for a symlink): the build and the label read run AS
+# the service account, and root only lstat()s the file. The label check is a
+# provenance check, not tamper detection: the account can rewrite its own image.
+#
+# A bump changes artifact_studio_sif, which is templated into the unit's ExecStart, so the unit
+# changes and its handler restarts the service. The old SIF is left in place; remove
+# it by hand once the new one is running.
+- name: Look for the Artifact Studio image
+  ansible.builtin.stat:
+    path: "{{ artifact_studio_sif }}"
+    follow: false
+    get_checksum: false
+  register: artifact_studio_sif_stat
+
+- name: The image is a regular file, never a link, and its name matches the pinned digest
+  ansible.builtin.assert:
+    that:
+      - not artifact_studio_sif_stat.stat.exists or artifact_studio_sif_stat.stat.isreg
+      - (artifact_studio_image_ref.split('@sha256:') | last)[:12] in (artifact_studio_sif | basename)
+    fail_msg: >-
+      {{ artifact_studio_sif }} must be a regular file whose name carries the digest of
+      {{ artifact_studio_image_ref }}.
+    quiet: true
+
+- name: Build the Artifact Studio image from its pinned digest, as the service account (only when missing)
+  ansible.builtin.shell: |
+    set -eu
+    stage=$(mktemp -d "{{ artifact_studio_images_dir }}/.build.XXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    APPTAINER_TMPDIR="$stage" apptainer build "$stage/image.sif" "docker://{{ artifact_studio_image_ref }}"
+    chmod 0644 "$stage/image.sif"
+    mv -T "$stage/image.sif" "{{ artifact_studio_sif }}"
+  args:
+    creates: "{{ artifact_studio_sif }}"
+  become_user: "{{ artifact_studio_user }}"
+  when:
+    - not artifact_studio_sif_stat.stat.exists
+    - artifact_studio_account_ready | bool
+
+- name: Read the image's source digest, as the service account
+  ansible.builtin.command:
+    argv: [apptainer, inspect, --labels, "{{ artifact_studio_sif }}"]
+  become_user: "{{ artifact_studio_user }}"
+  register: artifact_studio_sif_labels
+  changed_when: false
+  check_mode: false
+  when: artifact_studio_sif_stat.stat.exists or not ansible_check_mode
+
+- name: The image was built from the pinned digest
+  ansible.builtin.assert:
+    that:
+      - "artifact_studio_sif_labels.stdout_lines | select('equalto', 'org.opencontainers.image.base.name: ' ~ artifact_studio_image_ref) | list | length == 1"
+    fail_msg: >-
+      {{ artifact_studio_sif }} was not built from {{ artifact_studio_image_ref }}. Bump
+      artifact_studio_image_ref and artifact_studio_sif together.
+    quiet: true
+  when: artifact_studio_sif_labels is not skipped
 
 # apptainer opens --env-file as the service account, so it must read it; nothing
 # else on the host can (0750 directory, 0640 file).

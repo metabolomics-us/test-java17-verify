@@ -23,10 +23,11 @@ artifact_studio_data_dir: "{{ artifact_studio_home }}/data"
 artifact_studio_temp_dir: "{{ artifact_studio_home }}/temp"
 artifact_studio_images_dir: "{{ artifact_studio_home }}/images"
 
-# The SIF is NOT built or fetched by this role: it was placed by hand on
-# 2026-10-19 (the file name carries the upstream version and a 12-hex digest,
-# libre-webui 0.41.0). The role asserts it exists and never touches its bytes.
-# Bump this name together with a hand-placed image.
+# The SIF is built by this role from the upstream image pinned by digest, when the
+# file is missing (apptainer build docker://<ref>). The live file was built that way
+# on 2026-10-19; its labels record org.opencontainers.image.base.name = the ref below.
+# Bump the ref and the file name together; every converge checks they agree.
+artifact_studio_image_ref: "docker.io/librewebui/libre-webui@sha256:4b5b3985449d944e8b5430765a63c2aae51e8f66d81f3a8abf5173a94b361797"
 artifact_studio_sif: "{{ artifact_studio_images_dir }}/libre-webui-0.41.0-4b5b3985449d.sif"
 
 # Secrets, read by systemd and by apptainer (--env-file) as the service account:
@@ -81,7 +82,10 @@ artifact_studio_manage_env: >-
           or not (artifact_studio_encryption_key_required | bool)) }}
 
 # Enable and start the service. The role never restarts it on its own except
-# when the unit or the env file changes (handler).
+# when the unit or the env file changes (handler). The name is the original
+# role's: roles/nginx/files/conf.d/artifacts.metabolomics.us.conf (adopted
+# 2026-10-30, before the role was lost) says the service "runs with
+# artifact_studio_activate". true matches the live head (enabled, active).
 artifact_studio_activate: true
 
 # ---- metrics (node_exporter textfile collector) ----------------------------

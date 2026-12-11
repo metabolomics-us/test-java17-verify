@@ -14,8 +14,11 @@ versitygw_group: versitygw
 # Gateway account home and image directory: host-local, 0700.
 versitygw_home: /var/lib/versitygw
 versitygw_images_dir: "{{ versitygw_home }}/images"
-# Placed by hand on 2026-10-19 (v1.9.0, digest in the name); asserted, never
-# built or fetched here. Bump together with a hand-placed image.
+# The SIF is built by this role from the upstream image pinned by digest, when the
+# file is missing (apptainer build docker://<ref>). The live file was built that way
+# on 2026-10-19; its labels record org.opencontainers.image.base.name = the ref below.
+# Bump the ref and the file name together; every converge checks they agree.
+versitygw_image_ref: "docker.io/versity/versitygw@sha256:eb7f786fcd91e72194e48fcf1ac16302d686bf8e3a71434bdbc067a6efd3fdc7"
 versitygw_sif: "{{ versitygw_images_dir }}/versitygw-v1.9.0-eb7f786fcd91.sif"
 
 # Object namespace. All five live on BeeGFS: the objects (s3), versions, the

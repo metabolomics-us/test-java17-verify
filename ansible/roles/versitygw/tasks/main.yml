@@ -2,20 +2,6 @@
 # Managed by Ansible. VersityGW as its own unprivileged account in Apptainer.
 # See defaults/main.yml; reconstructed from the live head.
 
-- name: Look for the VersityGW image
-  ansible.builtin.stat:
-    path: "{{ versitygw_sif }}"
-  register: versitygw_sif_stat
-
-- name: Refuse to converge without the image
-  ansible.builtin.assert:
-    that:
-      - versitygw_sif_stat.stat.exists
-    fail_msg: >-
-      {{ versitygw_sif }} is missing. The SIF is placed by hand (its name carries
-      the version and digest); this role only runs what is there.
-    quiet: true
-
 # Without the mount, the directory tasks below would create the object tree on
 # the head's root filesystem and the gateway would serve that. The unit's
 # RequiresMountsFor covers a boot; this covers a converge.
@@ -54,10 +40,78 @@
     owner: "{{ versitygw_user }}"
     group: "{{ versitygw_group }}"
     mode: "{{ item.mode }}"
+    # A path under the account's home may be a link the account planted; never chown through it.
+    follow: false
   loop:
     - { path: "{{ versitygw_home }}", mode: "0700" }
     - { path: "{{ versitygw_images_dir }}", mode: "0755" }
   when: versitygw_account_ready | bool
+
+# ---- image ---------------------------------------------------------------------
+# The SIF is built from the upstream image pinned by digest (versitygw_image_ref), so a
+# rebuilt head gets the same image the live one runs. The file name carries the
+# version and the digest's first 12 hex digits. The build runs only when the file is
+# missing; every converge checks that the file on disk was built from that digest.
+#
+# The image directory lives in the service account's home and is the account's own.
+# So root never writes, chowns, builds or inspects anything there (the account could
+# swap any path below its home for a symlink): the build and the label read run AS
+# the service account, and root only lstat()s the file. The label check is a
+# provenance check, not tamper detection: the account can rewrite its own image.
+#
+# A bump changes versitygw_sif, which is templated into the unit's ExecStart, so the unit
+# changes and its handler restarts the service. The old SIF is left in place; remove
+# it by hand once the new one is running.
+- name: Look for the VersityGW image
+  ansible.builtin.stat:
+    path: "{{ versitygw_sif }}"
+    follow: false
+    get_checksum: false
+  register: versitygw_sif_stat
+
+- name: The image is a regular file, never a link, and its name matches the pinned digest
+  ansible.builtin.assert:
+    that:
+      - not versitygw_sif_stat.stat.exists or versitygw_sif_stat.stat.isreg
+      - (versitygw_image_ref.split('@sha256:') | last)[:12] in (versitygw_sif | basename)
+    fail_msg: >-
+      {{ versitygw_sif }} must be a regular file whose name carries the digest of
+      {{ versitygw_image_ref }}.
+    quiet: true
+
+- name: Build the VersityGW image from its pinned digest, as the service account (only when missing)
+  ansible.builtin.shell: |
+    set -eu
+    stage=$(mktemp -d "{{ versitygw_images_dir }}/.build.XXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    APPTAINER_TMPDIR="$stage" apptainer build "$stage/image.sif" "docker://{{ versitygw_image_ref }}"
+    chmod 0644 "$stage/image.sif"
+    mv -T "$stage/image.sif" "{{ versitygw_sif }}"
+  args:
+    creates: "{{ versitygw_sif }}"
+  become_user: "{{ versitygw_user }}"
+  when:
+    - not versitygw_sif_stat.stat.exists
+    - versitygw_account_ready | bool
+
+- name: Read the image's source digest, as the service account
+  ansible.builtin.command:
+    argv: [apptainer, inspect, --labels, "{{ versitygw_sif }}"]
+  become_user: "{{ versitygw_user }}"
+  register: versitygw_sif_labels
+  changed_when: false
+  check_mode: false
+  when: versitygw_sif_stat.stat.exists or not ansible_check_mode
+
+- name: The image was built from the pinned digest
+  ansible.builtin.assert:
+    that:
+      - "versitygw_sif_labels.stdout_lines | select('equalto', 'org.opencontainers.image.base.name: ' ~ versitygw_image_ref) | list | length == 1"
+    fail_msg: >-
+      {{ versitygw_sif }} was not built from {{ versitygw_image_ref }}. Bump
+      versitygw_image_ref and versitygw_sif together.
+    quiet: true
+  when: versitygw_sif_labels is not skipped
 
 # The parent stays root-owned and traversable; the gateway owns only what it writes.
 - name: Object tree root
