@@ -33,9 +33,32 @@
       changed_when: false
       failed_when: false
 
-    - name: Show would-change summary
+    - name: Check inner playbook rc
+      ansible.builtin.fail:
+        msg: |
+          drift detection did not complete (rc={{ drift.rc }}).
+          The inner playbook failed before it could compare anything.
+          This is NOT "no config drift" — it is "we don't know".
+          Check the output above for errors (missing vault password, unreachable host, syntax error, etc.).
+      when: drift.rc != 0
+
+    - name: Parse PLAY RECAP for explicit status
+      ansible.builtin.set_fact:
+        recap_found: "{{ 'PLAY RECAP' in drift.stdout }}"
+        changed_line: "{{ drift.stdout_lines | select('search', 'changed=[1-9]') | list | first | default('') }}"
+
+    - name: Fail if recap is missing
+      ansible.builtin.fail:
+        msg: |
+          drift detection did not complete (no PLAY RECAP line).
+          The inner playbook may have died before finishing.
+          This is NOT "no config drift" — it is "we don't know".
+          Check the output above for errors.
+      when: not recap_found | bool
+
+    - name: Show would-change summary (only when detection completed)
       ansible.builtin.debug:
-        msg: "{{ drift.stdout_lines | select('search', 'changed=[1-9]') | list | default(['no config drift']) }}"
+        msg: "{{ changed_line if changed_line else 'no config drift (detection completed successfully)' }}"
 
     - name: Compare the built golden image against a recorded checksum (if present)
       ansible.builtin.shell: |
