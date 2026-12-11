@@ -50,7 +50,7 @@ insight_deploy_user: insight-deploy-ci
 # own, so it takes the server default cluster=hive and runs on a hive exec
 # agent; hive's source range is 169.237.233.0/24 (169.237.233.14 in the CI
 # vhost's gRPC log, 2026-11-15; the range flasheic_deploy and denoise_deploy
-# also use). Deliberately NOT the 192.168.5.0/24 fabric range flasheic_deploy
+# also use). Originally NOT the 192.168.5.0/24 fabric range flasheic_deploy
 # also allows: no insight deploy step runs on the fabric. The alternative,
 # pinning to the head's own Docker agent (kvm-node-12-ci-agent), would need a
 # docker0/bridge range (172.16.0.0/12) here, which is wider and depends on
@@ -61,7 +61,11 @@ insight_deploy_user: insight-deploy-ci
 # from there since 2026-12-10 (sshd: "correct key but not from a permitted host"
 # for studyinterface-deploy, Woodpecker repo 134 pipelines 2-3). Owner-approved;
 # that one host only, not the campus /24. See studyinterface_deploy_from.
-insight_deploy_from: "169.237.233.0/24,128.120.143.36/32"
+# 192.168.5.0/24 (the fabric, cluster_fabric_cidr) added 2026-12-11, owner-approved:
+# CI now runs on the whiteale fabric nodes (all-nodes CI rollout, #342) and hive is
+# under maintenance until 2026-12-14, so the next push-to-main deploy would come
+# from 192.168.5.x and be refused. Same list as studyinterface_deploy_from.
+insight_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
 # Root-owned; sshd reads the deploy account's key from here, not its home.
 insight_deploy_authorized_keys: "/etc/ssh/authorized_keys.d/{{ insight_deploy_user }}"
 # Public half of the key held by the Woodpecker secret insight_deploy_ssh_key
