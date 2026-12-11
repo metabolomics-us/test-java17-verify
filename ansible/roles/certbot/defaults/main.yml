@@ -94,6 +94,10 @@ certbot_webroot_certs:
     domains: [mona.mcp.metabolomics.us]
   - name: specdenoise.metabolomics.us
     domains: [specdenoise.metabolomics.us]
+  # roles/ci_cache: the lab Maven repos (Reposilite). HTTP-01, so no IAM change;
+  # the Route53 A record must exist first (--tags ci_cache_dns, docs/runbooks/ci-cache.md).
+  - name: maven.metabolomics.us
+    domains: [maven.metabolomics.us]
 
 # Older certificates that were issued with `--standalone` (certbot binding :80,
 # as root). The unprivileged certbot cannot do that, so renewal would fail
@@ -116,4 +120,5 @@ certbot_webroot_lineages:
   - studyinterface.mcp.metabolomics.us
   - mona.mcp.metabolomics.us
   - specdenoise.metabolomics.us
+  - maven.metabolomics.us
   - viking.metabolomics.us

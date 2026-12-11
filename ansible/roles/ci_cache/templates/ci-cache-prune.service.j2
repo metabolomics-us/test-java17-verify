@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Empty CI caches that exceed their size cap (roles/ci_cache)
+Documentation=file:///root/cluster/docs/runbooks/ci-cache.md
+After=docker.service
+Requires=docker.service
+RequiresMountsFor={{ ci_cache_data_root }}
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ci-cache-prune
+Nice=10
+IOSchedulingClass=idle

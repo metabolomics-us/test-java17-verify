@@ -1,0 +1,60 @@
+# {{ ansible_managed }}
+# Verdaccio {{ ci_cache_images.verdaccio.split(':')[-1] }}: read-only caching proxy of {{ ci_cache_npm_upstream }}.
+#
+# Keys from the Verdaccio docs and the image's default docker.yaml:
+#   https://verdaccio.org/docs/configuration
+#   https://verdaccio.org/docs/uplinks
+#   https://verdaccio.org/docs/packages
+#   https://github.com/verdaccio/verdaccio/blob/v7.1.3/Dockerfile (copies @verdaccio/config docker.yaml)
+#   htpasswd max_users -1: https://www.npmjs.com/package/verdaccio-htpasswd
+#     ("You can set this to -1 to disable registration.")
+#
+# The listen address comes from the image's CMD (--listen http://0.0.0.0:4873,
+# inside the container); compose publishes it on {{ ci_cache_bind_address }} only.
+storage: /verdaccio/storage/data
+plugins: /verdaccio/plugins
+
+web:
+  enable: true
+  title: CI npm cache (whiteale)
+
+# Nobody can register, so nobody can authenticate, so nobody can publish:
+# this is a cache, not a registry for lab packages.
+auth:
+  htpasswd:
+    file: /verdaccio/storage/htpasswd
+    max_users: -1
+
+uplinks:
+  npmjs:
+    url: {{ ci_cache_npm_upstream }}
+    # Metadata reuse window (default 2m). Tarballs are cached forever
+    # (cache: true, the default); ci-cache-prune bounds the disk.
+    maxage: {{ ci_cache_npm_metadata_maxage }}
+    timeout: {{ ci_cache_npm_uplink_timeout }}
+    cache: true
+
+packages:
+  '@*/*':
+    access: $all
+    publish: $authenticated
+    unpublish: $authenticated
+    proxy: npmjs
+  '**':
+    access: $all
+    publish: $authenticated
+    unpublish: $authenticated
+    proxy: npmjs
+
+server:
+  keepAliveTimeout: 60
+
+middlewares:
+  audit:
+    enabled: true
+
+# https://verdaccio.org/docs/logger: format unset = json when NODE_ENV=production
+# (the image sets it), which is what `docker compose logs` should carry.
+log:
+  type: stdout
+  level: http

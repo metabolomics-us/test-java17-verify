@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# ci-cache-prune: size caps for the CI caches that have no size limit of their
+# own (Distribution registries: age-only TTL; Verdaccio and Athens: none;
+# Reposilite proxy repo: a quota that refuses new files instead of evicting).
+# proxpi (PROXPI_CACHE_SIZE) and nginx (max_size) evict by themselves and are
+# not listed.
+#
+# Past its cap, a cache directory is EMPTIED (its service stopped first when
+# one is named, then started again): every path here is a pure cache that
+# refills from upstream on the next request. Hosted Maven repos are never
+# listed. Run daily by ci-cache-prune.timer; `ci-cache-prune --dry-run` reports.
+set -euo pipefail
+
+DRY=0
+[ "${1:-}" = "--dry-run" ] && DRY=1
+COMPOSE=(docker compose --project-directory {{ ci_cache_dir }} -f {{ ci_cache_dir }}/docker-compose.yml)
+
+# name|path|cap in GiB|compose service to stop ("" = none)
+TARGETS=(
+{% for t in ci_cache_prune_targets %}
+  "{{ t.name }}|{{ t.path }}|{{ t.cap_gb }}|{{ t.stop }}"
+{% endfor %}
+)
+
+for entry in "${TARGETS[@]}"; do
+  IFS='|' read -r name path cap_gb svc <<<"$entry"
+  case "$path" in
+    {{ ci_cache_data_root }}/?*) ;;
+    *) echo "ci-cache-prune: refusing $name: $path is not under {{ ci_cache_data_root }}" >&2; exit 1 ;;
+  esac
+  [ -d "$path" ] || { echo "ci-cache-prune: $name: $path absent, nothing to do"; continue; }
+  used=$(du -s --block-size=1 "$path" | cut -f1)
+  cap=$(( cap_gb * 1024 * 1024 * 1024 ))
+  echo "ci-cache-prune: $name: $(( used / 1024 / 1024 )) MiB used, cap ${cap_gb} GiB"
+  [ "$used" -le "$cap" ] && continue
+  if [ "$DRY" -eq 1 ]; then
+    echo "ci-cache-prune: $name: over cap, WOULD empty $path${svc:+ (stopping $svc)}"
+    continue
+  fi
+  echo "ci-cache-prune: $name: over cap, emptying $path${svc:+ (stopping $svc)}"
+  [ -n "$svc" ] && "${COMPOSE[@]}" stop "$svc"
+  find "$path" -mindepth 1 -delete
+  [ -n "$svc" ] && "${COMPOSE[@]}" up -d --wait "$svc"
+done

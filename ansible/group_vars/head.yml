@@ -89,3 +89,10 @@ woodpecker_project_ci_max_agents_per_project: 3
 # feature specification' (sbatch --test-only, 2026-12-10). Empty keeps placement as
 # today; restore 'docker' once the Docker-capable nodes have that feature.
 woodpecker_project_ci_constraint: ""
+
+# CI download cache (roles/ci_cache, docs/runbooks/ci-cache.md): Reposilite's
+# persistent manager and deploy tokens, created through its REST API by the role.
+# `default('')` so a vault without them reaches the role's assert (which names
+# the missing variable) instead of an undefined-variable error.
+ci_cache_reposilite_admin_token: "{{ vault_ci_cache_reposilite_admin_token | default('') }}"
+ci_cache_reposilite_deploy_token: "{{ vault_ci_cache_reposilite_deploy_token | default('') }}"

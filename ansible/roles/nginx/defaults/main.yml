@@ -49,11 +49,15 @@ nginx_prereq_certs:
   - studyinterface.mcp.metabolomics.us
   - mona.mcp.metabolomics.us
   - specdenoise.metabolomics.us
+  # roles/ci_cache: the lab Maven repos (HTTP-01, certbot_webroot_certs). Same
+  # literal as ci_cache_maven_public_name (scripts/test-ci-cache.sh checks).
+  - maven.metabolomics.us
 
 # conf.d files this role RENDERS from templates/ (not shipped from files/conf.d).
 # Listed so the purge planner treats them as managed.
 nginx_templated_vhosts:
   - insight.conf
+  - ci-cache-maven.conf
 
 # insight.metabolomics.us. Public by default: the service authenticates callers
 # with their own gateway key. A non-empty list of CIDRs closes the gate to those
@@ -66,3 +70,13 @@ insight_rate_burst: 60
 # Must equal the port roles/insight_deploy publishes (same default there;
 # scripts/test-insight-service.sh checks they match).
 insight_host_port: 18580
+
+# maven.metabolomics.us (templates/ci-cache-maven.conf.j2) -> Reposilite in the
+# ci-cache compose project. These three must equal roles/ci_cache's defaults of
+# the same names (ci_cache_maven_port = ci_cache_ports.maven); the role pair
+# shares them the way insight_host_port is shared, and scripts/test-ci-cache.sh
+# fails if they drift.
+ci_cache_maven_public_name: maven.metabolomics.us
+ci_cache_bind_address: "{{ head_ip | default('192.168.5.31') }}"
+ci_cache_maven_port: 18595
+ci_cache_maven_max_upload: 1g

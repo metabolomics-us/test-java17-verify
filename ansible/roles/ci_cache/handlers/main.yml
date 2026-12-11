@@ -1,0 +1,51 @@
+---
+# The compose file changed: compose recreates exactly the services whose
+# definition changed (image, env, ports, mounts) and waits for them to be healthy.
+- name: Apply the ci-cache compose project
+  ansible.builtin.command:
+    cmd: docker compose up -d --wait --wait-timeout 300 --remove-orphans
+    chdir: "{{ ci_cache_dir }}"
+  changed_when: true
+
+# A bind-mounted config file changed. Compose cannot see file content, so the
+# service is recreated explicitly. Listed after the project handler (handlers
+# run in definition order), so a new service exists before it is recreated.
+- name: Recreate ci-cache registries
+  ansible.builtin.command:
+    cmd: docker compose up -d --wait --wait-timeout 300 --force-recreate registry-dockerhub registry-ghcr
+    chdir: "{{ ci_cache_dir }}"
+  changed_when: true
+
+- name: Recreate ci-cache verdaccio
+  ansible.builtin.command:
+    cmd: docker compose up -d --wait --wait-timeout 300 --force-recreate verdaccio
+    chdir: "{{ ci_cache_dir }}"
+  changed_when: true
+
+# Reposilite reads a --shared-configuration file only at start (the local
+# file provider never reports an update).
+- name: Recreate ci-cache reposilite
+  ansible.builtin.command:
+    cmd: docker compose up -d --wait --wait-timeout 300 --force-recreate reposilite
+    chdir: "{{ ci_cache_dir }}"
+  changed_when: true
+
+# nginx -t inside the container first: a broken config must not take the
+# running cache down. A stopped/missing container is simply started.
+- name: Reload ci-cache downloads
+  ansible.builtin.shell: |
+    set -e
+    cd {{ ci_cache_dir }}
+    if docker compose ps --services --status running | grep -qx downloads; then
+      docker compose exec -T downloads nginx -t
+      docker compose exec -T downloads nginx -s reload
+    else
+      docker compose up -d --wait --wait-timeout 300 downloads
+    fi
+  args:
+    executable: /bin/bash
+  changed_when: true
+
+- name: Reload systemd for ci-cache-prune
+  ansible.builtin.systemd:
+    daemon_reload: true

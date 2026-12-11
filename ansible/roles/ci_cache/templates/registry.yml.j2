@@ -1,0 +1,44 @@
+# {{ ansible_managed }}
+# CNCF Distribution {{ ci_cache_images.registry.split(':')[-1] }} as a pull-through cache of
+# {{ ci_cache_registry_upstream }} (service {{ ci_cache_registry_service }}).
+#
+# Keys from the Distribution docs for this release:
+#   https://github.com/distribution/distribution/blob/v3.1.4/docs/content/about/configuration.md
+#   https://github.com/distribution/distribution/blob/v3.1.4/docs/content/recipes/mirror.md
+# and the image's own default config:
+#   https://github.com/distribution/distribution-library-image/blob/master/config-example.yml
+#
+# Proxy mode mirrors exactly one upstream; pushing is unsupported. No upstream
+# credentials: anonymous pulls only, so nothing private is ever exposed here.
+version: 0.1
+log:
+  level: info
+  fields:
+    service: {{ ci_cache_registry_service }}
+storage:
+  # Required for the proxy's TTL scheduler to remove expired content (mirror.md:
+  # "For the scheduler to clean up old entries, delete must be enabled").
+  delete:
+    enabled: true
+  cache:
+    blobdescriptor: inmemory
+  # mirror.md: the cache "should be configured to use the filesystem driver".
+  filesystem:
+    rootdirectory: /var/lib/registry
+http:
+  addr: :5000
+  headers:
+    X-Content-Type-Options: [nosniff]
+  # Debug server inside the container only (never published): /debug/health
+  # for the compose healthcheck.
+  debug:
+    addr: 127.0.0.1:5001
+health:
+  storagedriver:
+    enabled: true
+    interval: 10s
+    threshold: 3
+proxy:
+  remoteurl: {{ ci_cache_registry_upstream }}
+  # Expire cached content after this long (default 168h; 0 disables expiry).
+  ttl: {{ ci_cache_registry_proxy_ttl }}

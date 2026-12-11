@@ -1,0 +1,46 @@
+{#- {{ ansible_managed }}
+Reposilite {{ ci_cache_images.reposilite.split(':')[-1] }} shared configuration, loaded with
+--shared-configuration (file mode: immutable, never written back by Reposilite).
+JSON cannot carry comments, so the sources are cited here:
+  format + example:  https://github.com/dzikoysk/reposilite/blob/3.6.9/reposilite-site/data/guides/installation/general.md#shared-configuration
+  repository fields: https://github.com/dzikoysk/reposilite/blob/3.6.9/reposilite-backend/src/main/kotlin/com/reposilite/maven/application/MavenSettings.kt
+  storage quota:     https://github.com/dzikoysk/reposilite/blob/3.6.9/reposilite-backend/src/main/kotlin/com/reposilite/storage/filesystem/FileSystemStorageProviderSettings.kt
+  mirrors:           https://github.com/dzikoysk/reposilite/blob/3.6.9/reposilite-site/data/guides/features/mirrors.md
+Domains not listed keep Reposilite's defaults. web.forwardedIp stays empty: the
+service is reached BOTH directly (CI on the fabric) and through nginx, and the
+guide says to set a header only when every request comes through a proxy.
+releases/snapshots are the lab's hosted repos (the only copy of those artifacts);
+maven-central is a pure cache of Maven Central (store: true) and the only repo
+ci-cache-prune may empty. -#}
+{%- set hosted = [
+  {'id': 'releases', 'redeployment': false, 'preserveSnapshots': false},
+  {'id': 'snapshots', 'redeployment': true, 'preserveSnapshots': ci_cache_maven_snapshots_preserve | bool},
+] -%}
+{%- set repos = [] -%}
+{%- for r in hosted -%}
+{%-   set _ = repos.append({
+        'id': r.id,
+        'visibility': 'PUBLIC',
+        'redeployment': r.redeployment,
+        'preserveSnapshots': r.preserveSnapshots,
+        'storageProvider': {'type': 'fs', 'quota': ci_cache_maven_hosted_quota, 'mount': ''},
+        'proxied': [],
+      }) -%}
+{%- endfor -%}
+{%- set _ = repos.append({
+      'id': 'maven-central',
+      'visibility': 'PUBLIC',
+      'redeployment': false,
+      'preserveSnapshots': false,
+      'storageProvider': {'type': 'fs', 'quota': ci_cache_maven_central_quota, 'mount': ''},
+      'resolutionCacheMaxEntries': 2048,
+      'proxied': [{
+        'reference': ci_cache_maven_central_url,
+        'store': true,
+        'allowedExtensions': ['.jar', '.war', '.aar', '.pom', '.xml', '.module', '.md5', '.sha1',
+                              '.sha256', '.sha512', '.asc', '.zip', '.tar.gz', '.tgz', '.klib'],
+        'connectTimeout': 10,
+        'readTimeout': 60,
+      }],
+    }) -%}
+{{ {'web': {'forwardedIp': ''}, 'maven': {'repositories': repos}} | to_nice_json(indent=2) }}

@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Daily size-cap check of the CI caches (roles/ci_cache)
+
+[Timer]
+OnCalendar={{ ci_cache_prune_oncalendar }}
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

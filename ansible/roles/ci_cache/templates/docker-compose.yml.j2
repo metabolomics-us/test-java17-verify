@@ -1,0 +1,181 @@
+# {{ ansible_managed }}
+# CI download cache (roles/ci_cache; docs/runbooks/ci-cache.md). Every port is
+# published on {{ ci_cache_bind_address }} (the cluster fabric) only, never 0.0.0.0.
+# Data: {{ ci_cache_data_root }}/<service> on BeeGFS. No secrets in this file.
+#
+# Compose file reference (healthcheck, user, ports, logging):
+#   https://docs.docker.com/reference/compose-file/services/
+# Per-tool settings cite their own docs next to each service.
+name: {{ ci_cache_project }}
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: 20m
+    max-file: "5"
+
+services:
+{% for svc in ['registry_dockerhub', 'registry_ghcr'] %}
+  # Distribution pull-through cache of {{ ci_cache_registry_upstreams[svc] }}; config in
+  # registry/{{ svc | replace('_', '-') }}.yml (keys cited there). Health: the debug server's
+  # /debug/health (configuration.md "health"), via the image's busybox wget.
+  {{ svc | replace('_', '-') }}:
+    image: {{ ci_cache_images.registry }}
+    restart: unless-stopped
+    user: "{{ ci_cache_uids[svc].uid }}:{{ ci_cache_uids[svc].gid }}"
+    ports:
+      - "{{ ci_cache_bind_address }}:{{ ci_cache_ports[svc] }}:5000"
+    volumes:
+      - {{ ci_cache_data_root }}/{{ svc | replace('_', '-') }}:/var/lib/registry
+      - {{ ci_cache_dir }}/registry/{{ svc | replace('_', '-') }}.yml:/etc/distribution/config.yml:ro
+    environment:
+      OTEL_TRACES_EXPORTER: none
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5001/debug/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging: *logging
+
+{% endfor %}
+  # Verdaccio (https://verdaccio.org/docs/docker): config at /verdaccio/conf,
+  # storage at /verdaccio/storage, port 4873 from the image's CMD. Health:
+  # /-/ping (https://verdaccio.org/docs/configuration, "hidePingLogs").
+  verdaccio:
+    image: {{ ci_cache_images.verdaccio }}
+    restart: unless-stopped
+    user: "{{ ci_cache_uids.verdaccio.uid }}:{{ ci_cache_uids.verdaccio.gid }}"
+    ports:
+      - "{{ ci_cache_bind_address }}:{{ ci_cache_ports.npm }}:4873"
+    volumes:
+      - {{ ci_cache_data_root }}/verdaccio:/verdaccio/storage
+      - {{ ci_cache_dir }}/verdaccio/config.yaml:/verdaccio/conf/config.yaml:ro
+    # Env names: https://verdaccio.org/docs/env
+    environment:
+      # Tarball URLs in served metadata use this instead of the request's Host;
+      # clients reach the cache by exactly this address.
+      VERDACCIO_PUBLIC_URL: "http://{{ ci_cache_bind_address }}:{{ ci_cache_ports.npm }}/"
+      # The 7.1.3 Dockerfile sets 0.0.0.0 too; pinned here because the docs give
+      # [::] as the 7.x default and the compose network is IPv4-only.
+      VERDACCIO_ADDRESS: 0.0.0.0
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4873/-/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging: *logging
+
+  # proxpi (https://github.com/EpicWink/proxpi/blob/v1.3.1/README.md, "Environment
+  # variables"; defaults in src/proxpi/_cache.py). Command = the image's CMD
+  # (--bind 0.0.0.0:5000 --threads 2 --no-control-socket) with more threads.
+  # Health: GET /health (src/proxpi/server.py), via the image's python.
+  proxpi:
+    image: {{ ci_cache_images.proxpi }}
+    restart: unless-stopped
+    user: "{{ ci_cache_uids.proxpi.uid }}:{{ ci_cache_uids.proxpi.gid }}"
+    command: ["--bind", "0.0.0.0:5000", "--threads", "{{ ci_cache_pypi_threads }}", "--no-control-socket"]
+    ports:
+      - "{{ ci_cache_bind_address }}:{{ ci_cache_ports.pypi }}:5000"
+    volumes:
+      - {{ ci_cache_data_root }}/proxpi:/var/cache/proxpi
+    environment:
+      PROXPI_INDEX_URL: "{{ ci_cache_pypi_upstream }}"
+      PROXPI_INDEX_TTL: "{{ ci_cache_pypi_index_ttl }}"
+      PROXPI_CACHE_DIR: /var/cache/proxpi
+      PROXPI_CACHE_SIZE: "{{ (ci_cache_pypi_cache_size_gb | int) * 1024 * 1024 * 1024 }}"
+      PROXPI_DOWNLOAD_TIMEOUT: "{{ ci_cache_pypi_download_timeout }}"
+      PROXPI_CONNECT_TIMEOUT: "10"
+      PROXPI_READ_TIMEOUT: "60"
+      PROXPI_BINARY_FILE_MIME_TYPE: "1"
+      HOME: /tmp
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging: *logging
+
+  # Athens (env names from https://github.com/gomods/athens/blob/v0.20.0/config.dev.toml,
+  # "Env override:" lines). Disk storage; runs as the image's athens user.
+  # Health: /healthz (cmd/proxy/actions/app_proxy.go), via busybox wget.
+  athens:
+    image: {{ ci_cache_images.athens }}
+    restart: unless-stopped
+    user: "{{ ci_cache_uids.athens.uid }}:{{ ci_cache_uids.athens.gid }}"
+    ports:
+      - "{{ ci_cache_bind_address }}:{{ ci_cache_ports.go }}:3000"
+    volumes:
+      - {{ ci_cache_data_root }}/athens:/var/lib/athens
+    environment:
+      ATHENS_PORT: ":3000"
+      ATHENS_STORAGE_TYPE: disk
+      ATHENS_DISK_STORAGE_ROOT: /var/lib/athens/storage
+      ATHENS_GO_BINARY_ENV_VARS: "{{ ci_cache_go_binary_env }}"
+      ATHENS_GOGET_WORKERS: "{{ ci_cache_go_get_workers }}"
+      ATHENS_DOWNLOAD_MODE: sync
+      ATHENS_NETWORK_MODE: fallback
+      ATHENS_LOG_LEVEL: info
+      HOME: /home/athens
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+
+  # Reposilite (https://github.com/dzikoysk/reposilite/blob/3.6.9/reposilite-site/data/guides/installation/docker.md):
+  # data in /app/data, parameters via REPOSILITE_OPTS, JVM via JAVA_OPTS; the
+  # entrypoint drops to PUID/PGID (977). The admin and deploy tokens are created
+  # through the REST API by the role (tasks/reposilite_tokens.yml), never here.
+  # Health: GET /api/status/health (StatusEndpoints.kt), via the image's curl.
+  reposilite:
+    image: {{ ci_cache_images.reposilite }}
+    restart: unless-stopped
+    ports:
+      - "{{ ci_cache_bind_address }}:{{ ci_cache_ports.maven }}:8080"
+    volumes:
+      - {{ ci_cache_data_root }}/reposilite:/app/data
+      - {{ ci_cache_dir }}/reposilite/configuration.shared.json:/app/configuration.shared.json:ro
+    environment:
+      PUID: "{{ ci_cache_uids.reposilite.uid }}"
+      PGID: "{{ ci_cache_uids.reposilite.gid }}"
+      JAVA_OPTS: "{{ ci_cache_maven_java_opts }} -Dreposilite.status.remote-version-check=false"
+      REPOSILITE_OPTS: "--shared-configuration=/app/configuration.shared.json"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/api/status/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    logging: *logging
+
+  # nginx proxy_cache for plain downloads; config in nginx/downloads.conf (cited
+  # there). Health: its own /healthz, via the image's curl.
+  downloads:
+    image: {{ ci_cache_images.nginx }}
+    restart: unless-stopped
+    ports:
+      - "{{ ci_cache_bind_address }}:{{ ci_cache_ports.downloads }}:8080"
+    volumes:
+      - {{ ci_cache_data_root }}/nginx:/var/cache/ci-downloads
+      - {{ ci_cache_dir }}/nginx/downloads.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    logging: *logging

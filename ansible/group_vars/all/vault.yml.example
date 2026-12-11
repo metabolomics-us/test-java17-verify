@@ -127,3 +127,13 @@ vault_versitygw_root_secret_key: CHANGE_ME            # ROOT_SECRET_ACCESS_KEY
 # Woodpecker admin API token for roles/woodpecker_deploy_repos (repo activation and the
 # <id>_deploy_ssh_key secrets, API on the head only). Never overwrite secrets without the force flag.
 vault_woodpecker_admin_api_token: "CHANGE-ME"
+
+# CI download cache (roles/ci_cache, mapped in group_vars/head.yml; docs/runbooks/ci-cache.md).
+# Reposilite tokens: the role refuses to run while either is empty, shorter than 16
+# characters or a placeholder. Generate each with: openssl rand -hex 24
+# Recoverable only by resetting: Reposilite stores BCrypt hashes, so a lost value is
+# replaced by setting a new one here and re-running `--tags ci_cache` (the role
+# re-creates the token through the API). Maven clients that deploy need the new
+# deploy value in their settings.xml <server> entry.
+vault_ci_cache_reposilite_admin_token: "CHANGE-ME"    # manager token "admin" (dashboard, token API)
+vault_ci_cache_reposilite_deploy_token: "CHANGE-ME"   # token "deploy": write on /releases/ and /snapshots/ only

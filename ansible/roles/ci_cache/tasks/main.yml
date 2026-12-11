@@ -1,0 +1,234 @@
+---
+# CI download cache: one compose project in {{ ci_cache_dir }}. See
+# defaults/main.yml and docs/runbooks/ci-cache.md.
+
+- name: Refuse to run with missing or placeholder ci_cache secrets
+  ansible.builtin.assert:
+    that:
+      - item.value is string
+      - item.value | length >= 16
+      - item.value | lower not in ['dummy', 'change-me', 'change_me', 'changeme']
+      - "'CHANGE' not in item.value"
+    fail_msg: >-
+      {{ item.key }} (vault: vault_{{ item.key }}) is empty, shorter than 16
+      characters, or still a placeholder ("dummy"/"CHANGE-ME"/"CHANGE_ME"). Set it in
+      group_vars/all/vault.yml (ansible-vault edit; generate with
+      `openssl rand -hex 24`). See docs/runbooks/ci-cache.md.
+    quiet: true
+  loop:
+    - { key: ci_cache_reposilite_admin_token, value: "{{ ci_cache_reposilite_admin_token }}" }
+    - { key: ci_cache_reposilite_deploy_token, value: "{{ ci_cache_reposilite_deploy_token }}" }
+  loop_control:
+    label: "{{ item.key }}"
+  no_log: true
+
+- name: Refuse to bind the caches anywhere but one fabric address
+  ansible.builtin.assert:
+    that:
+      - ci_cache_bind_address is match('^[0-9]+([.][0-9]+){3}$')
+      - ci_cache_bind_address not in ['0.0.0.0', '127.0.0.1']
+    fail_msg: "ci_cache_bind_address must be the head's fabric IP (head_ip), not {{ ci_cache_bind_address }}."
+    quiet: true
+
+- name: Check Docker and the compose plugin are installed
+  ansible.builtin.command: docker compose version
+  register: ci_cache_compose_version
+  changed_when: false
+  check_mode: false
+
+# The data lives on BeeGFS; never create it on the head's root disk by accident.
+- name: Check BeeGFS is mounted
+  ansible.builtin.command: findmnt -n -o FSTYPE --target /mnt/beegfs
+  register: ci_cache_beegfs_mount
+  changed_when: false
+  check_mode: false
+  failed_when: ci_cache_beegfs_mount.rc != 0 or ci_cache_beegfs_mount.stdout | trim != 'beegfs'
+
+- name: Project directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ ci_cache_dir }}"
+    - "{{ ci_cache_dir }}/registry"
+    - "{{ ci_cache_dir }}/verdaccio"
+    - "{{ ci_cache_dir }}/reposilite"
+    - "{{ ci_cache_dir }}/nginx"
+
+- name: Data root on BeeGFS
+  ansible.builtin.file:
+    path: "{{ ci_cache_data_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# One directory per service, owned by the uid that container writes as
+# (defaults: ci_cache_uids). Sub-paths the services expect to exist are made too.
+- name: Per-service data directories, owned by each container's user
+  ansible.builtin.file:
+    path: "{{ ci_cache_data_root }}/{{ item.dir }}"
+    state: directory
+    owner: "{{ ci_cache_uids[item.who].uid }}"
+    group: "{{ ci_cache_uids[item.who].gid }}"
+    mode: "0750"
+  loop:
+    - { dir: registry-dockerhub, who: registry_dockerhub }
+    - { dir: registry-ghcr, who: registry_ghcr }
+    - { dir: verdaccio, who: verdaccio }
+    - { dir: verdaccio/data, who: verdaccio }
+    - { dir: proxpi, who: proxpi }
+    - { dir: athens, who: athens }
+    - { dir: athens/storage, who: athens }
+    - { dir: reposilite, who: reposilite }
+    - { dir: nginx, who: nginx }
+  loop_control:
+    label: "{{ item.dir }}"
+
+- name: Registry configs (one upstream each)
+  ansible.builtin.template:
+    src: registry.yml.j2
+    dest: "{{ ci_cache_dir }}/registry/{{ item | replace('_', '-') }}.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ ci_cache_registry_upstreams.keys() | list }}"
+  vars:
+    ci_cache_registry_service: "{{ item | replace('_', '-') }}"
+    ci_cache_registry_upstream: "{{ ci_cache_registry_upstreams[item] }}"
+  notify: Recreate ci-cache registries
+
+- name: Verdaccio config
+  ansible.builtin.template:
+    src: verdaccio.yaml.j2
+    dest: "{{ ci_cache_dir }}/verdaccio/config.yaml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Recreate ci-cache verdaccio
+
+- name: Reposilite shared configuration (repositories)
+  ansible.builtin.template:
+    src: reposilite-shared.json.j2
+    dest: "{{ ci_cache_dir }}/reposilite/configuration.shared.json"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Recreate ci-cache reposilite
+
+- name: Downloads cache nginx config
+  ansible.builtin.template:
+    src: downloads.conf.j2
+    dest: "{{ ci_cache_dir }}/nginx/downloads.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload ci-cache downloads
+
+- name: Compose project
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ ci_cache_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: docker compose -f %s config --quiet
+  notify: Apply the ci-cache compose project
+
+- name: Apply config changes before checking the services
+  ansible.builtin.meta: flush_handlers
+
+# A converge with no config change still brings back a stopped or missing
+# service (fresh host, someone ran `docker compose down`). Only reports a
+# change when something was not running.
+- name: Which ci-cache services are running
+  ansible.builtin.command:
+    cmd: docker compose ps --services --status running
+    chdir: "{{ ci_cache_dir }}"
+  register: ci_cache_running
+  changed_when: false
+  # A check run on a fresh host has no project directory yet.
+  when: not ansible_check_mode
+
+- name: Start the ci-cache services that are not running
+  ansible.builtin.command:
+    cmd: docker compose up -d --wait --wait-timeout 300
+    chdir: "{{ ci_cache_dir }}"
+  when:
+    - not ansible_check_mode
+    - ci_cache_services | difference(ci_cache_running.stdout_lines) | length > 0
+  changed_when: true
+  vars:
+    ci_cache_services:
+      - registry-dockerhub
+      - registry-ghcr
+      - verdaccio
+      - proxpi
+      - athens
+      - reposilite
+      - downloads
+
+- name: Reposilite admin and deploy tokens
+  ansible.builtin.import_tasks: reposilite_tokens.yml
+  when: not ansible_check_mode
+
+# ── size caps for the caches without one of their own ──
+- name: Prune script
+  ansible.builtin.template:
+    src: ci-cache-prune.j2
+    dest: /usr/local/sbin/ci-cache-prune
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Prune service and timer units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - ci-cache-prune.service
+    - ci-cache-prune.timer
+  notify: Reload systemd for ci-cache-prune
+
+- name: Reload systemd before enabling the timer
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the prune timer
+  ansible.builtin.systemd:
+    name: ci-cache-prune.timer
+    enabled: true
+    state: started
+
+# ── every service answers on the fabric address, from the head ──
+- name: Probe each cache's health URL on {{ ci_cache_bind_address }}
+  ansible.builtin.uri:
+    url: "http://{{ ci_cache_bind_address }}:{{ ci_cache_ports[item.port] }}{{ item.path }}"
+    method: GET
+    status_code: 200
+    timeout: 15
+  register: ci_cache_probe
+  retries: 10
+  delay: 6
+  until: ci_cache_probe.status == 200
+  loop:
+    # Distribution answers GET /v2/ with 200 (API version check).
+    - { name: registry-dockerhub, port: registry_dockerhub, path: /v2/ }
+    - { name: registry-ghcr, port: registry_ghcr, path: /v2/ }
+    - { name: verdaccio, port: npm, path: /-/ping }
+    - { name: proxpi, port: pypi, path: /health }
+    - { name: athens, port: go, path: /healthz }
+    - { name: reposilite, port: maven, path: /api/status/health }
+    - { name: downloads, port: downloads, path: /healthz }
+  loop_control:
+    label: "{{ item.name }}"
+  when: not ansible_check_mode
+
+- name: Route53 A record for the public Maven name
+  ansible.builtin.import_tasks: dns.yml
+  tags: [ci_cache_dns]

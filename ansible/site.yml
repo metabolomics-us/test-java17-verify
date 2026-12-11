@@ -107,6 +107,12 @@
     # which owns the vhost, and after docker. Rollouts are `insight-deploy`, not a
     # converge; see docs/runbooks/insight-service.md.
     - { role: insight_deploy, tags: [insight_deploy, insight] }
+    # CI download cache (docs/runbooks/ci-cache.md): pull-through caches for Docker
+    # Hub, ghcr.io, npm, PyPI, Go, Maven Central (+ the lab's hosted Maven repos)
+    # and plain downloads, one compose project in /opt/ci-cache, data on BeeGFS,
+    # bound to head_ip only. After docker, and after nginx/certbot, which own the
+    # maven.metabolomics.us vhost and certificate.
+    - { role: ci_cache, tags: [ci_cache] }
     # Bookkeeping for the *_deploy roles above, after all of them (their deploy keys
     # must exist): each repo ACTIVE in Woodpecker with its <id>_deploy_ssh_key secret,
     # and the head's github_ed25519.pub registered READ-ONLY on the GitHub repo.

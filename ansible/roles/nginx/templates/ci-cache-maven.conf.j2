@@ -1,0 +1,83 @@
+# /etc/nginx/conf.d/ci-cache-maven.conf   on kvm-node-12 (whiteale, 128.120.143.172)
+#
+# {{ ansible_managed }}
+# Rendered by the nginx role (templates/ci-cache-maven.conf.j2; listed in
+# nginx_templated_vhosts, so purge keeps it).
+#
+# {{ ci_cache_maven_public_name }}: the lab's Maven repositories (Reposilite in
+# the ci-cache compose project, roles/ci_cache) at
+# http://{{ ci_cache_bind_address }}:{{ ci_cache_maven_port }}. Anonymous read of the hosted
+# repos `releases` and `snapshots`; deploy needs the Reposilite deploy token
+# (HTTP Basic, vault_ci_cache_reposilite_deploy_token). The `maven-central` proxy
+# repo is for CI on the fabric only and is NOT served here (this name must not
+# become a public open proxy of Maven Central).
+# Proxy settings follow Reposilite's nginx guide:
+#   https://github.com/dzikoysk/reposilite/blob/3.6.9/reposilite-site/data/guides/infrastructure/nginx.md
+# Runbook: docs/runbooks/ci-cache.md
+
+upstream ci_cache_maven_backend {
+    server {{ ci_cache_bind_address }}:{{ ci_cache_maven_port }};
+    keepalive 8;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name {{ ci_cache_maven_public_name }};
+
+    # HTTP-01 lineage (certbot role, certbot_webroot_certs).
+    location /.well-known/acme-challenge/ {
+        root /var/lib/letsencrypt;
+        default_type "text/plain";
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name {{ ci_cache_maven_public_name }};
+
+    ssl_certificate     /etc/letsencrypt/live/{{ ci_cache_maven_public_name }}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/{{ ci_cache_maven_public_name }}/privkey.pem;
+    include conf.d/tls-common.inc;
+
+    # Largest artifact a deploy may upload (the guide's example is 50m; lab
+    # distributions are bigger).
+    client_max_body_size {{ ci_cache_maven_max_upload }};
+    access_log /var/log/nginx/ci-cache-maven.access.log;
+    error_log  /var/log/nginx/ci-cache-maven.error.log;
+
+    # CI-only proxy of Maven Central: fabric clients use the internal URL.
+    location ^~ /maven-central/ {
+        return 403;
+    }
+
+    # Dashboard console streams logs over SSE (guide: "Web console").
+    location /api/console/log {
+        proxy_pass http://ci_cache_maven_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host            $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
+
+    location / {
+        proxy_pass http://ci_cache_maven_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        # Overwrite, never append (guide).
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Stream uploads to Reposilite instead of spooling them on the head.
+        proxy_request_buffering off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+    }
+}

@@ -1,0 +1,187 @@
+---
+# CI download cache on the head (whiteale, kvm-node-12): one Docker compose
+# project in {{ ci_cache_dir }} with one pull-through cache per package format,
+# so CI jobs on the compute nodes fetch each image/package/module/file from the
+# internet once. See docs/runbooks/ci-cache.md (client settings, size limits,
+# rebuild, verification) and ACCEPTANCE.md (A1-A15).
+#
+# Tool choice: one uncapped open-source tool per format (Nexus CE caps requests
+# per day). Every config key in templates/ cites the tool's own docs or source.
+#
+#   service              image                          upstream
+#   registry-dockerhub   CNCF Distribution (registry)   https://registry-1.docker.io
+#   registry-ghcr        CNCF Distribution (registry)   https://ghcr.io
+#   verdaccio            Verdaccio                      https://registry.npmjs.org/
+#   proxpi               proxpi                         https://pypi.org/simple/
+#   athens               Athens                         https://proxy.golang.org
+#   reposilite           Reposilite                     https://repo.maven.apache.org/maven2/
+#                                                       (+ hosted lab repos releases, snapshots)
+#   downloads            nginx proxy_cache              ci_cache_download_upstreams below
+
+ci_cache_dir: /opt/ci-cache
+ci_cache_project: ci-cache
+
+# Every published port binds this address only (the head's cluster-fabric IP),
+# never 0.0.0.0. Compute nodes (192.168.5.0/24) reach it directly on the fabric;
+# the campus side cannot route to it. Must stay head_ip.
+ci_cache_bind_address: "{{ head_ip | default('192.168.5.31') }}"
+
+# Host ports, one per service. The cluster firewalld zone opens the same numbers
+# (head_cluster_zone_ports in group_vars/all/main.yml; scripts/test-ci-cache.sh
+# fails if they drift), and the nginx role's maven vhost proxies to `maven`.
+# 18590-18596: 18570-18573 are the inferweave benchmark and 18580 is insight;
+# all are below the kernel's ephemeral range (32768-60999).
+ci_cache_ports:
+  registry_dockerhub: 18590
+  registry_ghcr: 18591
+  npm: 18592
+  pypi: 18593
+  go: 18594
+  maven: 18595
+  downloads: 18596
+
+# Data lives on BeeGFS so it survives a head rebuild; one subdirectory per
+# service, owned by the uid the container runs as (see ci_cache_uids).
+ci_cache_data_root: /mnt/beegfs/ci-cache
+
+# uid:gid each container writes its data as.
+#   registry, proxpi: the images have no USER (they would run as root); they run
+#     here as this unprivileged uid instead (compose `user:`).
+#   verdaccio: Dockerfile `VERDACCIO_USER_UID=10001`, `USER $VERDACCIO_USER_UID`
+#     (https://github.com/verdaccio/verdaccio/blob/v7.1.3/Dockerfile).
+#   athens: the image's `adduser -D athens` = uid/gid 1000 (read from the
+#     v0.20.0 image's /etc/passwd layer); the image itself has no USER, so
+#     compose sets it.
+#   reposilite: entrypoint.sh starts as root and drops to PUID/PGID, default 977
+#     (https://github.com/dzikoysk/reposilite/blob/3.6.9/entrypoint.sh).
+#   nginx: the official image's workers run as nginx, uid/gid 101
+#     (https://github.com/nginx/docker-nginx/blob/master/stable/debian/Dockerfile).
+ci_cache_unprivileged_uid: 10050
+ci_cache_uids:
+  registry_dockerhub: { uid: "{{ ci_cache_unprivileged_uid }}", gid: "{{ ci_cache_unprivileged_uid }}" }
+  registry_ghcr: { uid: "{{ ci_cache_unprivileged_uid }}", gid: "{{ ci_cache_unprivileged_uid }}" }
+  verdaccio: { uid: 10001, gid: 0 }
+  proxpi: { uid: "{{ ci_cache_unprivileged_uid }}", gid: "{{ ci_cache_unprivileged_uid }}" }
+  athens: { uid: 1000, gid: 1000 }
+  reposilite: { uid: 977, gid: 977 }
+  nginx: { uid: 101, gid: 101 }
+
+# ── images: every one pinned to a release tag (current stable on 2026-12-10) ──
+# registry 3.1.4    https://github.com/distribution/distribution/releases/tag/v3.1.4
+# verdaccio 7.1.3   npm dist-tag `latest`; https://github.com/verdaccio/verdaccio/releases/tag/v7.1.3
+# proxpi 1.3.1      https://github.com/EpicWink/proxpi/releases/tag/v1.3.1 (Docker Hub tag has no "v")
+# athens v0.20.0    https://github.com/gomods/athens/releases/tag/v0.20.0
+# reposilite 3.6.9  https://github.com/dzikoysk/reposilite/releases/tag/3.6.9
+# nginx 1.30.9      stable branch; https://nginx.org/en/CHANGES-1.30
+ci_cache_images:
+  registry: docker.io/library/registry:3.1.4
+  verdaccio: docker.io/verdaccio/verdaccio:7.1.3
+  proxpi: docker.io/epicwink/proxpi:1.3.1
+  athens: docker.io/gomods/athens:v0.20.0
+  reposilite: docker.io/dzikoysk/reposilite:3.6.9
+  nginx: docker.io/library/nginx:1.30.9
+
+# ── Docker registries (Distribution proxy mode; one upstream per instance) ──
+ci_cache_registry_upstreams:
+  registry_dockerhub: https://registry-1.docker.io
+  registry_ghcr: https://ghcr.io
+# proxy.ttl: cached content expires this long after it was stored (Distribution
+# default 168h). The expiry scheduler needs storage.delete.enabled (set).
+ci_cache_registry_proxy_ttl: 168h
+
+# ── npm (Verdaccio) ──
+ci_cache_npm_upstream: https://registry.npmjs.org/
+# uplinks.<name>.maxage: how long package METADATA is reused before asking the
+# uplink again (Verdaccio default 2m). Tarballs never expire in Verdaccio.
+ci_cache_npm_metadata_maxage: 10m
+ci_cache_npm_uplink_timeout: 60s
+
+# ── PyPI (proxpi) ──
+ci_cache_pypi_upstream: https://pypi.org/simple/
+# PROXPI_INDEX_TTL seconds (proxpi default 1800).
+ci_cache_pypi_index_ttl: 1800
+# PROXPI_CACHE_SIZE: proxpi's own file-cache cap in BYTES; it evicts
+# least-frequently-used files past it (_FileCache._evict_lfu). Default 5 GB.
+ci_cache_pypi_cache_size_gb: 50
+# PROXPI_DOWNLOAD_TIMEOUT: seconds proxpi waits for its own download before it
+# REDIRECTS the client to the upstream file (default 0.9 s, i.e. a large wheel's
+# first request would be fetched twice). Long enough that the client waits.
+ci_cache_pypi_download_timeout: 300
+# gunicorn threads (the image's default CMD uses 2); a waiting download holds one.
+ci_cache_pypi_threads: 16
+
+# ── Go (Athens) ──
+# Passed to the go command Athens runs (ATHENS_GO_BINARY_ENV_VARS, ';'-separated).
+# GOSUMDB/GONOSUMDB are left at the go defaults; Athens also proxies sum.golang.org
+# (SumDBs default) for clients.
+ci_cache_go_binary_env: "GOPROXY=https://proxy.golang.org,direct"
+ci_cache_go_get_workers: 10
+
+# ── Maven (Reposilite) ──
+ci_cache_maven_central_url: https://repo.maven.apache.org/maven2/
+# Public HTTPS name for the lab repos (releases/snapshots), served by the host
+# nginx (roles/nginx templates/ci-cache-maven.conf.j2) with a certbot (HTTP-01)
+# certificate. The nginx role carries the same default (test-ci-cache.sh checks).
+ci_cache_maven_public_name: maven.metabolomics.us
+# storageProvider.quota per repository (Reposilite: "90%, 500MB, 10GB"; default
+# 100% = unlimited). The proxy cache is capped; the hosted lab repos are not.
+ci_cache_maven_central_quota: 100GB
+ci_cache_maven_hosted_quota: 100%
+# Hosted repos: snapshots accept redeployment (Maven re-uploads maven-metadata.xml
+# and Nexus 2 allowed it); releases do not. preserveSnapshots=true keeps old
+# timestamped snapshot builds (Reposilite deletes them by default), so nothing
+# migrated from gose's Nexus 2 disappears behind anyone's back.
+ci_cache_maven_snapshots_preserve: true
+ci_cache_maven_java_opts: "-Xmx768m"
+# Token names. Their secrets come from the vault (group_vars/head.yml maps them):
+#   ci_cache_reposilite_admin_token  <- vault_ci_cache_reposilite_admin_token
+#   ci_cache_reposilite_deploy_token <- vault_ci_cache_reposilite_deploy_token
+ci_cache_reposilite_admin_name: admin
+ci_cache_reposilite_deploy_name: deploy
+# Write routes of the deploy token (Reposilite route paths are byte prefixes; the
+# trailing / anchors them to the repository). r = read, w = write.
+ci_cache_reposilite_deploy_routes:
+  - { path: /releases/, permissions: [r, w] }
+  - { path: /snapshots/, permissions: [r, w] }
+ci_cache_reposilite_admin_token: ""
+ci_cache_reposilite_deploy_token: ""
+# Where the role talks to Reposilite's REST API (from the head itself).
+ci_cache_rp_url: "http://{{ ci_cache_bind_address }}:{{ ci_cache_ports.maven }}"
+
+# ── plain downloads (nginx proxy_cache) ──
+# Each entry: /<prefix>/<rest> on the cache -> <url><rest> upstream. Redirects
+# (GitHub release assets go to release-assets/objects.githubusercontent.com)
+# are FOLLOWED by nginx and the final 200 is cached under the original URL;
+# the 3xx itself is never cached. Add upstreams here; nothing else to change.
+ci_cache_download_upstreams:
+  - { prefix: nodejs, url: "https://nodejs.org/dist/" }
+  - { prefix: github, url: "https://github.com/" }
+# Paths that change in place and must always go upstream (no cache read/write):
+# Node's release index and "latest" aliases, GitHub's releases/latest redirects.
+ci_cache_download_nocache_regex:
+  - '/index\.(json|tab)$'
+  - '/latest[^/]*/'
+  - '/releases/latest(/|$)'
+# proxy_cache_path max_size / inactive (nginx removes least recently used data
+# past max_size, and anything not read for `inactive`).
+ci_cache_download_max_size: 100g
+ci_cache_download_inactive: 30d
+ci_cache_download_valid: 30d
+
+# ── size caps for the caches with no size limit of their own ──
+# /usr/local/sbin/ci-cache-prune (daily timer) measures each path and, past its
+# cap, empties it (stopping the service first when `stop` names it). Everything
+# here is a pure cache that refills from upstream. NEVER add the hosted Maven
+# repos (releases/snapshots): they are the only copy of the lab's artifacts.
+ci_cache_prune_oncalendar: "*-*-* 04:15:00"
+ci_cache_prune_targets:
+  - { name: registry-dockerhub, path: "{{ ci_cache_data_root }}/registry-dockerhub/docker", cap_gb: 200, stop: registry-dockerhub }
+  - { name: registry-ghcr, path: "{{ ci_cache_data_root }}/registry-ghcr/docker", cap_gb: 100, stop: registry-ghcr }
+  - { name: verdaccio, path: "{{ ci_cache_data_root }}/verdaccio/data", cap_gb: 50, stop: verdaccio }
+  - { name: athens, path: "{{ ci_cache_data_root }}/athens/storage", cap_gb: 50, stop: athens }
+  - { name: maven-central, path: "{{ ci_cache_data_root }}/reposilite/repositories/maven-central", cap_gb: 80, stop: "" }
+
+# ── Route53 (only with --tags ci_cache_dns; same pattern as mcp_portal) ──
+ci_cache_dns_zone_id: "{{ mcp_dns_zone_id | default('Z2ANBWTR462YC8') }}"
+ci_cache_dns_target_ip: "{{ mcp_dns_target_ip | default('128.120.143.172') }}"
+ci_cache_dns_ttl: 300

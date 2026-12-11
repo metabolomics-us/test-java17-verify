@@ -1,0 +1,185 @@
+---
+# Reposilite's persistent tokens, from the vault, through its REST API:
+#   PUT /api/tokens/{name}  body CreateAccessTokenWithNoNameRequest (type, secret,
+#       permissions ["m"], routes [{path, permissions ["r","w"]}]); creates OR
+#       replaces the token (secret, permissions and routes are synced).
+#   GET /api/auth/me        the calling token's details (routes); 401 when the
+#       credentials are wrong. Both take HTTP Basic name:secret.
+# Source: reposilite-backend/.../token/infrastructure/AccessTokenApiEndpoints.kt,
+# token/api/CreateAccessToken.kt, token/AccessTokenFacade.kt,
+# auth/infrastructure/AuthenticationEndpoint.kt at tag 3.6.9; guides
+# authentication/tokens.md and routes.md.
+#
+# The admin (manager) token is bootstrapped ONLY when it does not authenticate
+# (fresh data dir, or the vault secret was rotated): Reposilite's documented
+# `--token name:secret` startup parameter creates a temporary manager token, so
+# the container is started once with a random throwaway one (a compose override
+# file, 0600, deleted again in `always`), the persistent admin token is PUT, and
+# the container is recreated without it. A steady-state converge never restarts
+# Reposilite and never puts a secret on a command line.
+
+- name: Wait for Reposilite to answer
+  ansible.builtin.uri:
+    url: "{{ ci_cache_rp_url }}/api/status/health"
+    status_code: 200
+  register: ci_cache_rp_health
+  retries: 30
+  delay: 5
+  until: ci_cache_rp_health.status == 200
+
+- name: Does the vault admin token authenticate
+  ansible.builtin.uri:
+    url: "{{ ci_cache_rp_url }}/api/auth/me"
+    url_username: "{{ ci_cache_reposilite_admin_name }}"
+    url_password: "{{ ci_cache_reposilite_admin_token }}"
+    force_basic_auth: true
+    status_code: [200, 401, 403]
+  register: ci_cache_rp_admin_probe
+  no_log: true
+
+- name: Bootstrap the persistent admin token
+  when: ci_cache_rp_admin_probe.status != 200
+  block:
+    - name: Throwaway temporary-token secret
+      ansible.builtin.set_fact:
+        ci_cache_rp_bootstrap_secret: "{{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['ascii_letters', 'digits']) }}"
+      no_log: true
+
+    - name: Compose override with the temporary manager token
+      ansible.builtin.copy:
+        dest: "{{ ci_cache_dir }}/reposilite-bootstrap.override.yml"
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          services:
+            reposilite:
+              environment:
+                REPOSILITE_OPTS: "--shared-configuration=/app/configuration.shared.json --token ansible-bootstrap:{{ ci_cache_rp_bootstrap_secret }}"
+      no_log: true
+
+    - name: Start Reposilite with the temporary token
+      ansible.builtin.command:
+        cmd: >-
+          docker compose -f docker-compose.yml -f reposilite-bootstrap.override.yml
+          up -d --wait --wait-timeout 300 --force-recreate reposilite
+        chdir: "{{ ci_cache_dir }}"
+      changed_when: true
+
+    - name: Create or reset the persistent admin (manager) token
+      ansible.builtin.uri:
+        url: "{{ ci_cache_rp_url }}/api/tokens/{{ ci_cache_reposilite_admin_name }}"
+        method: PUT
+        url_username: ansible-bootstrap
+        url_password: "{{ ci_cache_rp_bootstrap_secret }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          type: PERSISTENT
+          secretType: RAW
+          secret: "{{ ci_cache_reposilite_admin_token }}"
+          permissions: [m]
+          description: "Ansible-managed manager token (roles/ci_cache, vault_ci_cache_reposilite_admin_token)"
+        status_code: 200
+      register: ci_cache_rp_admin_put
+      retries: 5
+      delay: 3
+      until: ci_cache_rp_admin_put.status == 200
+      changed_when: true
+      no_log: true
+
+  always:
+    - name: Remove the temporary-token override
+      ansible.builtin.file:
+        path: "{{ ci_cache_dir }}/reposilite-bootstrap.override.yml"
+        state: absent
+
+    - name: Recreate Reposilite without the temporary token
+      ansible.builtin.command:
+        cmd: docker compose up -d --wait --wait-timeout 300 --force-recreate reposilite
+        chdir: "{{ ci_cache_dir }}"
+      changed_when: true
+
+- name: The vault admin token must authenticate now
+  ansible.builtin.uri:
+    url: "{{ ci_cache_rp_url }}/api/auth/me"
+    url_username: "{{ ci_cache_reposilite_admin_name }}"
+    url_password: "{{ ci_cache_reposilite_admin_token }}"
+    force_basic_auth: true
+    status_code: 200
+  register: ci_cache_rp_admin_check
+  retries: 12
+  delay: 5
+  until: ci_cache_rp_admin_check.status == 200
+  no_log: true
+
+- name: Does the vault deploy token authenticate (and with which routes)
+  ansible.builtin.uri:
+    url: "{{ ci_cache_rp_url }}/api/auth/me"
+    url_username: "{{ ci_cache_reposilite_deploy_name }}"
+    url_password: "{{ ci_cache_reposilite_deploy_token }}"
+    force_basic_auth: true
+    status_code: [200, 401, 403]
+    return_content: true
+  register: ci_cache_rp_deploy_probe
+  no_log: true
+
+# Route JSON: {"path": "/releases/", "permission": {"identifier": "route:write",
+# "shortcut": "w"}} (token/Route.kt: RoutePermission is serialized as an object).
+- name: Compare the deploy token's routes with ci_cache_reposilite_deploy_routes
+  ansible.builtin.set_fact:
+    ci_cache_rp_routes_wanted: >-
+      {%- set out = [] -%}
+      {%- for r in ci_cache_reposilite_deploy_routes -%}
+      {%-   for p in r.permissions -%}{%- set _ = out.append(r.path ~ '|' ~ p) -%}{%- endfor -%}
+      {%- endfor -%}
+      {{ out | sort }}
+    ci_cache_rp_routes_have: >-
+      {%- set out = [] -%}
+      {%- if ci_cache_rp_deploy_probe.status == 200 -%}
+      {%-   for r in (ci_cache_rp_deploy_probe.json.routes | default([])) -%}
+      {%-     set _ = out.append(r.path ~ '|' ~ (r.permission.shortcut if r.permission is mapping else r.permission)) -%}
+      {%-   endfor -%}
+      {%- endif -%}
+      {{ out | sort }}
+
+- name: Create or reset the deploy token (write on the hosted repos only)
+  ansible.builtin.uri:
+    url: "{{ ci_cache_rp_url }}/api/tokens/{{ ci_cache_reposilite_deploy_name }}"
+    method: PUT
+    url_username: "{{ ci_cache_reposilite_admin_name }}"
+    url_password: "{{ ci_cache_reposilite_admin_token }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      type: PERSISTENT
+      secretType: RAW
+      secret: "{{ ci_cache_reposilite_deploy_token }}"
+      permissions: []
+      routes: "{{ ci_cache_reposilite_deploy_routes }}"
+      description: "Ansible-managed deploy token (roles/ci_cache, vault_ci_cache_reposilite_deploy_token)"
+    status_code: 200
+  when: >-
+    ci_cache_rp_deploy_probe.status != 200
+    or ci_cache_rp_routes_have != ci_cache_rp_routes_wanted
+  changed_when: true
+  no_log: true
+
+- name: The vault deploy token must authenticate now
+  ansible.builtin.uri:
+    url: "{{ ci_cache_rp_url }}/api/auth/me"
+    url_username: "{{ ci_cache_reposilite_deploy_name }}"
+    url_password: "{{ ci_cache_reposilite_deploy_token }}"
+    force_basic_auth: true
+    status_code: 200
+  no_log: true
+
+# A13: anonymous deploy is refused (PUT without credentials). Nothing is stored
+# when the answer is 401/403.
+- name: Anonymous deploy to the hosted repos is refused
+  ansible.builtin.uri:
+    url: "{{ ci_cache_rp_url }}/{{ item }}/us/metabolomics/ci-cache-probe/0/ci-cache-probe-0.txt"
+    method: PUT
+    body: "anonymous deploy must be refused"
+    status_code: [401, 403]
+  loop: [releases, snapshots]

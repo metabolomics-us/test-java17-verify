@@ -1,0 +1,47 @@
+---
+# A record {{ ci_cache_maven_public_name }} -> the nginx host (whiteale's campus
+# address). Same pattern as roles/mcp_portal/tasks/dns.yml: UPSERT only when the
+# record is missing or points elsewhere, never deletes, the controller's aws CLI
+# credentials (not the certbot user's), and the aws CLI rather than
+# amazon.aws.route53 (that collection is not installed; an unresolvable module
+# would be a parse error for the whole head play). Runs only with
+# --tags ci_cache_dns. Check mode reports and changes nothing.
+# CLI reference: https://docs.aws.amazon.com/cli/latest/reference/route53/list-resource-record-sets.html
+#                https://docs.aws.amazon.com/cli/latest/reference/route53/change-resource-record-sets.html
+- name: Route53 A record (only when --tags ci_cache_dns is given)
+  when: "'ci_cache_dns' in ansible_run_tags"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  block:
+    - name: Read the current A record
+      ansible.builtin.command:
+        argv:
+          - aws
+          - route53
+          - list-resource-record-sets
+          - --hosted-zone-id
+          - "{{ ci_cache_dns_zone_id }}"
+          - --query
+          - "ResourceRecordSets[?Type=='A' && Name=='{{ ci_cache_maven_public_name }}.'].ResourceRecords[0].Value"
+          - --output
+          - json
+      register: ci_cache_dns_existing
+      changed_when: false
+      check_mode: false
+
+    - name: Upsert it when missing or different (check mode reports only)
+      ansible.builtin.command:
+        argv: >-
+          {{ ['echo', 'would upsert', ci_cache_maven_public_name ~ ' A ' ~ ci_cache_dns_target_ip] if ansible_check_mode else
+             ['aws', 'route53', 'change-resource-record-sets',
+              '--hosted-zone-id', ci_cache_dns_zone_id,
+              '--change-batch',
+              {'Comment': 'ansible ci_cache ci_cache_dns',
+               'Changes': [{'Action': 'UPSERT',
+                            'ResourceRecordSet': {'Name': ci_cache_maven_public_name, 'Type': 'A',
+                                                  'TTL': ci_cache_dns_ttl | int,
+                                                  'ResourceRecords': [{'Value': ci_cache_dns_target_ip}]}}]} | to_json] }}
+      when: (ci_cache_dns_existing.stdout | from_json | first | default('')) != ci_cache_dns_target_ip
+      changed_when: true
+      check_mode: false

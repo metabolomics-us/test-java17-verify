@@ -69,6 +69,15 @@ head_cluster_zone_ports:
   - { port: "9873", proto: tcp, why: "warewulfd: iPXE, image, overlays; wwclient every 60s (observed)" }
   - { port: "8000", proto: tcp, why: "install-assets-http: kickstarts + Rocky installer (install only)" }
   - { port: "5432", proto: tcp, why: "PostgreSQL on head_ip; pg_hba admits the fabric (consumer not observed)" }
+  # roles/ci_cache: the CI download caches, published on head_ip only. Must equal
+  # ci_cache_ports in roles/ci_cache/defaults/main.yml (scripts/test-ci-cache.sh).
+  - { port: "18590", proto: tcp, why: "ci_cache: Docker Hub pull-through registry (CI jobs on the nodes)" }
+  - { port: "18591", proto: tcp, why: "ci_cache: ghcr.io pull-through registry" }
+  - { port: "18592", proto: tcp, why: "ci_cache: npm cache (Verdaccio)" }
+  - { port: "18593", proto: tcp, why: "ci_cache: PyPI cache (proxpi)" }
+  - { port: "18594", proto: tcp, why: "ci_cache: Go module proxy (Athens)" }
+  - { port: "18595", proto: tcp, why: "ci_cache: Maven (Reposilite: maven-central proxy + lab repos)" }
+  - { port: "18596", proto: tcp, why: "ci_cache: plain-download cache (nginx proxy_cache)" }
 
 # srun on the head (the login node) listens for slurmstepd to call back. Without a range
 # it picks any ephemeral port, which a default-deny zone would reject. Kept ABOVE
