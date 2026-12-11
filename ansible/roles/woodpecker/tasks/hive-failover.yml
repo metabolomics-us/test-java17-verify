@@ -184,6 +184,43 @@
     mode: "0600"
   no_log: true
 
+# CI's Maven settings for the failover agents (bin/wpci-agent copies
+# $WPCI_SECRETS_DIR/m2-settings.xml into the job). Same template as the
+# dispatcher's: everything through the head's Reposilite "public" aggregate.
+# The hand-placed copy before this pointed at gose and was mode 0644.
+- name: Refuse placeholder Maven credentials (failover)
+  ansible.builtin.assert:
+    that:
+      - item | length >= 8
+      - item | lower not in ['dummy', 'change-me', 'change_me', 'changeme']
+    quiet: true
+  loop:
+    - "{{ woodpecker_maven_deploy_token }}"
+  no_log: true
+  when: woodpecker_maven_settings_enabled | bool
+
+# The gose Nexus credentials are carried over verbatim from the old settings;
+# its snapshot deploy password really is a default-style word, so only check
+# that they are present (gose is being retired, see docs/runbooks/ci-cache.md).
+- name: gose deploy credentials are present (failover)
+  ansible.builtin.assert:
+    that:
+      - woodpecker_gose_nexus_snapshots_username | length > 0
+      - woodpecker_gose_nexus_snapshots_password | length > 0
+    quiet: true
+  no_log: true
+  when: woodpecker_maven_settings_enabled | bool
+
+- name: Failover Maven settings
+  ansible.builtin.template:
+    src: m2-settings.xml.j2
+    dest: "{{ woodpecker_hive_failover_secrets_dir }}/m2-settings.xml"
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    mode: "0600"
+  no_log: true
+  when: woodpecker_maven_settings_enabled | bool
+
 - name: Dispatch the hive failover pool every minute
   ansible.builtin.cron:
     name: woodpecker-dispatch-hive-failover
