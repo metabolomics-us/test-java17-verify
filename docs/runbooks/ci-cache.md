@@ -309,3 +309,17 @@ gose keep working with server ids `releases`/`snapshots` until they are moved.
 Re-running the port (idempotent; skips identical files, then verifies every file):
 the gose inventory is a crawl of `http://gose.fiehnlab.ucdavis.edu:55000/content/repositories/<repo>/`;
 the data itself lives on BeeGFS (`/mnt/beegfs/ci-cache/reposilite`) and survives a head rebuild.
+
+## Limits to know about
+
+- **Cache outage during an agent's life.** Each agent probes the caches once at
+  start (woodpecker-slurm `bin/wpci-agent`) and its steps inherit those settings
+  for the whole allocation (up to 13 h). If a cache goes down later, Go falls back
+  (`GOPROXY=...,direct`) but npm, pip/uv and Maven steps fail until the cache is
+  back (`restart: unless-stopped` + healthchecks) or the agent is replaced. A cache
+  that is down when an agent starts is simply not used.
+- **Maven has no fallback at all:** CI's `m2-settings.xml` mirrors everything to
+  `/public`, so Reposilite is on the critical path for Maven builds, as gose was.
+- **gose deploy credentials** are kept verbatim for POMs that still deploy there;
+  the snapshots password is a default-style word. Move those POMs to
+  `fiehnlab-maven` / `https://maven.metabolomics.us` and then retire gose.
