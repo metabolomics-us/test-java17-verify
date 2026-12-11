@@ -364,8 +364,8 @@ woodpecker_project_ci_slurm_conf: /etc/slurm/slurm.conf
 # everyone else's jobs; there is no preemption.
 woodpecker_project_ci_partition: low
 # Optional. Used only while it exists (checked at every submission); "" = none.
-# None since 2026-12-10: CI uses every node at low priority. whiteale-ci-share was opened to all
-# users with Flags=MAGNETIC and is deleted once no job is associated with it.
+# None since 2026-12-10: CI uses every node at low priority. whiteale-ci-share got Flags=MAGNETIC
+# (CI's user may use it without asking) and is deleted once no job is associated with it.
 # Procedure: docs/runbooks/project-ci-resources.md.
 woodpecker_project_ci_reservation: ""
 # Slurm node feature the Docker CI jobs need (slurm.conf.j2 sets it on every compute node).

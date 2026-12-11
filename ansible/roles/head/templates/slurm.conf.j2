@@ -59,9 +59,10 @@ SlurmdLogFile=/var/log/slurm/slurmd.log
 # Docker CI jobs request --constraint=docker; elsewhere they fail (slirp4netns missing).
 # Only nodes known to be prepared carry it here; ansible role docker_nodes adds it at
 # runtime to every other node once its prepare service is active after a reboot.
-NodeName=kvm-node-[1,3] Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=57000 TmpDisk=900000 Feature=g7,docker
-NodeName=kvm-node-[4-8] Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=57000 TmpDisk=900000 Feature=g7
-NodeName=kvm-node-9 Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=245000 TmpDisk=1800000 Feature=bigmem
+# kvm-node-[7,8,9] rebooted into the overlay on 2026-12-10; kvm-node-[4-6] were prepared live the same night
+# (wpci-docker-node-prepare, no reboot). All passed the role's readiness probe.
+NodeName=kvm-node-[1,3-8] Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=57000 TmpDisk=900000 Feature=g7,docker
+NodeName=kvm-node-9 Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=245000 TmpDisk=1800000 Feature=bigmem,docker
 
 # ---- Partitions (spec §5.4) ----
 # PriorityTier: `low` is strictly lowest. CI runs in `low` and must wait behind

@@ -61,10 +61,12 @@ The reservation was created by hand and is not in this repo. Slurm denies
 it early (EndTime) kills its running jobs (`ResvOverRun = 0`). So, without
 killing anything:
 
-1. As root on whiteale, open it to everyone and let jobs use it without asking:
-   `scontrol update ReservationName=whiteale-ci-share Users=-nobody` and
-   `scontrol update ReservationName=whiteale-ci-share Flags+=MAGNETIC`
-   (staged as `~/.wpci-resv-open.sh`). From then on it reserves nothing.
+1. As root on whiteale, let CI's user (already on the reservation's Users list) use
+   it without requesting it: `scontrol update ReservationName=whiteale-ci-share Flags+=MAGNETIC`
+   (staged as `~/.wpci-resv-open.sh`). Opening it to everyone is not possible on
+   Slurm 25.11: on an existing allow-list, `Users=-name` means "remove name" and
+   fails with "Invalid user id", and there is no accounting to allow by account.
+   Other users stay off these nodes until step 3.
 2. Merge and apply `woodpecker_project_ci_reservation: ""` and a
    woodpecker-slurm pin whose pools carry no `--reservation` (#54 or later).
 3. Delete it once `squeue -R whiteale-ci-share` is empty: as root,

@@ -26,7 +26,11 @@ check(){ if grep -qE -- "$2" "$TPL"; then echo "  ok: $1"
 check "compute is declared and is the default"  '^PartitionName=compute .*Default=YES'
 check "mpi is declared exclusive"               '^PartitionName=mpi .*OverSubscribe=EXCLUSIVE'
 check "bigmem is declared on kvm-node-9"        '^PartitionName=bigmem Nodes=kvm-node-9'
-check "docker feature only on the rootless-Docker nodes" '^NodeName=kvm-node-\[1,3\] .*Feature=g7,docker$'
+check "docker feature on every g7 node"         '^NodeName=kvm-node-\[1,3-8\] .*Feature=g7,docker$'
+check "docker feature on the prepared bigmem node" '^NodeName=kvm-node-9 .*Feature=bigmem,docker$'
+if grep -qE '^NodeName=kvm-node-[^ ]* .*Feature=g7$' "$TPL"; then
+  echo "  FAIL: a g7 node line has no docker feature"; fail=1
+else echo "  ok: no g7 node is left without docker"; fi
 check "high exists for hive name-compatibility" '^PartitionName=high '
 check "low exists for hive name-compatibility"  '^PartitionName=low '
 check "low mirrors hive's 7-day walltime"       '^PartitionName=low .*MaxTime=7-00:00:00'
