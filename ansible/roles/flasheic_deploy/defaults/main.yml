@@ -21,7 +21,11 @@ flasheic_deploy_log_dir: /var/log/flasheic-deploy
 # 2026-11-15; the same range denoise_deploy_from carries). The key is refused
 # from anywhere else. Widen this only on the evidence of a refused deploy's
 # source address in the head's `journalctl _COMM=sshd-session`.
-flasheic_deploy_from: "192.168.5.0/24,169.237.233.0/24"
+# 128.120.143.36/32 (main.genomecenter.ucdavis.edu): hive CI jobs reach the head
+# from there since 2026-12-10 (sshd: "correct key but not from a permitted host"
+# for studyinterface-deploy, Woodpecker repo 134 pipelines 2-3). Owner-approved;
+# that one host only, not the campus /24. See studyinterface_deploy_from.
+flasheic_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
 # Public half of the key held by the Woodpecker secret
 # flasheic_deploy_ssh_key (events: push only) on metabolomics-us/flasheic.
 # Public keys are not secrets; rotating means replacing both halves.

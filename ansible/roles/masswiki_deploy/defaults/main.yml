@@ -11,7 +11,11 @@ masswiki_deploy_log_dir: /var/log/masswiki-deploy
 # Where the CI agents connect from: hive (169.237.233.0/24), off the fabric,
 # reaching the head on its public name. Same range and evidence as
 # flasheic_deploy_from; the key is refused from anywhere else.
-masswiki_deploy_from: "192.168.5.0/24,169.237.233.0/24"
+# 128.120.143.36/32 (main.genomecenter.ucdavis.edu): hive CI jobs reach the head
+# from there since 2026-12-10 (sshd: "correct key but not from a permitted host"
+# for studyinterface-deploy, Woodpecker repo 134 pipelines 2-3). Owner-approved;
+# that one host only, not the campus /24. See studyinterface_deploy_from.
+masswiki_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
 # Public half of the key held by the Woodpecker secret masswiki_deploy_ssh_key
 # (events: push only) on metabolomics-us/masswiki-mcp. Rotated 2026-12-04: the
 # secret had never been created, so every push deploy failed before ssh.

@@ -21,7 +21,11 @@ denoise_deploy_log_dir: /var/log/denoise-deploy
 # hive, where the Woodpecker agents actually run. Hive's jobs reach the head's
 # PUBLIC address (128.120.143.172:22) and appear from 169.237.233.14 (seen
 # 2026-10-30); widen only on evidence from the head's sshd log.
-denoise_deploy_from: "192.168.5.0/24,169.237.233.0/24"
+# 128.120.143.36/32 (main.genomecenter.ucdavis.edu): hive CI jobs reach the head
+# from there since 2026-12-10 (sshd: "correct key but not from a permitted host"
+# for studyinterface-deploy, Woodpecker repo 134 pipelines 2-3). Owner-approved;
+# that one host only, not the campus /24. See studyinterface_deploy_from.
+denoise_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
 # Public half of the key held by the Woodpecker secret denoise_deploy_ssh_key
 # (events: push only) on metabolomics-us/impossible-mass-denoise.
 # Public keys are not secrets; rotating means replacing both halves.

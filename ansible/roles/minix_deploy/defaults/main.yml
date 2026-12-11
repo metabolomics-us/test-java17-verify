@@ -10,7 +10,11 @@ minix_deploy_repo: git@github.com:metabolomics-us/minix-mcp.git
 minix_deploy_dir: /var/lib/minix-deploy
 minix_deploy_log_dir: /var/log/minix-deploy
 # Where the CI agents connect from (same ranges and evidence as masswiki_deploy_from).
-minix_deploy_from: "192.168.5.0/24,169.237.233.0/24"
+# 128.120.143.36/32 (main.genomecenter.ucdavis.edu): hive CI jobs reach the head
+# from there since 2026-12-10 (sshd: "correct key but not from a permitted host"
+# for studyinterface-deploy, Woodpecker repo 134 pipelines 2-3). Owner-approved;
+# that one host only, not the campus /24. See studyinterface_deploy_from.
+minix_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
 # Public half of the key held by the Woodpecker secret minix_deploy_ssh_key
 # (events: push only) on metabolomics-us/minix-mcp. EMPTY until that keypair is
 # generated (docs/runbooks/mcp-gcbinbase-minix.md): while empty the deploy
