@@ -174,7 +174,7 @@ woodpecker_agent_version: "3.20.1"
 # repo's clusters/whiteale.env, so a floating ref would let a fleet-sizing
 # change reach production with no diff here. Bump it deliberately, and say
 # in the commit what changed upstream.
-woodpecker_slurm_version: 1941b877c1a01fcc2508df35911717b3dd86ca76
+woodpecker_slurm_version: bbbf5cdf75fb63aa30de9037120099e264f83d8a
 woodpecker_ci_partition: compute
 # API token the dispatcher reads the queue with. Vault or -e; the agents
 # deliberately never receive it, only the shared agent secret.
@@ -362,9 +362,11 @@ woodpecker_project_ci_slurm_conf: /etc/slurm/slurm.conf
 # everyone else's jobs; there is no preemption.
 woodpecker_project_ci_partition: low
 # Optional. Used only while it exists (checked at every submission); "" = none.
-# Removal procedure: docs/runbooks/project-ci-resources.md.
-woodpecker_project_ci_reservation: whiteale-ci-share
-# Slurm node feature the Docker CI jobs need (slurm.conf.j2 sets it on kvm-node-[1,3]).
+# None since 2026-12-10: CI uses every node at low priority. whiteale-ci-share was opened to all
+# users with Flags=MAGNETIC and is deleted once no job is associated with it.
+# Procedure: docs/runbooks/project-ci-resources.md.
+woodpecker_project_ci_reservation: ""
+# Slurm node feature the Docker CI jobs need (slurm.conf.j2 sets it on every compute node).
 woodpecker_project_ci_constraint: docker
 woodpecker_project_ci_walltime: "04:00:00"
 
