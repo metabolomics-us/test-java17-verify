@@ -34,14 +34,69 @@
     group: "{{ woodpecker_ci_user }}"
     mode: "0700"
 
-- name: Agent binary, where compute nodes can reach it
+- name: Check current agent version marker
+  ansible.builtin.slurp:
+    path: "{{ woodpecker_ci_dir }}/bin/.woodpecker-agent-version"
+  register: agent_version_marker
+  failed_when: false
+
+- name: Set current agent version
+  ansible.builtin.set_fact:
+    current_agent_version: "{{ agent_version_marker.content | default('') | b64decode | trim }}"
+
+- name: Download agent tarball to temp file
+  ansible.builtin.get_url:
+    url: "https://github.com/woodpecker-ci/woodpecker/releases/download/v{{ woodpecker_agent_version }}/woodpecker-agent_linux_amd64.tar.gz"
+    dest: "/tmp/woodpecker-agent-{{ woodpecker_agent_version }}.tar.gz"
+    mode: "0644"
+  when: current_agent_version != woodpecker_agent_version
+
+- name: Verify agent tarball checksum (if defined)
+  ansible.builtin.stat:
+    path: "/tmp/woodpecker-agent-{{ woodpecker_agent_version }}.tar.gz"
+  register: tarball_stat
+  when: current_agent_version != woodpecker_agent_version
+
+- name: Fail if checksum mismatch (when woodpecker_agent_binary_sha256 is set)
+  ansible.builtin.shell: |
+    set -o pipefail
+    echo "{{ woodpecker_agent_binary_sha256 }}  /tmp/woodpecker-agent-{{ woodpecker_agent_version }}.tar.gz" | sha256sum -c -
+  when:
+    - current_agent_version != woodpecker_agent_version
+    - woodpecker_agent_binary_sha256 is defined
+  failed_when: false
+  register: checksum_result
+
+- name: Fail on checksum mismatch
+  ansible.builtin.fail:
+    msg: "Agent tarball checksum mismatch for version {{ woodpecker_agent_version }}"
+  when:
+    - current_agent_version != woodpecker_agent_version
+    - woodpecker_agent_binary_sha256 is defined
+    - checksum_result.rc != 0
+
+- name: Extract agent binary
   ansible.builtin.unarchive:
-    src: "https://github.com/woodpecker-ci/woodpecker/releases/download/v{{ woodpecker_agent_version }}/woodpecker-agent_linux_amd64.tar.gz"
+    src: "/tmp/woodpecker-agent-{{ woodpecker_agent_version }}.tar.gz"
     dest: "{{ woodpecker_ci_dir }}/bin"
     remote_src: true
     owner: "{{ woodpecker_ci_user }}"
     mode: "0755"
-    creates: "{{ woodpecker_ci_dir }}/bin/woodpecker-agent"
+  when: current_agent_version != woodpecker_agent_version
+
+- name: Write version marker
+  ansible.builtin.copy:
+    content: "{{ woodpecker_agent_version }}\n"
+    dest: "{{ woodpecker_ci_dir }}/bin/.woodpecker-agent-version"
+    owner: "{{ woodpecker_ci_user }}"
+    mode: "0644"
+  when: current_agent_version != woodpecker_agent_version
+
+- name: Clean up temp tarball
+  ansible.builtin.file:
+    path: "/tmp/woodpecker-agent-{{ woodpecker_agent_version }}.tar.gz"
+    state: absent
+  when: current_agent_version != woodpecker_agent_version
 
 # The dispatcher, agent job script, CI image definition and pipeline step
 # scripts live in metabolomics-us/woodpecker-slurm, which hive clones too.
