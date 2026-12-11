@@ -1,0 +1,57 @@
+---
+# Every value that ends up in a shell-sourced conf file, an authorized_keys
+# option or a sudoers line is checked here first. Runs without root (it only
+# evaluates variables), so scripts/test-ci-ssh-deploy.sh runs it for real.
+- name: Each service entry is well formed
+  ansible.builtin.assert:
+    that:
+      - ci_ssh_deploy_svc is mapping
+      - ci_ssh_deploy_svc.id is defined and ci_ssh_deploy_svc.id is string
+      - ci_ssh_deploy_svc.id is match('^[a-z0-9-]{1,24}$')
+      - ci_ssh_deploy_svc.repo is defined
+      - ci_ssh_deploy_svc.repo is match('^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$')
+      - ci_ssh_deploy_svc.context is defined
+      - ci_ssh_deploy_svc.context is match('^[ -~]+$')
+      - ci_ssh_deploy_svc.command is defined
+      - ci_ssh_deploy_svc.command is match('^/[A-Za-z0-9._/+-]+$')
+      - ci_ssh_deploy_svc.github_token_file is defined
+      - ci_ssh_deploy_svc.github_token_file is match('^/[A-Za-z0-9._/+-]+$')
+      - ci_ssh_deploy_s.account is match('^[a-z_][a-z0-9_-]{0,31}$')
+      - ci_ssh_deploy_s.run_as is match('^[a-z_][a-z0-9_-]{0,31}$')
+      - ci_ssh_deploy_s.from is match('^[0-9A-Fa-f.:/]+(,[0-9A-Fa-f.:/]+)*$')
+      - (ci_ssh_deploy_s.lock_wait | string) is match('^[0-9]{1,6}$')
+      - ci_ssh_deploy_s.lock_wait | int > 0
+      - ci_ssh_deploy_s.env is mapping
+      - >-
+        ci_ssh_deploy_s.env | dict2items | map(attribute='key')
+        | reject('match', '^[A-Za-z_][A-Za-z0-9_]*$') | list | length == 0
+      - >-
+        ci_ssh_deploy_s.pubkey | length == 0 or ci_ssh_deploy_s.pubkey is match(
+        '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)
+        [A-Za-z0-9+/]+={0,2}( [ -~]*)?$')
+    fail_msg: >-
+      ci_ssh_deploy_services entry {{ ci_ssh_deploy_svc.id | default(ci_ssh_deploy_svc) }} is invalid
+      (see roles/ci_ssh_deploy/defaults/main.yml for the fields and their formats)
+    quiet: true
+  loop: "{{ ci_ssh_deploy_services }}"
+  loop_control:
+    loop_var: ci_ssh_deploy_svc
+    label: "{{ ci_ssh_deploy_svc.id | default('?') }}"
+
+# One account = one exclusive key: two services on one account would make
+# their authorized_key tasks overwrite each other.
+- name: Service ids and accounts are unique
+  ansible.builtin.assert:
+    that:
+      - ids | length == ids | unique | length
+      - accounts | length == accounts | unique | length
+    fail_msg: "ci_ssh_deploy_services: ids {{ ids }} and accounts {{ accounts }} must each be unique"
+    quiet: true
+  vars:
+    ids: "{{ ci_ssh_deploy_services | map(attribute='id') | list }}"
+    # account, or "<id>-deploy" where account is unset or empty (as in vars/main.yml).
+    accounts: >-
+      {{ (ci_ssh_deploy_services | selectattr('account', 'defined') | selectattr('account') | map(attribute='account') | list)
+         + (ci_ssh_deploy_services | rejectattr('account', 'defined') | map(attribute='id') | map('regex_replace', '$', '-deploy') | list)
+         + (ci_ssh_deploy_services | selectattr('account', 'defined') | rejectattr('account') | map(attribute='id')
+            | map('regex_replace', '$', '-deploy') | list) }}

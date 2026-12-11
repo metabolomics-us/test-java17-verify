@@ -1,0 +1,20 @@
+---
+# Internal: the current entry of ci_ssh_deploy_services (loop_var
+# ci_ssh_deploy_svc) with every default filled in. Evaluated lazily, so the
+# templates and scripts/test-ci-ssh-deploy.sh see exactly what a converge sees.
+ci_ssh_deploy_s:
+  id: "{{ ci_ssh_deploy_svc.id }}"
+  repo: "{{ ci_ssh_deploy_svc.repo }}"
+  context: "{{ ci_ssh_deploy_svc.context }}"
+  account: "{{ ci_ssh_deploy_svc.account | default(ci_ssh_deploy_svc.id ~ '-deploy', true) }}"
+  create_account: "{{ ci_ssh_deploy_svc.create_account | default(true) | bool }}"
+  run_as: "{{ ci_ssh_deploy_svc.run_as | default('root', true) }}"
+  command: "{{ ci_ssh_deploy_svc.command }}"
+  pubkey: "{{ ci_ssh_deploy_svc.pubkey | default('', true) | trim }}"
+  from: "{{ ci_ssh_deploy_svc.from | default(ci_ssh_deploy_from, true) }}"
+  lock_wait: "{{ ci_ssh_deploy_svc.lock_wait_seconds | default(ci_ssh_deploy_lock_wait_seconds, true) }}"
+  env: "{{ ci_ssh_deploy_svc.env | default({}, true) }}"
+  token_file: "{{ ci_ssh_deploy_svc.github_token_file }}"
+
+# sudo is used unless the command runs as the login account itself.
+ci_ssh_deploy_use_sudo: "{{ ci_ssh_deploy_s.run_as != ci_ssh_deploy_s.account }}"

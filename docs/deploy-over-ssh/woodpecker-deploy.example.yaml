@@ -1,0 +1,43 @@
+# .woodpecker/deploy.yaml -- deploy EXAMPLE on every push to main, over SSH.
+# Template from metabolomics-us/fiehnlab-slurm-cluster docs/deploy-over-ssh/woodpecker-step.md;
+# replace every EXAMPLE / example value. The host side is the ci_ssh_deploy role.
+when:
+  - event: push
+    branch: main
+
+# The workflow whose commit status the host requires (the service's `context`,
+# here ci/woodpecker/push/ci). depends_on makes that status final -- success --
+# before this workflow starts; this workflow's own context is still pending
+# while the step below runs, so it can never be the required one.
+depends_on:
+  - ci
+
+skip_clone: true
+
+steps:
+  - name: deploy
+    image: alpine:3.21
+    when:
+      - event: push
+        branch: main
+    environment:
+      DEPLOY_KEY:
+        from_secret: example_deploy_ssh_key
+      DEPLOY_HOST: deploy-target.example.org
+      DEPLOY_PORT: "22"
+      DEPLOY_ACCOUNT: example-deploy
+      # The target's host key, pinned (not a secret): `ssh-keyscan -p PORT HOST`,
+      # checked against the host itself. Non-22 ports use "[host]:port ssh-ed25519 ...".
+      DEPLOY_KNOWN_HOSTS: "deploy-target.example.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLE"
+    commands:
+      - apk add --no-cache openssh-client
+      - |
+        set -eu
+        umask 077
+        d=$(mktemp -d)
+        trap 'rm -rf "$d"' EXIT
+        printf '%s\n' "$${DEPLOY_KEY}" > "$d/key"
+        printf '%s\n' "$${DEPLOY_KNOWN_HOSTS}" > "$d/known_hosts"
+        ssh -F /dev/null -i "$d/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+          -o UserKnownHostsFile="$d/known_hosts" -o StrictHostKeyChecking=yes \
+          -p "$${DEPLOY_PORT}" "$${DEPLOY_ACCOUNT}@$${DEPLOY_HOST}" deploy "$${CI_COMMIT_SHA}"

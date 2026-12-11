@@ -1,0 +1,57 @@
+---
+# ci_ssh_deploy: push-to-main deploys over SSH, one forced-command key per
+# service. A Woodpecker step at the end of the push-to-main pipeline runs
+# `ssh <account>@<host> deploy <sha>`; this host checks the sha is on the repo's
+# default branch and that its required CI context is green, queues behind any
+# running deploy of the same service, and runs the host's own deploy command.
+# README.md has the whole picture; docs/deploy-over-ssh/woodpecker-step.md has
+# the CI side.
+
+# One entry per service. Empty (the default) means the role changes nothing.
+#
+#   id                 short name, [a-z0-9-]+ (sudoers drop-in, conf file, lock)
+#   repo               GitHub org/name the sha must be on
+#   context            commit-status context that must be `success` for the sha,
+#                      e.g. ci/woodpecker/push/ci. It must be produced by a
+#                      DIFFERENT workflow than the one running the deploy step
+#                      (the deploy workflow's own context is still pending while
+#                      it runs); the deploy workflow lists that workflow in
+#                      depends_on. See docs/deploy-over-ssh/woodpecker-step.md.
+#   account            login the CI key lands on (default "<id>-deploy")
+#   create_account     default true; false = the account already exists and only
+#                      its authorized_keys is managed (exclusively!)
+#   run_as             user the deploy command runs as (default root). Equal to
+#                      account = no sudo at all.
+#   command            absolute path of the host's existing deploy command; called
+#                      as `command <sha>`, its exit status is the deploy result
+#   pubkey             public half of the Woodpecker secret <id>_deploy_ssh_key;
+#                      empty = no key installed, CI cannot connect yet
+#   from               optional, overrides ci_ssh_deploy_from for this service
+#   lock_wait_seconds  optional, default ci_ssh_deploy_lock_wait_seconds
+#   env                optional dict exported to the command
+#   github_token_file  path ON THE HOST of a read-only GitHub token (contents:read
+#                      and commit statuses:read on repo). Readable by root, or by
+#                      the account when run_as == account.
+ci_ssh_deploy_services: []
+
+# Source addresses the CI agents reach targets from, for the key's from="".
+#  * 128.120.143.36/32  whiteale compute nodes' egress, and
+#  * 128.120.143.172/32 the whiteale head's egress: both measured 2026-12-11 by
+#    the CI coordinator session.
+#  * 169.237.233.0/24   the hive range: documented (the range flasheic_deploy,
+#    denoise_deploy and insight_deploy already allow), NOT measured. Confirm from
+#    a refused deploy's SSH_CLIENT (logger -t ci-deploy) after the hive
+#    maintenance ends 2026-12-14.
+# whiteale targets reached over the cluster fabric should add 192.168.5.0/24 via
+# the service's own `from`. Widen only on the evidence of a refused request.
+ci_ssh_deploy_from: "128.120.143.36/32,128.120.143.172/32,169.237.233.0/24"
+
+# Lay down the Warewulf ssh_setup.sh guard from studyinterface_deploy: a root-
+# owned ~/.ssh/config (its existence stops /etc/profile.d/ssh_setup.sh minting an
+# UNRESTRICTED ~/.ssh/cluster key on first login) and removal of a key it already
+# minted. Only for whiteale nodes, which carry that profile script.
+ci_ssh_deploy_warewulf_guard: false
+
+# How long a deploy waits for the previous deploy of the same service to finish
+# before giving up (exit 67). Deploys queue; none is skipped.
+ci_ssh_deploy_lock_wait_seconds: 1800

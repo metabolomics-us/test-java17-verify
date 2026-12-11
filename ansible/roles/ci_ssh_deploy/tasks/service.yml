@@ -1,0 +1,127 @@
+---
+# One service of ci_ssh_deploy_services (loop_var ci_ssh_deploy_svc; the
+# normalized entry is ci_ssh_deploy_s, vars/main.yml).
+
+- name: Deploy account, reachable only through its forced command, for {{ ci_ssh_deploy_s.id }}
+  ansible.builtin.user:
+    name: "{{ ci_ssh_deploy_s.account }}"
+    system: true
+    shell: /bin/bash
+    home: "/var/lib/{{ ci_ssh_deploy_s.account }}-home"
+    create_home: true
+    password: "!"
+  when: ci_ssh_deploy_s.create_account | bool
+
+- name: Look up the deploy account for {{ ci_ssh_deploy_s.id }}
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ ci_ssh_deploy_s.account }}"
+    fail_key: false
+  check_mode: false
+
+# create_account: false means "it exists already": say so instead of failing
+# inside authorized_key. In check mode a to-be-created account is not there yet.
+- name: The deploy account exists for {{ ci_ssh_deploy_s.id }}
+  ansible.builtin.assert:
+    that: ansible_facts.getent_passwd[ci_ssh_deploy_s.account] | default(none) is not none
+    fail_msg: >-
+      {{ ci_ssh_deploy_s.id }}: account {{ ci_ssh_deploy_s.account }} does not exist
+      (create_account is false, so the role does not create it)
+    quiet: true
+  when: not (ansible_check_mode and ci_ssh_deploy_s.create_account | bool)
+
+- name: Remember the deploy account's home for {{ ci_ssh_deploy_s.id }}
+  ansible.builtin.set_fact:
+    ci_ssh_deploy_home: >-
+      {{ (ansible_facts.getent_passwd[ci_ssh_deploy_s.account] | default(none, true)
+          or ['', '', '', '', '/var/lib/' ~ ci_ssh_deploy_s.account ~ '-home'])[4] }}
+
+# Accounts the role creates get a root-owned ~/.ssh, so the account cannot add
+# files there (an authorized_keys2, or unlinking the Warewulf guard). An
+# existing account's ~/.ssh is left as it is.
+- name: Root-owned ~/.ssh for the created account for {{ ci_ssh_deploy_s.id }}
+  ansible.builtin.file:
+    path: "{{ ci_ssh_deploy_home }}/.ssh"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: ci_ssh_deploy_s.create_account | bool
+
+# Warewulf's /etc/profile.d/ssh_setup.sh runs on an account's first ssh session
+# (RHEL's /etc/bashrc sources profile.d even for `bash -c`), mints
+# ~/.ssh/cluster and appends it to authorized_keys UNRESTRICTED. It does nothing
+# when ~/.ssh/config exists. whiteale nodes only (ci_ssh_deploy_warewulf_guard).
+- name: Warewulf ssh_setup.sh guard for {{ ci_ssh_deploy_s.id }}
+  when: ci_ssh_deploy_warewulf_guard | bool
+  block:
+    - name: ~/.ssh exists for the existing account for {{ ci_ssh_deploy_s.id }}
+      ansible.builtin.file:
+        path: "{{ ci_ssh_deploy_home }}/.ssh"
+        state: directory
+        owner: "{{ ci_ssh_deploy_s.account }}"
+        mode: "0700"
+      when: not (ci_ssh_deploy_s.create_account | bool)
+
+    - name: Keep Warewulf's ssh_setup.sh from minting a key for {{ ci_ssh_deploy_s.id }}
+      ansible.builtin.copy:
+        dest: "{{ ci_ssh_deploy_home }}/.ssh/config"
+        content: |
+          # Managed by Ansible (ci_ssh_deploy role). Its existence is what stops
+          # /etc/profile.d/ssh_setup.sh adding an unrestricted key for this account.
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Remove a key ssh_setup.sh already minted for {{ ci_ssh_deploy_s.id }}
+      ansible.builtin.file:
+        path: "{{ ci_ssh_deploy_home }}/.ssh/{{ item }}"
+        state: absent
+      loop: [cluster, cluster.pub]
+
+# Exactly one key on this account (exclusive), one task per account: never an
+# exclusive authorized_key inside a loop over several keys of one account.
+# The line comes from templates/authorized-key.j2, which the test renders too.
+- name: Only the CI key, only from the CI addresses, only the one command, for {{ ci_ssh_deploy_s.id }}
+  ansible.posix.authorized_key:
+    user: "{{ ci_ssh_deploy_s.account }}"
+    exclusive: true
+    manage_dir: "{{ not (ci_ssh_deploy_s.create_account | bool) }}"
+    key: "{{ lookup('ansible.builtin.template', 'authorized-key.j2') | trim }}"
+  when:
+    - ci_ssh_deploy_s.pubkey | length > 0
+    # check mode on a host where the account is still to be created
+    - not (ansible_check_mode and ansible_facts.getent_passwd[ci_ssh_deploy_s.account] | default(none) is none)
+
+- name: Say the CI deploy key is still missing for {{ ci_ssh_deploy_s.id }}
+  ansible.builtin.debug:
+    msg: >-
+      {{ ci_ssh_deploy_s.id }}: pubkey is empty, so {{ ci_ssh_deploy_s.account }} gets no
+      authorized key and CI cannot deploy yet. Ask the CI coordinator for the
+      Woodpecker secret {{ ci_ssh_deploy_s.id }}_deploy_ssh_key and put its public half here.
+  when: ci_ssh_deploy_s.pubkey | length == 0
+
+- name: Service configuration for {{ ci_ssh_deploy_s.id }}
+  ansible.builtin.template:
+    src: ci-deploy.conf.j2
+    dest: "/etc/ci-deploy/{{ ci_ssh_deploy_s.id }}.conf"
+    owner: root
+    group: root
+    mode: "0644"
+
+# validate: a malformed drop-in disables sudo for everyone on the host.
+- name: The one privileged command the deploy account may run, for {{ ci_ssh_deploy_s.id }}
+  ansible.builtin.template:
+    src: ci-deploy-sudoers.j2
+    dest: "/etc/sudoers.d/ci-deploy-{{ ci_ssh_deploy_s.id }}"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "visudo -cf %s"
+  when: ci_ssh_deploy_use_sudo | bool
+
+- name: No sudo when the command runs as the login account, for {{ ci_ssh_deploy_s.id }}
+  ansible.builtin.file:
+    path: "/etc/sudoers.d/ci-deploy-{{ ci_ssh_deploy_s.id }}"
+    state: absent
+  when: not (ci_ssh_deploy_use_sudo | bool)

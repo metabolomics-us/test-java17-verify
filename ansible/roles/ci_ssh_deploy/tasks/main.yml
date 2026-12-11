@@ -1,0 +1,47 @@
+---
+# Forced-command SSH deploys from the CI main pipeline. See README.md.
+- name: Validate ci_ssh_deploy_services
+  ansible.builtin.import_tasks: validate.yml
+
+# With no services the role changes nothing at all.
+- name: Shared scripts and per-service deploy entries
+  when: ci_ssh_deploy_services | length > 0
+  block:
+    - name: Tools ci-deploy-run needs are installed
+      ansible.builtin.shell: |
+        set -eu
+        for t in bash curl flock logger python3 runuser; do
+          command -v "$t" >/dev/null || { echo "missing: $t"; exit 1; }
+        done
+      args:
+        executable: /bin/bash
+      changed_when: false
+      check_mode: false
+
+    - name: Per-service configuration directory
+      ansible.builtin.file:
+        path: /etc/ci-deploy
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Static scripts: everything service-specific is read from
+    # /etc/ci-deploy/<id>.conf, so one copy serves every service.
+    - name: Forced command and root verifier
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - { src: ci-deploy-request, dest: /usr/local/bin/ci-deploy-request }
+        - { src: ci-deploy-run, dest: /usr/local/sbin/ci-deploy-run }
+
+    - name: One deploy entry per service
+      ansible.builtin.include_tasks: service.yml
+      loop: "{{ ci_ssh_deploy_services }}"
+      loop_control:
+        loop_var: ci_ssh_deploy_svc
+        label: "{{ ci_ssh_deploy_svc.id }}"

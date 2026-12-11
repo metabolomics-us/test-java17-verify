@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+# ci_ssh_deploy service {{ ci_ssh_deploy_s.id }}. Sourced by
+# /usr/local/sbin/ci-deploy-run (as root; it refuses this file unless it is
+# root-owned and not group/world-writable). Every value is shell-quoted.
+ID={{ ci_ssh_deploy_s.id | quote }}
+REPO={{ ci_ssh_deploy_s.repo | quote }}
+CONTEXT={{ ci_ssh_deploy_s.context | quote }}
+RUN_AS={{ ci_ssh_deploy_s.run_as | quote }}
+COMMAND={{ ci_ssh_deploy_s.command | quote }}
+LOCK_WAIT={{ ci_ssh_deploy_s.lock_wait | string | quote }}
+TOKEN_FILE={{ ci_ssh_deploy_s.token_file | quote }}
+# Exported to COMMAND without the ENV_ prefix.
+{% for k, v in ci_ssh_deploy_s.env | dictsort %}
+ENV_{{ k }}={{ v | string | quote }}
+{% endfor %}

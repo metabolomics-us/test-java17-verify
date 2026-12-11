@@ -1,0 +1,7 @@
+# {{ ansible_managed }}
+# ci_ssh_deploy service {{ ci_ssh_deploy_s.id }}: the one privileged command its
+# deploy account may run. ci-deploy-run runs as root (it reads the root-only
+# GitHub token and takes the lock in /run) and drops to RUN_AS itself. The
+# argument is the service id and exactly 40 lowercase hex characters (sudoers
+# matches each [0-9a-f] as one character, so no space or option can match).
+{{ ci_ssh_deploy_s.account }} ALL=(root) NOPASSWD: /usr/local/sbin/ci-deploy-run {{ ci_ssh_deploy_s.id }} {{ '[0-9a-f]' * 40 }}
