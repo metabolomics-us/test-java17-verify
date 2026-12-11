@@ -1,0 +1,9 @@
+---
+# Only fires when the unit or the env file really changed. KillMode=mixed and
+# TimeoutStopSec=45 in the unit leave room for in-flight multipart parts.
+- name: Restart versitygw
+  ansible.builtin.systemd:
+    name: "{{ versitygw_unit }}"
+    state: restarted
+    daemon_reload: true
+  when: versitygw_activate | bool

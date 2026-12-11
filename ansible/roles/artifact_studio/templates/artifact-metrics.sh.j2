@@ -1,0 +1,80 @@
+#!/bin/sh
+# Ansible managed
+#
+# INFRA-001 service health for node_exporter's textfile collector.
+#
+# Deliberately secret-free: it asks systemd whether the units are up and prods
+# the loopback ports unauthenticated. A signed S3 request would need the root
+# key, and putting it here would mean a world-readable metrics file holding a
+# credential. VersityGW v1.9.0 publishes request-level counters only over
+# StatsD/DogStatsD (--metrics-statsd-servers), not Prometheus, so per-request
+# latency is not available without a statsd exporter; see
+# docs/runbooks/artifact-s3.md#monitoring.
+#
+# Like beegfs-metrics.sh, this must always leave a file behind: a missing
+# beegfs.prom/artifact.prom makes the series vanish, which looks like "everything
+# fine" on a dashboard. So no set -e, and every probe has a fallback.
+
+set -u
+TEXTFILE_DIR="{{ artifact_studio_textfile_dir }}"
+OUT="$TEXTFILE_DIR/artifact.prom.tmp"
+FINAL="$TEXTFILE_DIR/artifact.prom"
+
+unit_state() { # <unit> <property> -> 1|0
+    state=$(systemctl show -p "$2" --value "$1" 2>/dev/null || echo "")
+    case "$state" in
+        active|enabled|enabled-runtime) echo 1 ;;
+        *) echo 0 ;;
+    esac
+}
+
+unit_start_ts() { # <unit> -> unix seconds, 0 if unknown
+    ts=$(systemctl show -p ExecMainStartTimestamp --value "$1" 2>/dev/null || echo "")
+    if [ -n "$ts" ]; then
+        date -d "$ts" +%s 2>/dev/null || echo 0
+    else
+        echo 0
+    fi
+}
+
+probe() { # <name> <url> <expected-statuses...> -> emits up + http_status
+    name=$1; url=$2; shift 2
+    code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$url" 2>/dev/null || echo 000)
+    up=0
+    for want in "$@"; do
+        # "any" means: the port answered. Used where the service answers with a
+        # status that says nothing about health (the admin API replies 500 to a
+        # bare GET because it is RPC-style, verified on the host 2026-10-20).
+        [ "$want" = any ] && [ "${code:-000}" != 000 ] && up=1
+        [ "$code" = "$want" ] && up=1
+    done
+    printf 'artifact_endpoint_up{name="%s"} %s\n' "$name" "$up"
+    printf 'artifact_endpoint_http_status{name="%s"} %s\n' "$name" "${code:-000}"
+}
+
+{
+    for unit in {{ artifact_studio_probe_s3_unit }} {{ artifact_studio_unit }}; do
+        printf 'artifact_service_active{name="%s"} %s\n' "$unit" "$(unit_state "$unit" ActiveState)"
+        printf 'artifact_service_enabled{name="%s"} %s\n' "$unit" "$(unit_state "$unit" UnitFileState)"
+        printf 'artifact_service_start_timestamp_seconds{name="%s"} %s\n' "$unit" "$(unit_start_ts "$unit")"
+    done
+
+    # A gateway with no credentials answers 403 AccessDenied; anything else -
+    # 200, 502, 000 - means the process, the socket, or nginx is not behaving.
+        probe "versitygw_data" "http://127.0.0.1:{{ artifact_studio_probe_s3_port }}/" 403
+        probe "versitygw_admin" "http://127.0.0.1:{{ artifact_studio_probe_s3_admin_port }}/" any
+        probe "artifact_studio" "http://127.0.0.1:{{ artifact_studio_port }}/" 200
+    
+    # The app only reports its IdP as configured when issuer + client id +
+    # secret all loaded; it is the cheapest proof that login will work.
+    oidc=$(curl -s -m 5 http://127.0.0.1:{{ artifact_studio_port }}/api/auth/oauth/oidc/status 2>/dev/null || echo "")
+    case "$oidc" in
+        *'"configured":true'*) printf 'artifact_oidc_configured 1\n' ;;
+        *) printf 'artifact_oidc_configured 0\n' ;;
+    esac
+} > "$OUT" 2>/dev/null
+
+# The textfile dir is sticky and this file belongs to us, so a rename is the
+# only atomic way to publish it.
+mv "$OUT" "$FINAL" 2>/dev/null || exit 0
+exit 0

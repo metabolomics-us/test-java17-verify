@@ -1,0 +1,7 @@
+[Unit]
+Description=Run artifact-metrics every {{ artifact_studio_metrics_interval_seconds }}s
+[Timer]
+OnBootSec={{ artifact_studio_metrics_interval_seconds }}
+OnUnitActiveSec={{ artifact_studio_metrics_interval_seconds }}
+[Install]
+WantedBy=timers.target

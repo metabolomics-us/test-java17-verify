@@ -113,3 +113,13 @@ vault_venus_tunnel_ssh_key: CHANGE_ME
 vault_gcbinbase_deploy_ci_ssh_key: "CHANGE-ME"   # the whole private key file, as a | block
 vault_minix_deploy_ci_ssh_key: "CHANGE-ME"   # the whole private key file, as a | block
 vault_studyinterface_deploy_ci_ssh_key: "CHANGE-ME"   # the whole private key file, as a | block
+
+# Artifact Studio + its S3 gateway (roles/artifact_studio, roles/versitygw). Both
+# roles only RENDER their env files when every value of the role is set; until
+# then they enforce owner and mode and leave the content alone. Copy the real
+# values from /etc/artifact-studio/artifact-studio.env and /etc/versitygw/versitygw.env
+# on the head (kvm-node-12); never generate new ones, they must match the host.
+vault_artifact_studio_oidc_client_secret: CHANGE_ME   # Cognito app client 3ctmhim80kak6dg22quks19ssp
+vault_artifact_studio_encryption_key: CHANGE_ME       # ENCRYPTION_KEY: blob encryption; the nightly backup does NOT contain it
+vault_versitygw_root_access_key: CHANGE_ME            # ROOT_ACCESS_KEY_ID
+vault_versitygw_root_secret_key: CHANGE_ME            # ROOT_SECRET_ACCESS_KEY

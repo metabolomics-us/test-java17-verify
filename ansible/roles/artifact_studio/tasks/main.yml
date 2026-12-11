@@ -1,0 +1,199 @@
+---
+# Managed by Ansible. Artifact Studio (Libre WebUI) as its own unprivileged
+# account in Apptainer, plus the metrics timer and the nightly cold copy. See
+# defaults/main.yml; reconstructed from the live head, so a converge is a no-op.
+
+- name: Look for the Artifact Studio image
+  ansible.builtin.stat:
+    path: "{{ artifact_studio_sif }}"
+  register: artifact_studio_sif_stat
+
+- name: Refuse to converge without the image
+  ansible.builtin.assert:
+    that:
+      - artifact_studio_sif_stat.stat.exists
+    fail_msg: >-
+      {{ artifact_studio_sif }} is missing. The SIF is placed by hand (its name
+      carries the upstream version and digest); this role only runs what is there.
+    quiet: true
+
+- name: Artifact Studio group
+  ansible.builtin.group:
+    name: "{{ artifact_studio_group }}"
+    system: true
+
+- name: Artifact Studio system account (no login)
+  ansible.builtin.user:
+    name: "{{ artifact_studio_user }}"
+    group: "{{ artifact_studio_group }}"
+    system: true
+    home: "{{ artifact_studio_home }}"
+    create_home: false
+    shell: /sbin/nologin
+    comment: "Artifact Studio / Libre WebUI (Apptainer, unprivileged)"
+  register: artifact_studio_account
+
+# In --check the account is only predicted, not created.
+- name: Decide whether the account can be named yet
+  ansible.builtin.set_fact:
+    artifact_studio_account_ready: "{{ not (ansible_check_mode and artifact_studio_account is changed) }}"
+
+- name: Artifact Studio state directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ artifact_studio_user }}"
+    group: "{{ artifact_studio_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ artifact_studio_home }}", mode: "0700" }
+    - { path: "{{ artifact_studio_data_dir }}", mode: "0700" }
+    - { path: "{{ artifact_studio_temp_dir }}", mode: "0700" }
+    - { path: "{{ artifact_studio_images_dir }}", mode: "0755" }
+  when: artifact_studio_account_ready | bool
+
+# apptainer opens --env-file as the service account, so it must read it; nothing
+# else on the host can (0750 directory, 0640 file).
+- name: Env directory
+  ansible.builtin.file:
+    path: "{{ artifact_studio_env_dir }}"
+    state: directory
+    owner: root
+    group: "{{ artifact_studio_group }}"
+    mode: "0750"
+  when: artifact_studio_account_ready | bool
+
+# no_log: --diff would print the rendered secrets.
+- name: Env file (rendered when the vault holds the secrets)
+  ansible.builtin.template:
+    src: artifact-studio.env.j2
+    dest: "{{ artifact_studio_env_file }}"
+    owner: root
+    group: "{{ artifact_studio_group }}"
+    mode: "0640"
+  no_log: true
+  when: artifact_studio_account_ready | bool and artifact_studio_manage_env | bool
+  notify: Restart artifact-studio
+
+- name: Env file stays 0640 root:service (content left alone, vault secrets missing)
+  ansible.builtin.file:
+    path: "{{ artifact_studio_env_file }}"
+    state: file
+    owner: root
+    group: "{{ artifact_studio_group }}"
+    mode: "0640"
+  when: artifact_studio_account_ready | bool and not (artifact_studio_manage_env | bool)
+
+- name: Say so when the env file is not rendered
+  ansible.builtin.debug:
+    msg: >-
+      vault_artifact_studio_oidc_client_secret / vault_artifact_studio_encryption_key
+      are not in the vault: {{ artifact_studio_env_file }} was NOT rendered, only its
+      owner and mode were enforced.
+  when: not (artifact_studio_manage_env | bool)
+
+- name: Artifact Studio unit
+  ansible.builtin.template:
+    src: artifact-studio.service.j2
+    dest: "/etc/systemd/system/{{ artifact_studio_unit }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart artifact-studio
+
+- name: Enable and start Artifact Studio
+  ansible.builtin.systemd:
+    name: "{{ artifact_studio_unit }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  # Only a check-mode failure: before the first real converge the unit does not exist.
+  ignore_errors: "{{ ansible_check_mode }}"
+  when: artifact_studio_activate | bool
+
+# ---- metrics ------------------------------------------------------------------
+- name: Metrics group
+  ansible.builtin.group:
+    name: "{{ artifact_studio_metrics_user }}"
+    system: true
+
+- name: Metrics account (no login, writes the textfile collector only)
+  ansible.builtin.user:
+    name: "{{ artifact_studio_metrics_user }}"
+    group: "{{ artifact_studio_metrics_user }}"
+    groups: "{{ artifact_studio_textfile_group }}"
+    append: true
+    system: true
+    home: /nonexistent
+    create_home: false
+    shell: /sbin/nologin
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Metrics script
+  ansible.builtin.template:
+    src: artifact-metrics.sh.j2
+    dest: "{{ artifact_studio_metrics_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Metrics oneshot service
+  ansible.builtin.template:
+    src: artifact-metrics.service.j2
+    dest: /etc/systemd/system/artifact-metrics.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon (artifact_studio)
+
+- name: Metrics timer
+  ansible.builtin.template:
+    src: artifact-metrics.timer.j2
+    dest: /etc/systemd/system/artifact-metrics.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon (artifact_studio)
+
+- name: Enable the metrics timer
+  ansible.builtin.systemd:
+    name: artifact-metrics.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# ---- nightly cold copy --------------------------------------------------------
+- name: Backup script
+  ansible.builtin.template:
+    src: artifact-studio-backup.sh.j2
+    dest: "{{ artifact_studio_backup_script }}"
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Backup oneshot service
+  ansible.builtin.template:
+    src: artifact-studio-backup.service.j2
+    dest: /etc/systemd/system/artifact-studio-backup.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon (artifact_studio)
+
+- name: Backup timer
+  ansible.builtin.template:
+    src: artifact-studio-backup.timer.j2
+    dest: /etc/systemd/system/artifact-studio-backup.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon (artifact_studio)
+
+- name: Enable the backup timer
+  ansible.builtin.systemd:
+    name: artifact-studio-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  ignore_errors: "{{ ansible_check_mode }}"

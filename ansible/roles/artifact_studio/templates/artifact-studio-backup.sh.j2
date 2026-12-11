@@ -1,0 +1,55 @@
+#!/bin/sh
+# Ansible managed
+#
+# Artifact Studio (solo profile) cold copy.
+#
+# The database is SQLite in WAL mode and the data directory is mode 0700, so a
+# tar of a live instance is a file that does not restore: the -wal can hold
+# committed rows the main file has not absorbed, and there is no sqlite3 on this
+# host to take an online snapshot. So stop, copy, start -- the whole window is
+# seconds at today's size (data/ is ~1.4 MB).
+#
+# What is NOT in the archive: the blob encryption key. Nothing on disk holds it
+# (upstream reads ENCRYPTION_KEY from the environment; there is no
+# data/.encryption_key on this host, checked 2026-10-20). An archive without the
+# key from group_vars/all/vault.yml restores a database whose blobs cannot be
+# decrypted. A restore drill that does not pull the key from the vault proves
+# nothing -- see docs/runbooks/artifact-s3.md#backup-and-restore.
+
+set -u
+DATA_PARENT="{{ artifact_studio_home }}"
+DEST="{{ artifact_studio_backup_dir }}"
+SERVICE="{{ artifact_studio_unit }}"
+KEEP={{ artifact_studio_backup_keep }}
+STAMP=$(date +%F)
+OUT="$DEST/artifact-studio-$STAMP.tar.gz"
+
+start_again() { systemctl start "$SERVICE" || logger -t artifact-studio-backup \
+    "FAILED to restart $SERVICE; it must be started by hand"; }
+trap start_again EXIT
+
+mkdir -p "$DEST" || exit 1
+systemctl stop "$SERVICE" || exit 1
+
+if ! tar -czf "$OUT.tmp" -C "$DATA_PARENT" data; then
+    rm -f "$OUT.tmp"
+    logger -t artifact-studio-backup "tar failed; nothing written"
+    exit 1
+fi
+
+# A tar that cannot be listed is not a backup.
+if ! tar -tzf "$OUT.tmp" >/dev/null 2>&1; then
+    rm -f "$OUT.tmp"
+    logger -t artifact-studio-backup "archive did not verify; nothing written"
+    exit 1
+fi
+
+mv "$OUT.tmp" "$OUT"
+chmod 600 "$OUT"
+logger -t artifact-studio-backup "wrote $OUT ($(du -h "$OUT" | cut -f1))"
+
+# Prune by NAME, not mtime: BeeGFS mtimes on a restored tree are not trustworthy.
+ls -1 "$DEST"/artifact-studio-*.tar.gz 2>/dev/null | sort | head -n -"$KEEP" | while read -r old; do
+    rm -f "$old"
+done
+exit 0
