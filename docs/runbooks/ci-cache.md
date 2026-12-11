@@ -101,13 +101,24 @@ Maven mirror block for CI's `maven-settings.xml` (A14 renders it):
     <mirrorOf>central</mirrorOf>
     <url>http://192.168.5.31:18595/maven-central</url>
   </mirror>
+  <!-- Required: redefine Maven's built-in HTTP blocker so it no longer matches. -->
+  <mirror>
+    <id>maven-default-http-blocker</id>
+    <mirrorOf>external:dummy:*</mirrorOf>
+    <url>http://0.0.0.0/</url>
+    <blocked>true</blocked>
+  </mirror>
 </mirrors>
 ```
 
-Maven 3.8.1+ ships a `maven-default-http-blocker` mirror for external HTTP
-repositories (https://maven.apache.org/docs/3.8.1/release-notes.html). Verify A7
-with the exact Maven version CI uses; if it reports "Blocked mirror", that is the
-cause, not the cache.
+Maven 3.8.1+ ships a `maven-default-http-blocker` mirror that blocks every
+external HTTP repository, mirrors included
+(https://maven.apache.org/docs/3.8.1/release-notes.html). Without the second
+mirror above, Maven 3.9 fails with "Blocked mirror for repositories:
+[ci-cache-central ...]". Verified 2026-12-11 on the head with
+`maven:3.9-eclipse-temurin-21`, `mvn dependency:get -Dartifact=junit:junit:4.13.2`:
+rc=1 without the override, rc=0 with it, and the jar landed in
+`/app/data/repositories/maven-central/` inside the Reposilite container.
 
 Lab artifacts (anonymous read; deploy with the `deploy` token as HTTP Basic):
 

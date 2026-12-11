@@ -148,6 +148,9 @@ services:
       - "{{ ci_cache_bind_address }}:{{ ci_cache_ports.maven }}:8080"
     volumes:
       - {{ ci_cache_data_root }}/reposilite:/app/data
+      # The image's log dir is root-owned, but the entrypoint drops to PUID: without this the
+      # file logger fails ("Permission denied") and only stdout logging works (seen 2026-12-11).
+      - {{ ci_cache_data_root }}/reposilite-logs:/var/log/reposilite
       - {{ ci_cache_dir }}/reposilite/configuration.shared.json:/app/configuration.shared.json:ro
     environment:
       PUID: "{{ ci_cache_uids.reposilite.uid }}"

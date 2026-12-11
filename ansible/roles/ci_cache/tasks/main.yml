@@ -84,6 +84,7 @@
     - { dir: athens, who: athens }
     - { dir: athens/storage, who: athens }
     - { dir: reposilite, who: reposilite }
+    - { dir: reposilite-logs, who: reposilite }
     - { dir: nginx, who: nginx }
   loop_control:
     label: "{{ item.dir }}"
