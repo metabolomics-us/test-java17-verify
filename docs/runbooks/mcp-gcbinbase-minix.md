@@ -45,16 +45,16 @@ Put that known_hosts line into `roles/venus_pg_tunnel/defaults/main.yml`. On ven
 
 ## Deploy order
 
-1. **DNS** (by hand; Ansible does not manage Route53, as for masswiki, lcb and cts-lite): A records `gcbinbase.mcp.metabolomics.us` and `minix.mcp.metabolomics.us` -> `128.120.143.172` in hosted zone `metabolomics.us` (`Z2ANBWTR462YC8`), TTL 300.
+1. **DNS**: list the names in `mcp_dns_hosts` (`ansible/group_vars/all/main.yml`) and run `ansible-playbook site.yml --limit kvm-node-12 --tags mcp_dns` from the controller (its aws CLI credentials). It UPSERTs A records -> `mcp_dns_target_ip` (128.120.143.172) in `metabolomics.us` (`Z2ANBWTR462YC8`), TTL 300, and never deletes. Add `--check` first to see what would change.
 2. **venus**: create `mcp_ro` (read-only, `statement_timeout` is also set by the app) on `binbase` and `minix`; pg_hba as above. Choose direct or tunnel.
 3. **Vault** (`ansible-vault edit ansible/group_vars/all/vault.yml`): `vault_gcbinbase_db_password`, `vault_minix_db_password` (and `vault_venus_tunnel_ssh_key` for the tunnel). Names are in `vault.yml.example`.
-4. **CI keypair per repo**: `ssh-keygen -t ed25519 -N '' -C 'woodpecker <id>-mcp deploy (push to main only)' -f ./<id>_deploy`. Private half -> Woodpecker secret `gcbinbase_deploy_ssh_key` on `metabolomics-us/gcbinbase-mcp` (and `minix_deploy_ssh_key` on `minix-mcp`), events: push only. Public half (one line) -> `gcbinbase_deploy_ci_pubkey` / `minix_deploy_ci_pubkey` in the role defaults. Delete the local private file.
+4. **CI keypair per repo**: `ssh-keygen -t ed25519 -N '' -C 'woodpecker <id>-mcp deploy (push to main only)' -f ./<id>_deploy`. Private half -> the vault as `vault_<id>_deploy_ci_ssh_key` (the Woodpecker secret is created from it in step 6). Public half (one line) -> `gcbinbase_deploy_ci_pubkey` / `minix_deploy_ci_pubkey` in the role defaults. Delete the local private file.
 5. **Converge** (from the head, never from CI): 
    `cd ansible && ansible-playbook site.yml --limit kvm-node-12 --tags gcbinbase_deploy,minix_deploy,venus_pg_tunnel` (creates accounts, generates the deploy keys, writes units and env, starts the services; they fail until step 7 has installed code).
-6. **GitHub deploy keys**: the converge prints each host-generated public key (first run only; also `cat /var/lib/<id>-deploy/github_ed25519.pub` on the head). Register it as a **read-only** deploy key on `metabolomics-us/<id>-mcp`.
+6. **Woodpecker and GitHub**: with the repo in `woodpecker_deploy_repos_list` (roles/woodpecker_deploy_repos/defaults), `--tags woodpecker_deploy_repos,github_deploy_keys` activates the repo in Woodpecker, creates the secret `<id>_deploy_ssh_key` (events: push) from the vault, and registers the head-generated key (`/var/lib/<id>-deploy/github_ed25519.pub`) as a **read-only** deploy key on `metabolomics-us/<id>-mcp`.
 7. **Certificates**: `ansible-playbook site.yml --limit kvm-node-12 --tags certbot` issues both lineages by HTTP-01 through the shared webroot (no IAM change needed; the A records from step 1 must resolve). `nginx_prereq_certs` makes the nginx role refuse to ship the vhosts until the certs exist.
-8. **nginx and portal**: `--tags nginx,mcp_portal`. The portal now probes both servers and, with `mcp_portal_oauth2_allowed_groups: []`, any user of the lab Cognito pool can sign in.
-9. **Cognito**: create the groups `mcp-gcbinbase` and `mcp-minix` and add users; without them only `Administrators` can call the tools.
+8. **nginx and portal**: `--tags nginx,mcp_portal`. The portal now probes both servers and, with `mcp_portal_oauth2_allowed_groups: []`, any user of the lab Cognito pool can sign in. To publish the portal site itself (built from wcmc-mcp on the controller), add `--tags mcp_portal_publish`.
+9. **Cognito**: the groups `mcp-gcbinbase` and `mcp-minix` are in `mcp_cognito_groups`; `--tags mcp_cognito_groups` creates missing groups (never deletes, never changes membership). Add users by hand; without a group only `Administrators` can call the tools.
 10. **First deploy**: merge to `main` in each `*-mcp` repo (or re-run its Woodpecker pipeline).
 
 ## Verify
