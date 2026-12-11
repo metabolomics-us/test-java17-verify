@@ -100,7 +100,7 @@ fi
 # in a ROOT-OWNED file outside the account's home (the account must not be
 # able to add a key of its own).
 render insight-deploy-ci-authorized-keys.j2 "$tmp/ak" && ok "authorized_keys renders" || bad "authorized_keys does not render"
-[ "$(grep -c . "$tmp/ak")" = 1 ] && grep -qE '^restrict,from="[0-9./]+",command="/usr/local/bin/insight-deploy-request" ssh-ed25519 AAAA[A-Za-z0-9+/=]* ' "$tmp/ak" \
+[ "$(grep -c . "$tmp/ak")" = 1 ] && grep -qE '^restrict,from="[0-9./]+(,[0-9./]+)*",command="/usr/local/bin/insight-deploy-request" ssh-ed25519 AAAA[A-Za-z0-9+/=]* ' "$tmp/ak" \
   && ok "authorized_keys is one restrict,from,command line" || bad "authorized_keys line"
 tasks="$R/tasks/main.yml"
 grep -q '^insight_deploy_authorized_keys: "/etc/ssh/' "$R/defaults/main.yml" && ok "key file lives under /etc/ssh" || bad "key file not under /etc/ssh"
@@ -130,7 +130,7 @@ fi
 grep -q '^insight_deploy_ci_pubkey: "ssh-ed25519 AAAA[A-Za-z0-9+/=]* woodpecker insight-service deploy"$' "$R/defaults/main.yml" \
   && ok "CI public key present in defaults" || bad "CI public key missing"
 grep -qE 'PRIVATE KEY|BEGIN OPENSSH' -r "$R" && bad "private key material in the role" || ok "no private key material in the role"
-grep -q '^insight_deploy_from: "[0-9./]*"$' "$R/defaults/main.yml" && ok "insight_deploy_from is a single CIDR list" || bad "insight_deploy_from"
+grep -qE '^insight_deploy_from: "[0-9./]+(,[0-9./]+)*"$' "$R/defaults/main.yml" && ok "insight_deploy_from is a comma-separated CIDR list" || bad "insight_deploy_from"
 
 # --tip: the root script must refuse any sha that is not the origin/main tip.
 render insight-deploy.j2 "$tmp/deploy" && bash -n "$tmp/deploy" && ok "insight-deploy renders and parses" || bad "insight-deploy does not render/parse"
