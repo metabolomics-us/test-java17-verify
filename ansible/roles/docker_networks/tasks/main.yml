@@ -44,6 +44,7 @@
       register: docker_networks_policy
       changed_when: false
       failed_when: false
+      check_mode: false
 
     # rc 3 is the policy saying "this would move a bridge or destroy a setting I
     # do not own". The stdout already explains the case and the way out, so pass
@@ -51,7 +52,7 @@
     - name: Refuse to write what the policy rejects
       ansible.builtin.fail:
         msg: "{{ docker_networks_policy.stdout_lines | default(['policy produced no verdict']) }}"
-      when: docker_networks_policy.rc != 0
+      when: docker_networks_policy.rc is defined and docker_networks_policy.rc != 0
 
     - name: Say what the policy kept
       ansible.builtin.debug:
