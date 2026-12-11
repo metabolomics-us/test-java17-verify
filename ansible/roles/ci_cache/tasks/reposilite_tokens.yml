@@ -182,4 +182,4 @@
     method: PUT
     body: "anonymous deploy must be refused"
     status_code: [401, 403]
-  loop: [releases, snapshots]
+  loop: [releases, snapshots, thirdparty, legacy]

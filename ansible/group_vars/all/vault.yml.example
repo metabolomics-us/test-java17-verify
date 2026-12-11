@@ -137,3 +137,5 @@ vault_woodpecker_admin_api_token: "CHANGE-ME"
 # deploy value in their settings.xml <server> entry.
 vault_ci_cache_reposilite_admin_token: "CHANGE-ME"    # manager token "admin" (dashboard, token API)
 vault_ci_cache_reposilite_deploy_token: "CHANGE-ME"   # token "deploy": write on /releases/ and /snapshots/ only
+vault_gose_nexus_snapshots_username: "CHANGE-ME"
+vault_gose_nexus_snapshots_password: "CHANGE-ME"

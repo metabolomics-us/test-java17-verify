@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- {{ ansible_managed }}
+     Maven settings for the CI agents (roles/woodpecker, mode 0600). Rendered from
+     the vault so a fresh host rebuilds it; it used to be copied from the control
+     machine's ~/.m2/settings.xml. Format: https://maven.apache.org/settings.html -->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+  <servers>
+    <!-- Deploys to the old gose Nexus by POMs that still name it (ids unchanged). -->
+    <server>
+      <id>releases</id>
+      <username></username>
+      <password></password>
+    </server>
+    <server>
+      <id>snapshots</id>
+      <username>{{ woodpecker_gose_nexus_snapshots_username | e }}</username>
+      <password>{{ woodpecker_gose_nexus_snapshots_password | e }}</password>
+    </server>
+    <!-- Deploys to the new lab repos (https://maven.metabolomics.us/{releases,snapshots,thirdparty}). -->
+    <server>
+      <id>fiehnlab-maven</id>
+      <username>deploy</username>
+      <password>{{ woodpecker_maven_deploy_token | e }}</password>
+    </server>
+  </servers>
+  <mirrors>
+    <!-- Everything resolves through the head's Reposilite "public" aggregate
+         (lab hosted repos, gose's legacy caches, Maven Central cache, live
+         upstreams); replaces gose's public group. roles/ci_cache. -->
+    <mirror>
+      <id>ci-cache-public</id>
+      <mirrorOf>*</mirrorOf>
+      <url>{{ woodpecker_maven_mirror_url }}</url>
+    </mirror>
+    <!-- Maven 3.8.1+ blocks every external HTTP repository, mirrors included
+         (https://maven.apache.org/docs/3.8.1/release-notes.html). Redefining the
+         blocker so it matches nothing lets the fabric-only HTTP mirror work;
+         verified on the live cache 2026-12-11 (docs/runbooks/ci-cache.md). -->
+    <mirror>
+      <id>maven-default-http-blocker</id>
+      <mirrorOf>external:dummy:*</mirrorOf>
+      <url>http://0.0.0.0/</url>
+      <blocked>true</blocked>
+    </mirror>
+  </mirrors>
+  <profiles>
+    <!-- Carried over from the previous settings: the repository ids enable
+         snapshots for resolution; the mirror above serves all of them. -->
+    <profile>
+      <id>nexus</id>
+      <repositories>
+        <repository>
+          <id>releases</id>
+          <url>http://gose.fiehnlab.ucdavis.edu:55000/content/repositories/releases</url>
+        </repository>
+        <repository>
+          <id>snapshots</id>
+          <url>http://gose.fiehnlab.ucdavis.edu:55000/content/repositories/snapshots</url>
+        </repository>
+        <repository>
+          <id>Maven central</id>
+          <url>https://repo1.maven.org/maven2/</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>true</enabled></snapshots>
+        </repository>
+        <repository>
+          <id>nuiton</id>
+          <url>https://nexus.nuiton.org/nexus/content/groups/public/</url>
+        </repository>
+      </repositories>
+      <pluginRepositories>
+        <pluginRepository>
+          <id>Maven central</id>
+          <url>https://repo1.maven.org/maven2/</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>true</enabled></snapshots>
+        </pluginRepository>
+        <pluginRepository>
+          <id>Spring Plugins</id>
+          <url>https://repo.spring.io/plugins-release/</url>
+          <snapshots><enabled>false</enabled></snapshots>
+        </pluginRepository>
+      </pluginRepositories>
+    </profile>
+  </profiles>
+  <activeProfiles>
+    <activeProfile>nexus</activeProfile>
+  </activeProfiles>
+</settings>

@@ -14,6 +14,9 @@ woodpecker_grpc_secret: "{{ vault_woodpecker_grpc_secret }}"
 woodpecker_oidc_client_id: "{{ vault_woodpecker_oidc_client_id }}"
 woodpecker_oidc_client_secret: "{{ vault_woodpecker_oidc_client_secret }}"
 woodpecker_oauth2_cookie_secret: "{{ vault_woodpecker_oauth2_cookie_secret }}"
+woodpecker_gose_nexus_snapshots_username: "{{ vault_gose_nexus_snapshots_username }}"
+woodpecker_gose_nexus_snapshots_password: "{{ vault_gose_nexus_snapshots_password }}"
+woodpecker_maven_deploy_token: "{{ vault_ci_cache_reposilite_deploy_token }}"
 
 woodpecker_runtime: apptainer
 woodpecker_database_driver: postgres

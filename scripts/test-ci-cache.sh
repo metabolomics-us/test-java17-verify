@@ -145,13 +145,24 @@ vh = open(f"{tmp}/ci-cache-maven.conf").read()
 check(f"server {bind}:{d['ci_cache_ports']['maven']};" in vh, "vhost proxies to Reposilite on the bind address")
 check(re.search(r"location \^~ /maven-central/ \{\s*return 403;", vh) is not None,
       "public vhost does not serve the maven-central proxy")
+check(re.search(r"location \^~ /public/ \{\s*return 403;", vh) is not None,
+      "public vhost does not serve the public aggregate (it reaches Maven Central)")
 check(f"/etc/letsencrypt/live/{name}/fullchain.pem" in vh, "vhost uses the certbot lineage")
 
 # Reposilite repos: hosted releases/snapshots + the maven-central proxy.
 sc = json.load(open(f"{tmp}/configuration.shared.json"))
 repos = {r["id"]: r for r in sc["maven"]["repositories"]}
-check(set(repos) == {"releases", "snapshots", "maven-central"}, f"Reposilite repos ({sorted(repos)})")
-check(all(repos[r]["proxied"] == [] for r in ("releases", "snapshots")), "releases/snapshots are hosted (no mirrors)")
+check(set(repos) == {"releases", "snapshots", "thirdparty", "legacy", "maven-central", "public"}, f"Reposilite repos ({sorted(repos)})")
+check(all(repos[r]["proxied"] == [] for r in ("releases", "snapshots", "thirdparty", "legacy")), "lab repos are hosted (no mirrors)")
+pub = repos["public"]["proxied"]
+check([m["reference"] for m in pub][:5] == ["releases", "snapshots", "thirdparty", "legacy", "maven-central"],
+      "public resolves hosted repos first, then legacy, then maven-central")
+check(all(m["store"] is False for m in pub[:5]) and all(m["allowedExtensions"] == [] for m in pub),
+      "local members are not re-stored; every file type passes")
+check(all(m["reference"].startswith("https://") and m["store"] is True for m in pub[5:]),
+      "remote members are https and store what they return")
+check(repos["public"]["resolutionCacheMaxEntries"] > 0, "public has a resolution cache (needed for an aggregate)")
+check(not repos["releases"]["redeployment"] and not repos["legacy"]["redeployment"], "releases and legacy refuse redeployment")
 mc = repos["maven-central"]["proxied"]
 check(len(mc) == 1 and mc[0]["store"] is True and mc[0]["reference"].startswith("https://repo.maven.apache.org/"),
       "maven-central proxies Maven Central and stores what it fetches")
@@ -226,6 +237,28 @@ if command -v nginx >/dev/null 2>&1; then
   fi
 else
   echo "  skip: nginx -t (nginx not installed)"
+fi
+
+# CI's Maven settings (roles/woodpecker): rendered with test-only secrets, valid
+# XML, mirror everything to the public aggregate, blocker overridden.
+W="$A/roles/woodpecker"
+tv="$(openssl rand -hex 12)"   # throwaway render values, generated so no credential-like literal is committed
+if render "$W/templates/m2-settings.xml.j2" "$tmp/m2-settings.xml" \
+     "{\"woodpecker_maven_mirror_url\":\"http://192.168.5.31:18595/public\",\"woodpecker_gose_nexus_snapshots_username\":\"u$tv\",\"woodpecker_gose_nexus_snapshots_password\":\"p$tv\",\"woodpecker_maven_deploy_token\":\"t$tv\"}"; then
+  ok "m2-settings.xml renders"
+  python3 - "$tmp/m2-settings.xml" <<'PY' && ok "m2-settings: mirror * -> /public, http blocker overridden, 3 servers" || bad "m2-settings content"
+import sys, xml.etree.ElementTree as ET
+ns = {"m": "http://maven.apache.org/SETTINGS/1.2.0"}
+r = ET.parse(sys.argv[1]).getroot()
+mirrors = {m.find("m:id", ns).text: m for m in r.findall("m:mirrors/m:mirror", ns)}
+assert mirrors["ci-cache-public"].find("m:mirrorOf", ns).text == "*"
+assert mirrors["ci-cache-public"].find("m:url", ns).text.endswith(":18595/public")
+assert mirrors["maven-default-http-blocker"].find("m:mirrorOf", ns).text == "external:dummy:*"
+assert [s.find("m:id", ns).text for s in r.findall("m:servers/m:server", ns)] == ["releases", "snapshots", "fiehnlab-maven"]
+assert r.find("m:localRepository", ns) is None
+PY
+else
+  bad "m2-settings.xml does not render"
 fi
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

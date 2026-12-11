@@ -214,11 +214,13 @@ woodpecker_forge_tokens: {}
 # pipeline step); leave it empty once woodpecker_forge_tokens is set.
 woodpecker_forge_token: ""
 
-# Maven settings handed to the CI agents, read from the CONTROL host.
-#
-# Holds Nexus credentials, so it is never committed here. Set to "" to
-# skip deploying it; wcmc then cannot resolve its dependencies.
-woodpecker_maven_settings_src: "~/.m2/settings.xml"
+# Maven settings handed to the CI agents: templates/m2-settings.xml.j2, secrets
+# from the vault (group_vars/head.yml). Everything resolves through the head's
+# Reposilite "public" aggregate (roles/ci_cache; keep the port in step with
+# ci_cache_ports.maven). Set woodpecker_maven_settings_enabled: false to skip it;
+# wcmc then cannot resolve its dependencies.
+woodpecker_maven_settings_enabled: true
+woodpecker_maven_mirror_url: "http://{{ head_ip }}:18595/public"
 
 # ── local Docker agent on the CI host ────────────────────────────────────────────────────
 #

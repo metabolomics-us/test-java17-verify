@@ -132,6 +132,28 @@ ci_cache_maven_hosted_quota: 100%
 # timestamped snapshot builds (Reposilite deletes them by default), so nothing
 # migrated from gose's Nexus 2 disappears behind anyone's back.
 ci_cache_maven_snapshots_preserve: true
+
+# Members of the aggregate "public" repo, in resolution order (gose's public
+# group put the hosted repos first, then its proxies). CI's settings.xml mirrors
+# everything to /public.
+ci_cache_maven_public_members: [releases, snapshots, thirdparty, legacy, maven-central]
+
+# Remote upstreams of gose's public group that may still serve artifacts, tried
+# after the local members (store: true keeps what they return). Left out on
+# 2026-12-11 because they are gone or need credentials now: dl.bintray.com,
+# oss.sonatype.org (retired, 302), repo.spring.io (401), rubygems-proxy and the
+# clamshell S3 bucket (403), el4j/nuiton/repo.grails.org/plugins (no connection),
+# ejb3unit.sourceforge.net, and a GitHub tree page. gose's cached copies from
+# all of them are in the hosted "legacy" repo.
+ci_cache_maven_public_remotes:
+  - https://artifacts.alfresco.com/nexus/content/repositories/public/
+  - https://repo.grails.org/grails/core/
+  - https://packages.atlassian.com/maven-external/
+  - https://www.ebi.ac.uk/nexus/repository/ebi-repo/
+  - https://www.ebi.ac.uk/nexus/repository/releases/
+  - https://nexus.ideaconsult.net/content/repositories/releases/
+  - https://nexus.ideaconsult.net/content/repositories/thirdparty/
+  - https://jitpack.io/
 ci_cache_maven_java_opts: "-Xmx768m"
 # Token names. Their secrets come from the vault (group_vars/head.yml maps them):
 #   ci_cache_reposilite_admin_token  <- vault_ci_cache_reposilite_admin_token
@@ -143,6 +165,8 @@ ci_cache_reposilite_deploy_name: deploy
 ci_cache_reposilite_deploy_routes:
   - { path: /releases/, permissions: [r, w] }
   - { path: /snapshots/, permissions: [r, w] }
+  - { path: /thirdparty/, permissions: [r, w] }
+  - { path: /legacy/, permissions: [r, w] }
 ci_cache_reposilite_admin_token: ""
 ci_cache_reposilite_deploy_token: ""
 # Where the role talks to Reposilite's REST API (from the head itself).

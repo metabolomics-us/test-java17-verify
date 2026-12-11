@@ -60,3 +60,8 @@ feb61e7c10a5c3783bfebd8a00f6a4b1b6545c953131d328e67e74fdc8019c66
 #   scripts/test-bmc-role.sh:43
 047927bd9ba93f62d2a20d0956915b8333357717a702a2775b4d00209759ad00
 3ace841f29227fb0b2f7e5a3c430d0adfd3df62df702eca79fd29edf8e5fc580
+
+# Synthetic render fixture (literal "test-pass-1") in the m2-settings test
+# 1 fingerprint(s): scripts/test-ci-cache.sh:246 at 2d6a7c5 (replaced by a
+# runtime-generated value in the next commit; the old commit stays in history)
+5981488206d8a20b5a8447def7f8b628c497f85521e65685c5068e92cb7d1846

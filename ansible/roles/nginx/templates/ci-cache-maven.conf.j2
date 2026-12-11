@@ -55,6 +55,12 @@ server {
         return 403;
     }
 
+    # The aggregate also reaches Maven Central through maven-central, so it is
+    # CI-only for the same reason. Outside users read the hosted repos directly.
+    location ^~ /public/ {
+        return 403;
+    }
+
     # Dashboard console streams logs over SSE (guide: "Web console").
     location /api/console/log {
         proxy_pass http://ci_cache_maven_backend;

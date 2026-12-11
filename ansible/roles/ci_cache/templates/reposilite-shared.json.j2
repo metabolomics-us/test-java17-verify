@@ -9,12 +9,19 @@ JSON cannot carry comments, so the sources are cited here:
 Domains not listed keep Reposilite's defaults. web.forwardedIp stays empty: the
 service is reached BOTH directly (CI on the fabric) and through nginx, and the
 guide says to set a header only when every request comes through a proxy.
-releases/snapshots are the lab's hosted repos (the only copy of those artifacts);
+releases/snapshots/thirdparty are the lab's hosted repos (the only copy of those
+artifacts, ported from gose's Nexus 2); legacy is hosted and holds gose's local
+copies from its non-central proxies (several upstreams no longer exist);
 maven-central is a pure cache of Maven Central (store: true) and the only repo
-ci-cache-prune may empty. -#}
+ci-cache-prune may empty. public replaces gose's "public" group: it stores
+nothing and resolves through the local repos in order ("reference" may be
+"the id of other local repository", MavenSettings.kt). allowedExtensions []
+means every file type (the default list would hide .gem/.zip from legacy). -#}
 {%- set hosted = [
   {'id': 'releases', 'redeployment': false, 'preserveSnapshots': false},
   {'id': 'snapshots', 'redeployment': true, 'preserveSnapshots': ci_cache_maven_snapshots_preserve | bool},
+  {'id': 'thirdparty', 'redeployment': false, 'preserveSnapshots': false},
+  {'id': 'legacy', 'redeployment': false, 'preserveSnapshots': true},
 ] -%}
 {%- set repos = [] -%}
 {%- for r in hosted -%}
@@ -42,5 +49,22 @@ ci-cache-prune may empty. -#}
         'connectTimeout': 10,
         'readTimeout': 60,
       }],
+    }) -%}
+{%- set public_proxied = [] -%}
+{%- for m in ci_cache_maven_public_members -%}
+{%-   set _ = public_proxied.append({'reference': m, 'store': false, 'allowedExtensions': []}) -%}
+{%- endfor -%}
+{%- for u in ci_cache_maven_public_remotes -%}
+{%-   set _ = public_proxied.append({'reference': u, 'store': true, 'allowedExtensions': [],
+                                     'connectTimeout': 5, 'readTimeout': 30}) -%}
+{%- endfor -%}
+{%- set _ = repos.append({
+      'id': 'public',
+      'visibility': 'PUBLIC',
+      'redeployment': false,
+      'preserveSnapshots': false,
+      'storageProvider': {'type': 'fs', 'quota': ci_cache_maven_hosted_quota, 'mount': ''},
+      'resolutionCacheMaxEntries': 4096,
+      'proxied': public_proxied,
     }) -%}
 {{ {'web': {'forwardedIp': ''}, 'maven': {'repositories': repos}} | to_nice_json(indent=2) }}

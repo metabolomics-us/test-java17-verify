@@ -288,3 +288,24 @@ systemctl list-timers ci-cache-prune.timer
 - Changing Reposilite repositories: edit `templates/reposilite-shared.json.j2`
   and converge (Reposilite is recreated; it reads the file at start).
 - Static checks: `bash scripts/test-ci-cache.sh` (part of `make test`).
+
+## Maven repositories (Reposilite) and the gose port
+
+| Repo | Kind | Contents |
+|---|---|---|
+| `releases`, `snapshots`, `thirdparty` | hosted | the lab's artifacts, ported path-for-path from gose's Nexus 2 (2026-12-11: 1,525 + 4,360 files byte-identical) |
+| `legacy` | hosted, no redeploy | gose's local copies from its non-central proxies (bintray, jcenter, sonatype, spring, grails, rubygems, ...), several of which no longer exist upstream |
+| `maven-central` | proxy, stores | cache of Maven Central; the only repo `ci-cache-prune` may empty |
+| `public` | aggregate | resolves `releases`, `snapshots`, `thirdparty`, `legacy`, `maven-central`, then the live gose upstreams (`ci_cache_maven_public_remotes`); replaces gose's `public` group |
+
+CI resolves everything through `public` (`roles/woodpecker/templates/m2-settings.xml.j2`,
+`mirrorOf *`). `/public/` and `/maven-central/` return 403 on the public name because
+both reach Maven Central through this server; outside users read the hosted repos.
+
+Deploy: server id `fiehnlab-maven`, user `deploy`, password = the vault deploy token,
+URL `https://maven.metabolomics.us/releases` (or `/snapshots`). POMs that still deploy to
+gose keep working with server ids `releases`/`snapshots` until they are moved.
+
+Re-running the port (idempotent; skips identical files, then verifies every file):
+the gose inventory is a crawl of `http://gose.fiehnlab.ucdavis.edu:55000/content/repositories/<repo>/`;
+the data itself lives on BeeGFS (`/mnt/beegfs/ci-cache/reposilite`) and survives a head rebuild.

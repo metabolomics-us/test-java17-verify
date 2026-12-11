@@ -244,19 +244,31 @@
 # distributionManagement. The settings carry the mirror that makes it
 # work, external:* pointed at the gose group.
 #
-# IT CONTAINS NEXUS CREDENTIALS, hence mode 0600 and no_log. It is copied
-# rather than templated so nothing is rendered into a log or a diff, and
-# the play is skipped rather than failed when the file is absent, so a
-# converge from a machine without it still succeeds.
+# IT CONTAINS DEPLOY CREDENTIALS (vault), hence mode 0600 and no_log on
+# the template (nothing reaches a log or a diff). The mirror now points at
+# the head's Reposilite "public" aggregate, which replaced gose's group.
+- name: Refuse placeholder Maven credentials
+  ansible.builtin.assert:
+    that:
+      - item | length >= 8
+      - item | lower not in ['dummy', 'change-me', 'change_me', 'changeme']
+    quiet: true
+  loop:
+    - "{{ woodpecker_gose_nexus_snapshots_username }}"
+    - "{{ woodpecker_gose_nexus_snapshots_password }}"
+    - "{{ woodpecker_maven_deploy_token }}"
+  no_log: true
+  when: woodpecker_maven_settings_enabled | bool
+
 - name: Maven settings for the CI agents
-  ansible.builtin.copy:
-    src: "{{ woodpecker_maven_settings_src }}"
+  ansible.builtin.template:
+    src: m2-settings.xml.j2
     dest: "{{ woodpecker_ci_secrets_dir }}/m2-settings.xml"
     owner: "{{ woodpecker_ci_user }}"
     group: "{{ woodpecker_ci_user }}"
     mode: "0600"
   no_log: true
-  when: woodpecker_maven_settings_src | length > 0
+  when: woodpecker_maven_settings_enabled | bool
 
 - name: Agent environment (beegfs, reachable from the nodes)
   ansible.builtin.template:
