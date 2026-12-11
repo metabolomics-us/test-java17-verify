@@ -57,6 +57,8 @@ SlurmdLogFile=/var/log/slurm/slurmd.log
 # ---- Nodes (RealMemory conservative; true values from `slurmd -C` in Task 17) ----
 # `docker`: nodes prepared for rootless Docker CI (wpci-docker-node overlay). Per-project
 # Docker CI jobs request --constraint=docker; elsewhere they fail (slirp4netns missing).
+# Only nodes known to be prepared carry it here; ansible role docker_nodes adds it at
+# runtime to every other node once its prepare service is active after a reboot.
 NodeName=kvm-node-[1,3] Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=57000 TmpDisk=900000 Feature=g7,docker
 NodeName=kvm-node-[4-8] Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=57000 TmpDisk=900000 Feature=g7
 NodeName=kvm-node-9 Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=245000 TmpDisk=1800000 Feature=bigmem

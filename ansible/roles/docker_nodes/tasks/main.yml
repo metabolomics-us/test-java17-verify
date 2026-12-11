@@ -1,0 +1,154 @@
+---
+- name: Is the docker overlay defined
+  ansible.builtin.command: wwctl overlay list
+  register: docker_nodes_overlay_list
+  changed_when: false
+  check_mode: false
+
+- name: Create the docker overlay
+  ansible.builtin.command: "wwctl overlay create {{ docker_nodes_overlay }}"
+  when: docker_nodes_overlay not in docker_nodes_overlay_list.stdout
+  register: docker_nodes_overlay_created
+  notify: Build docker overlay for its nodes
+
+- name: Overlay directories
+  ansible.builtin.file:
+    path: "{{ docker_nodes_overlay_root }}/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - usr/local/sbin
+    - etc/systemd/system
+    - etc/systemd/system/multi-user.target.wants
+  when: not ansible_check_mode
+
+# The prepare script installs the pinned rootless Docker engine, restores the
+# newuidmap/newgidmap capabilities, installs slirp4netns, allocates subordinate
+# IDs and creates the per-user scratch and run directories. It refuses on a node
+# that is not in /etc/wpci-docker-nodes.
+- name: Prepare script, its unit and the node allowlist in the overlay
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ docker_nodes_overlay_root }}/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: wpci-docker-node-prepare, dest: usr/local/sbin/wpci-docker-node-prepare, mode: "0755" }
+    - { src: wpci-docker-node-prepare.service, dest: "etc/systemd/system/{{ docker_nodes_prepare_unit }}", mode: "0644" }
+  when: not ansible_check_mode
+  notify: Build docker overlay for its nodes
+
+- name: Node allowlist in the overlay
+  ansible.builtin.template:
+    src: wpci-docker-nodes.j2
+    dest: "{{ docker_nodes_overlay_root }}/etc/wpci-docker-nodes"
+    owner: root
+    group: root
+    mode: "0644"
+  when: not ansible_check_mode
+  notify: Build docker overlay for its nodes
+
+# MUST be a symlink: a copied unit file leaves WantedBy= unresolved, so the
+# service silently never starts at boot (see denoise_nodes).
+- name: Enable the prepare unit (a symlink, not a copy)
+  ansible.builtin.file:
+    src: "../{{ docker_nodes_prepare_unit }}"
+    dest: "{{ docker_nodes_overlay_root }}/etc/systemd/system/multi-user.target.wants/{{ docker_nodes_prepare_unit }}"
+    state: link
+    owner: root
+    group: root
+  when: not ansible_check_mode
+  notify: Build docker overlay for its nodes
+
+# Adds to the node-level overlay list without dropping other roles' overlays
+# (Warewulf 4.7.0 `node set --system-overlays` replaces the list).
+- name: Attach the overlay to each node
+  ansible.builtin.command:
+    cmd: ./scripts/ww-node-overlay-add.sh {{ item }} {{ docker_nodes_overlay }}
+    chdir: "{{ cluster_repo_dir }}"
+  environment:
+    DRY_RUN: "{{ '1' if ansible_check_mode else '0' }}"
+  check_mode: false
+  register: docker_nodes_attach
+  changed_when: "'OVERLAY_SET_NOW' in docker_nodes_attach.stdout"
+  loop: "{{ docker_nodes }}"
+  notify: Build docker overlay for its nodes
+
+- name: Warewulf node host public keys
+  ansible.builtin.slurp:
+    src: "{{ docker_nodes_warewulf_keys_dir }}/ssh_host_{{ item }}_key.pub"
+  register: docker_nodes_hostkeys
+  loop: [ed25519, rsa]
+
+- name: Trust the nodes' host keys (ssh_known_hosts)
+  ansible.builtin.known_hosts:
+    path: /etc/ssh/ssh_known_hosts
+    name: "{{ item.0 }}"
+    key: "{{ item.0 }} {{ (item.1.content | b64decode).split()[0] }} {{ (item.1.content | b64decode).split()[1] }}"
+    state: present
+  loop: "{{ docker_nodes | product(docker_nodes_hostkeys.results) | list }}"
+  loop_control:
+    label: "{{ item.0 }}"
+
+# The feature is what routes Docker CI here, so it follows the node's real state:
+# what a Docker agent needs (rootless engine, slirp4netns, the CI user's
+# subordinate IDs, its scratch directory), not the unit's state. kvm-node-3 was
+# prepared by hand before the overlay and reports the unit inactive while it runs
+# Docker CI fine. A node that is down or not yet rebooted with the overlay is
+# skipped and picked up by the next converge.
+- name: Is each node ready for rootless Docker
+  ansible.builtin.command: >-
+    ssh -o BatchMode=yes -o ConnectTimeout=10 {{ item }}
+    'command -v dockerd-rootless.sh && command -v slirp4netns && grep -q "^wohlgemuth:" /etc/subuid
+    && test -d /localscratch/woodpecker-docker/1001 && echo DOCKER_READY'
+  register: docker_nodes_ready
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  loop: "{{ docker_nodes }}"
+
+# One line per node (sinfo -N prints a line per partition).
+- name: Current Slurm features of each node
+  ansible.builtin.command: "scontrol show node {{ item }} -o"
+  register: docker_nodes_features
+  changed_when: false
+  check_mode: false
+  loop: "{{ docker_nodes }}"
+
+# Runtime update: slurm.conf (head role) carries `docker` only for nodes known to
+# be prepared, so a slurmctld restart can drop it from others but never add it to
+# an unprepared node; the next converge of this role restores it.
+- name: Give prepared nodes the docker feature
+  ansible.builtin.command: >-
+    scontrol update NodeName={{ item.0.item }}
+    AvailableFeatures={{ item.1.stdout.split('AvailableFeatures=')[1].split()[0] }},{{ docker_nodes_feature }}
+    ActiveFeatures={{ item.1.stdout.split('AvailableFeatures=')[1].split()[0] }},{{ docker_nodes_feature }}
+  when:
+    - "'DOCKER_READY' in item.0.stdout"
+    - docker_nodes_feature not in (item.1.stdout.split('AvailableFeatures=')[1].split()[0]).split(',')
+  changed_when: true
+  loop: "{{ docker_nodes_ready.results | zip(docker_nodes_features.results) | list }}"
+  loop_control:
+    label: "{{ item.0.item }}"
+
+- name: Report each node's Docker state
+  ansible.builtin.debug:
+    msg: >-
+      {{ item.0.item }}: {{ 'ready' if 'DOCKER_READY' in item.0.stdout else 'not ready' }},
+      features {{ item.1.stdout.split('AvailableFeatures=')[1].split()[0] }}
+  loop: "{{ docker_nodes_ready.results | zip(docker_nodes_features.results) | list }}"
+  loop_control:
+    label: "{{ item.0.item }}"
+
+# A system overlay reaches a node only when it boots. Rebooting is the operator's
+# call; this role never does it.
+- name: Say which nodes still need a reboot
+  ansible.builtin.debug:
+    msg: >-
+      Not prepared yet: {{ docker_nodes_ready.results | rejectattr('stdout', 'search', 'DOCKER_READY') | map(attribute='item') | join(',') }}.
+      Reboot them when idle, e.g. scontrol reboot ASAP nextstate=RESUME reason="docker overlay" NODES,
+      then run this role again to add the docker feature.
+  when: docker_nodes_ready.results | rejectattr('stdout', 'search', 'DOCKER_READY') | list | length > 0

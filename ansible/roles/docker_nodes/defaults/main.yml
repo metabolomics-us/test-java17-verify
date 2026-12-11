@@ -1,0 +1,26 @@
+---
+# Compute nodes prepared for rootless Docker CI (one private dockerd per Slurm
+# allocation, launched by wpci-docker-agent). The preparation runs at boot from a
+# Warewulf SYSTEM overlay (wpci-docker-node), which until 2026-12-10 existed only
+# by hand on the head and was hard-wired to kvm-node-1 and kvm-node-3.
+#
+# Every node here gets the overlay. A node gets the Slurm feature `docker` (what
+# the project dispatcher's --constraint=docker asks for) only once the prepare
+# service is active on it, i.e. after it rebooted with the overlay. Until then a
+# Docker job could land on it and fail on the missing slirp4netns or engine.
+docker_nodes:
+  - kvm-node-1
+  - kvm-node-3
+  - kvm-node-4
+  - kvm-node-5
+  - kvm-node-6
+  - kvm-node-7
+  - kvm-node-8
+  - kvm-node-9
+docker_nodes_overlay: wpci-docker-node
+docker_nodes_overlay_root: "/srv/warewulf/overlays/{{ docker_nodes_overlay }}/rootfs"
+docker_nodes_feature: docker
+docker_nodes_prepare_unit: wpci-docker-node-prepare.service
+# Where the helper scripts (ww-node-overlay-add.sh) live on the head; same default as node_register.
+cluster_repo_dir: /root/cluster
+docker_nodes_warewulf_keys_dir: /etc/warewulf/keys

@@ -88,6 +88,9 @@
     # script, release tree on BeeGFS), then the two nodes' Warewulf overlay.
     - { role: denoise_deploy, tags: [denoise_deploy, ci] }
     - { role: denoise_nodes, tags: [denoise_nodes, denoise] }
+    # Rootless Docker CI nodes: the wpci-docker-node Warewulf overlay on every
+    # compute node, and the Slurm feature `docker` once a node is prepared.
+    - { role: docker_nodes, tags: [docker_nodes] }
     # masswiki.mcp.metabolomics.us: the service (unit + vaulted env) and the
     # same forced-command deploy hook as flasheic, for metabolomics-us/masswiki-mcp.
     - { role: masswiki_deploy, tags: [masswiki_deploy, ci] }

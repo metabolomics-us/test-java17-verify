@@ -1,0 +1,4 @@
+---
+- name: Build docker overlay for its nodes
+  ansible.builtin.command: "wwctl overlay build {{ docker_nodes | join(' ') }}"
+  changed_when: true

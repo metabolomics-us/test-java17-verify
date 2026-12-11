@@ -1,0 +1,171 @@
+#!/bin/bash
+# Provision a Whiteale node (--node) or install the replenishment timer
+# on its head (--head REPO CLUSTER_FILE). Run as root; no daemon restarts.
+set -euo pipefail
+[[ $EUID == 0 ]] || { echo 'run this installer as root' >&2; exit 1; }
+mode=${1:-}
+case "$mode" in
+    --node)
+        # The allowlist ships in the same overlay (ansible role docker_nodes,
+        # variable docker_nodes); a node outside it refuses, as before.
+        if ! grep -qxF "$(hostname -s)" /etc/wpci-docker-nodes 2>/dev/null; then
+            echo "$(hostname -s) is not listed in /etc/wpci-docker-nodes" >&2
+            exit 1
+        fi
+        test "$(id -u wohlgemuth)" = 1001
+        if ! command -v dockerd-rootless.sh >/dev/null || ! command -v docker >/dev/null || ! command -v rootlesskit >/dev/null; then
+            # Official RPM installation installs units but does not start
+            # them. Only per-allocation rootless daemons will be launched.
+            # Preserve already installed versions on node 1.
+            python3 - <<'PY'
+import configparser
+from pathlib import Path
+import subprocess
+
+path = Path('/etc/yum.repos.d/docker-ce.repo')
+content = (path.read_text() if path.exists() else
+           subprocess.check_output(['curl', '-4', '-fsSL', '--max-time', '30',
+                                    'https://download.docker.com/linux/centos/docker-ce.repo'], text=True))
+config = configparser.ConfigParser(interpolation=None)
+config.read_string(content)
+repo = config['docker-ce-stable']
+if repo.get('gpgcheck') != '1' or repo.get('gpgkey') != 'https://download.docker.com/linux/centos/gpg':
+    raise SystemExit('Docker repository must validate RPM signatures with the official Docker key')
+if not repo.get('baseurl', '').startswith('https://download.docker.com/linux/centos/'):
+    raise SystemExit('unexpected Docker repository URL')
+if not path.exists():
+    path.write_text(content)
+    path.chmod(0o644)
+PY
+            # Match the verified node-1 engine; fail before any transaction
+            # that would replace or upgrade unrelated installed packages.
+            packages=(docker-ce-29.9.1-1.el9 docker-ce-cli-29.9.1-1.el9
+                      containerd.io docker-ce-rootless-extras-29.9.1-1.el9)
+            preview=$(mktemp)
+            LC_ALL=C dnf --assumeno --setopt=install_weak_deps=False install "${packages[@]}" >"$preview" 2>&1 || true
+            cat "$preview"
+            if grep -Eq '^(Removing|Upgrading|Downgrading|Replacing|Obsoleting)(:| )' "$preview"; then
+                rm -f "$preview"
+                echo 'Docker dependency transaction changes existing packages; review required' >&2
+                exit 1
+            fi
+            rm -f "$preview"
+            dnf -y --setopt=install_weak_deps=False install "${packages[@]}"
+        fi
+        for tool in dockerd-rootless.sh rootlesskit newuidmap newgidmap docker rpm setcap getcap; do
+            command -v "$tool" >/dev/null || { echo "required existing binary absent: $tool" >&2; exit 1; }
+        done
+        # Warewulf images can lose file capabilities. Restore only the exact
+        # shadow-utils defaults recorded in the installed, signed Rocky RPM.
+        python3 - <<'PY'
+from pathlib import Path
+import stat
+import subprocess
+
+helpers = (('/usr/bin/newuidmap', 'cap_setuid=ep'),
+           ('/usr/bin/newgidmap', 'cap_setgid=ep'))
+for filename, capability in helpers:
+    path = Path(filename)
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0
+            or info.st_mode & 0o022 or str(path.resolve()) != filename):
+        raise SystemExit('refusing capability restoration on unsafe helper: ' + filename)
+    metadata = subprocess.check_output(
+        ['rpm', '-qf', '--qf', '[%{FILENAMES} %{FILECAPS}\\n]', filename], text=True)
+    records = [line.split() for line in metadata.splitlines()
+               if line.split() and line.split()[0] == filename]
+    if records != [[filename, capability]]:
+        raise SystemExit('unexpected RPM capability default for ' + filename)
+for filename, capability in helpers:
+    subprocess.run(['setcap', capability, filename], check=True)
+    actual = subprocess.check_output(['getcap', filename], text=True).split()
+    if actual != [filename, capability]:
+        raise SystemExit('capability restoration verification failed for ' + filename)
+PY
+        # Add the userspace network helper. No host Docker settings change.
+        if ! command -v slirp4netns >/dev/null; then
+            dnf install -y slirp4netns
+        fi
+        python3 - <<'PY'
+from pathlib import Path
+import fcntl
+import grp
+import pwd
+
+with open('/run/woodpecker-subids.lock', 'w') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    for filename in ('/etc/subuid', '/etc/subgid'):
+        path = Path(filename)
+        lines = path.read_text().splitlines() if path.exists() else []
+        spans = []
+        own = []
+        for line in lines:
+            if not line.strip() or line.startswith('#'):
+                continue
+            user, start, count = line.split(':')
+            span = (int(start), int(start) + int(count))
+            spans.append(span)
+            if user in ('wohlgemuth', '1001'):
+                own.append(span)
+        if own:
+            if not any(end - start >= 65536 for start, end in own):
+                raise SystemExit(filename + ': existing subordinate range too small; preserve for review')
+            continue
+        start = 100000
+        # Avoid both allocated subordinate IDs and real local user IDs.
+        ids = ([p.pw_uid for p in pwd.getpwall()] if filename.endswith('subuid')
+               else [g.gr_gid for g in grp.getgrall()])
+        while any(start < end and start + 65536 > begin for begin, end in spans) or any(start <= uid < start + 65536 for uid in ids):
+            start += 65536
+        with path.open('a') as output:
+            if lines and not path.read_text().endswith('\n'):
+                output.write('\n')
+            output.write('wohlgemuth:%d:65536\n' % start)
+        print(filename + ': allocated subordinate IDs %d-%d' % (start, start + 65535))
+PY
+        install -d -o root -g root -m 0755 /localscratch/woodpecker-docker
+        install -d -o 1001 -g 1001 -m 0700 /localscratch/woodpecker-docker/1001
+        cat > /etc/tmpfiles.d/woodpecker-docker.conf <<'TMPFILES'
+d /run/woodpecker-docker 0755 root root -
+d /run/woodpecker-docker/1001 0700 1001 1001 -
+TMPFILES
+        systemd-tmpfiles --create /etc/tmpfiles.d/woodpecker-docker.conf
+        ;;
+    --head)
+        test "$(hostname -s)" = kvm-node-12
+        repo=$(realpath "${2:?provide shared repository path}")
+        config=$(realpath "${3:?provide shared cluster config path}")
+        # systemd ExecStart is not shell syntax; reject whitespace rather
+        # than trying to encode arbitrary operator paths in a unit file.
+        [[ "$repo$config" != *[[:space:]]* ]]
+        test -x "$repo/bin/wpci-docker-supervise"
+        cat > /etc/systemd/system/wpci-docker-pool.service <<UNIT
+[Unit]
+Description=Replenish dedicated Slurm Docker CI agents
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=wohlgemuth
+Group=wohlgemuth
+ExecStart=$repo/bin/wpci-docker-supervise $config
+TimeoutStartSec=120
+UNIT
+        cat > /etc/systemd/system/wpci-docker-pool.timer <<'UNIT'
+[Unit]
+Description=Check dedicated Slurm Docker agents every minute
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=60
+Unit=wpci-docker-pool.service
+
+[Install]
+WantedBy=timers.target
+UNIT
+        systemctl daemon-reload
+        systemctl enable --now wpci-docker-pool.timer
+        systemctl start wpci-docker-pool.service
+        ;;
+    *) echo 'usage: install-docker-pool.sh --node | --head REPO CLUSTER_FILE' >&2; exit 2 ;;
+esac

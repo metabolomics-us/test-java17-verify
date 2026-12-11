@@ -1,0 +1,19 @@
+[Unit]
+Description=Prepare this Whiteale node for Slurm rootless Docker agents
+Wants=network-online.target
+After=network-online.target local-fs.target
+RequiresMountsFor=/localscratch
+Before=slurmd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wpci-docker-node-prepare --node
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=60
+TimeoutStartSec=10min
+PrivateTmp=true
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
