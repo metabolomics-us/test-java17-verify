@@ -1,0 +1,42 @@
+---
+# Create the Cognito groups the MCP servers name in *_ALLOWED_GROUPS. Create
+# only: never deletes a group, never touches membership. Uses the controller's
+# aws CLI credentials. Check mode reports the missing groups and creates nothing.
+- name: Cognito groups (only when --tags mcp_cognito_groups is given)
+  when: "'mcp_cognito_groups' in ansible_run_tags"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  block:
+    - name: List the groups in the pool
+      ansible.builtin.command:
+        argv:
+          - aws
+          - cognito-idp
+          - list-groups
+          - --user-pool-id
+          - "{{ mcp_cognito_user_pool_id }}"
+          - --region
+          - "{{ mcp_aws_region }}"
+          - --query
+          - Groups[].GroupName
+          - --output
+          - json
+      register: mcp_cognito_existing
+      changed_when: false
+      check_mode: false
+
+    - name: Create the missing groups (check mode reports only)
+      ansible.builtin.command:
+        argv: >-
+          {{ ['echo', 'would create group', item.name] if ansible_check_mode else
+             ['aws', 'cognito-idp', 'create-group',
+              '--user-pool-id', mcp_cognito_user_pool_id,
+              '--region', mcp_aws_region,
+              '--group-name', item.name,
+              '--description', item.description | default('MCP access group')] }}
+      loop: "{{ mcp_cognito_groups | rejectattr('name', 'in', mcp_cognito_existing.stdout | from_json) | list }}"
+      loop_control:
+        label: "{{ item.name }}"
+      changed_when: true
+      check_mode: false

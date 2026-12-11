@@ -1,0 +1,80 @@
+---
+# Build wcmc-mcp on the controller and push site/dist to the docroot. Same flags
+# as the hand-run (`rsync -rlt --delete --exclude status.json --chmod=D0755,F0644`),
+# plus --checksum (the build rewrites every mtime, so without it each run would
+# re-copy everything) and --chown to the docroot owner (the host side runs as root).
+# status.json is excluded, which also protects it from --delete.
+# Check mode: the build still runs; rsync gets --dry-run and the itemized
+# changes are the report.
+- name: Publish (only when --tags mcp_portal_publish is given)
+  when: "'mcp_portal_publish' in ansible_run_tags"
+  delegate_to: localhost
+  become: false
+  block:
+    - name: Pick a GNU rsync on the controller
+      # openrsync (macOS /usr/bin/rsync) rejects --chmod=D0755,F0644.
+      ansible.builtin.shell: |
+        for r in {{ (([mcp_portal_publish_rsync] if mcp_portal_publish_rsync | length > 0 else []) + mcp_portal_publish_rsync_candidates) | join(' ') }}; do
+          p=$(command -v "$r") || continue
+          "$p" --version 2>&1 | grep -qi openrsync && continue
+          "$p" --version 2>&1 | head -1 | grep -q 'rsync  *version' || continue
+          echo "$p"; exit 0
+        done
+        exit 1
+      args:
+        executable: /bin/bash
+      register: mcp_portal_publish_rsync_bin
+      changed_when: false
+      check_mode: false
+
+    - name: Workdir parent exists (gitignored)
+      ansible.builtin.file:
+        path: "{{ mcp_portal_publish_workdir | dirname }}"
+        state: directory
+        mode: "0755"
+      check_mode: false
+
+    - name: Check out wcmc-mcp at the pinned ref
+      ansible.builtin.git:
+        repo: "{{ mcp_portal_publish_repo }}"
+        dest: "{{ mcp_portal_publish_workdir }}"
+        version: "{{ mcp_portal_publish_ref }}"
+        force: true
+      register: mcp_portal_publish_git
+      check_mode: false
+
+    - name: Build the site (npm ci && npm run build)
+      ansible.builtin.shell: npm ci --no-audit --no-fund && npm run build
+      args:
+        chdir: "{{ mcp_portal_publish_workdir }}"
+        executable: /bin/bash
+      changed_when: false
+      check_mode: false
+
+    - name: Commit being published
+      ansible.builtin.debug:
+        msg: "wcmc-mcp {{ mcp_portal_publish_ref }} = {{ mcp_portal_publish_git.after }}"
+
+    - name: Sync site/dist to the docroot (dry run in check mode)
+      ansible.builtin.command:
+        argv: >-
+          {{ [mcp_portal_publish_rsync_bin.stdout,
+              '-rlt', '--checksum', '--delete', '--exclude', 'status.json',
+              '--chmod=D0755,F0644',
+              '--chown=' ~ mcp_portal_user ~ ':' ~ mcp_portal_user,
+              '--itemize-changes', '-e', 'ssh -o BatchMode=yes']
+             + (['--dry-run'] if ansible_check_mode else [])
+             + [mcp_portal_publish_workdir ~ '/site/dist/',
+                'root@' ~ ansible_host ~ ':' ~ mcp_portal_root ~ '/'] }}
+      register: mcp_portal_publish_sync
+      # A line that is only a timestamp (".f..t......", ".d..t......") is not a
+      # change: the build gives every file a new mtime and the content is equal.
+      changed_when: >-
+        mcp_portal_publish_sync.stdout_lines
+        | reject('match', '^[.][fdL][.][.]t[.]{6} ') | list | length > 0
+      check_mode: false
+
+    - name: Changes (itemized rsync output, timestamp-only lines left out)
+      ansible.builtin.debug:
+        msg: "{{ mcp_portal_publish_sync.stdout_lines | reject('match', '^[.][fdL][.][.]t[.]{6} ') | list }}"
+      when: mcp_portal_publish_sync.stdout_lines | reject('match', '^[.][fdL][.][.]t[.]{6} ') | list | length > 0

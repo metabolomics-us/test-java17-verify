@@ -164,3 +164,19 @@
     state: started
     daemon_reload: true
   when: mcp_portal_oauth2_proxy
+
+# ---- Controller-side, opt-in chores (never run by --tags mcp_portal/web alone) ----
+# `never` cannot be used: the role's own tags (mcp_portal, web) are inherited by
+# every task and would select it. Each file gates itself on its own tag in
+# ansible_run_tags instead.
+- name: Publish the portal site from wcmc-mcp
+  ansible.builtin.import_tasks: publish.yml
+  tags: [mcp_portal_publish]
+
+- name: Ensure the Cognito access groups exist
+  ansible.builtin.import_tasks: cognito_groups.yml
+  tags: [mcp_cognito_groups]
+
+- name: Ensure the Route53 A records exist
+  ansible.builtin.import_tasks: dns.yml
+  tags: [mcp_dns]

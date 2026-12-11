@@ -1,0 +1,51 @@
+---
+# A records <id>.mcp.metabolomics.us -> the MCP host. UPSERT only when the record
+# is missing or points elsewhere (TTL alone is not a difference); never deletes.
+# Uses the controller's aws CLI credentials, not the certbot user's. The aws CLI
+# rather than amazon.aws.route53: an unresolvable module is a parse error that
+# would break the head play wherever that collection is not installed.
+# Check mode reports the records it would change and changes nothing.
+- name: Route53 A records (only when --tags mcp_dns is given)
+  when: "'mcp_dns' in ansible_run_tags"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  block:
+    - name: Read the A records under mcp.metabolomics.us
+      ansible.builtin.command:
+        argv:
+          - aws
+          - route53
+          - list-resource-record-sets
+          - --hosted-zone-id
+          - "{{ mcp_dns_zone_id }}"
+          - --query
+          - "ResourceRecordSets[?Type=='A' && ends_with(Name, 'mcp.metabolomics.us.')].[Name,ResourceRecords[0].Value]"
+          - --output
+          - json
+      register: mcp_dns_existing
+      changed_when: false
+      check_mode: false
+
+    - name: Upsert the missing or different records (check mode reports only)
+      ansible.builtin.command:
+        argv: >-
+          {{ ['echo', 'would upsert', item ~ ' A ' ~ mcp_dns_target_ip] if ansible_check_mode else
+             ['aws', 'route53', 'change-resource-record-sets',
+              '--hosted-zone-id', mcp_dns_zone_id,
+              '--change-batch',
+              {'Comment': 'ansible mcp_portal mcp_dns',
+               'Changes': [{'Action': 'UPSERT',
+                            'ResourceRecordSet': {'Name': item, 'Type': 'A', 'TTL': mcp_dns_ttl,
+                                                  'ResourceRecords': [{'Value': mcp_dns_target_ip}]}}]} | to_json] }}
+      loop: "{{ mcp_dns_hosts }}"
+      when: mcp_dns_current.get(item) != mcp_dns_target_ip
+      vars:
+        mcp_dns_rows: "{{ mcp_dns_existing.stdout | from_json }}"
+        mcp_dns_current: >-
+          {{ dict((mcp_dns_rows | map('first') | map('regex_replace', '[.]$', '') | list)
+                  | zip(mcp_dns_rows | map('last') | list)) }}
+      loop_control:
+        label: "{{ item }}"
+      changed_when: true
+      check_mode: false

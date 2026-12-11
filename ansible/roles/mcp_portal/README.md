@@ -24,12 +24,41 @@ tags together nothing is out of order.
 ## Deploy the site
 
 The portal files come from `metabolomics-us/wcmc-mcp` (`npm ci && npm run build`
-produces `site/dist`). Copy them to the host; never delete `status.json` and do
-not preserve owner/permissions (the docroot is owned by the status writer):
+produces `site/dist`). The `mcp_portal_publish` tag does it from the controller:
+it checks out `mcp_portal_publish_ref` (default `main`; pin a commit or tag for a
+release) into `ansible/.ansible/mcp-portal-publish` (gitignored), builds, and
+rsyncs to `/srv/mcp-portal` with `--delete --exclude status.json`, so
+`status.json` is never touched. It is **not** part of `--tags mcp_portal`; only an
+explicit tag runs it.
 
 ```sh
-rsync -rlt --delete --exclude status.json --chmod=D0755,F0644 site/dist/ whiteale:/srv/mcp-portal/
+cd ansible
+ansible-playbook site.yml -l kvm-node-12 --tags mcp_portal_publish --check --diff   # build + rsync --dry-run
+ansible-playbook site.yml -l kvm-node-12 --tags mcp_portal_publish                  # publish
+ansible-playbook site.yml -l kvm-node-12 --tags mcp_portal_publish -e mcp_portal_publish_ref=<sha>
 ```
+
+The controller needs `git`, `node`/`npm` and a GNU rsync: macOS `/usr/bin/rsync`
+is openrsync and rejects `--chmod=D0755,F0644`, so the role picks
+`/opt/homebrew/bin/rsync` (`brew install rsync`) or `mcp_portal_publish_rsync`.
+Content is compared by checksum; lines that differ only by timestamp are not
+reported as changes.
+
+## Cognito groups and Route53 records (controller-side, opt-in)
+
+Both use the workstation's own AWS credentials (not the certbot IAM user, which
+can only write `_acme-challenge` TXT records), create or upsert only, and never
+delete or change group membership. The lists live in `group_vars/all/main.yml`
+(`mcp_cognito_groups`, `mcp_dns_hosts`); `scripts/test-mcp-platform.sh` fails when
+a deploy role or certbot lineage names something that is not listed.
+
+```sh
+ansible-playbook site.yml -l kvm-node-12 --tags mcp_cognito_groups,mcp_dns --check   # report only
+ansible-playbook site.yml -l kvm-node-12 --tags mcp_cognito_groups,mcp_dns           # create / upsert
+```
+
+Adding an MCP server: add its `mcp-<id>` group and `<id>.mcp.metabolomics.us`
+host to those lists, run the two tags, then the deploy.
 
 ## Check
 
