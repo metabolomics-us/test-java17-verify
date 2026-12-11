@@ -334,6 +334,47 @@ mcp_cognito_issuer: https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0
 mcp_cognito_client_ids: >-
   6mcn0idau4b5uhtkd1b2g6c9qg,78h87juh9ojn3j79rnlm77aphs,hjbl8kp52jo1nfav1jbbnukv1,2kfapq9omtnq3tkebkrfq1l410,vmb1ce869duen51b2qgpres3a,1e5au2fhqjpoaicgedmeteseia,42mv5jecvpdpc6a4pj2n3cpd5o,6cjjcq11ll2ejclpqdqu9upgle
 
+# ---- MCP platform, controller-side AWS chores (roles/mcp_portal/tasks/{cognito_groups,dns}.yml) ----
+# Run from the workstation with ITS aws CLI credentials (never the certbot IAM
+# user: that one can only touch _acme-challenge TXT records). Opt-in by tag only
+# (--tags mcp_cognito_groups / mcp_dns); create/upsert only, never delete.
+mcp_aws_region: us-west-2
+mcp_cognito_user_pool_id: "{{ mcp_cognito_issuer | basename }}"
+# Every group a deploy role names in its *_MCP_ALLOWED_GROUPS (gcbinbase_deploy,
+# minix_deploy, studyinterface_deploy, masswiki_deploy). scripts/test-mcp-platform.sh
+# fails when a role references a group that is not listed here. Membership is
+# managed in Cognito by people, never by this list.
+mcp_cognito_groups:
+  - { name: Administrators, description: "Lab administrators" }
+  - { name: mcp-gcbinbase, description: "Access to the GC BinBase MCP server" }
+  - { name: mcp-minix, description: "Access to the MiniX MCP server" }
+  - { name: mcp-studyinterface, description: "Access to the Study Interface MCP server" }
+  - { name: mcp-read, description: "MassWiki MCP: read" }
+  - { name: mcp-write, description: "MassWiki MCP: write" }
+  - { name: mcp-execute, description: "MassWiki MCP: execute" }
+  - { name: masswiki-admin, description: "MassWiki administrators" }
+  - { name: masswiki-lab, description: "MassWiki lab members" }
+  - { name: masswiki-community, description: "MassWiki community members" }
+  - { name: masswiki-student, description: "MassWiki students" }
+
+# Route53: <id>.mcp.metabolomics.us -> whiteale (the nginx/MCP host). Every
+# *.mcp.metabolomics.us name in the certbot lineages must be here (checked by
+# scripts/test-mcp-platform.sh).
+mcp_dns_zone_id: Z2ANBWTR462YC8 # metabolomics.us.
+mcp_dns_target_ip: 128.120.143.172
+mcp_dns_ttl: 300
+mcp_dns_hosts:
+  - mcp.metabolomics.us
+  - cts-lite.mcp.metabolomics.us
+  - denoise.mcp.metabolomics.us
+  - flasheic.mcp.metabolomics.us
+  - gcbinbase.mcp.metabolomics.us
+  - lcb.mcp.metabolomics.us
+  - masswiki.mcp.metabolomics.us
+  - minix.mcp.metabolomics.us
+  - mona.mcp.metabolomics.us
+  - studyinterface.mcp.metabolomics.us
+
 # ---- venus Postgres (BinBase + MiniX databases) ----
 # venus runs PostgreSQL 9.1, whose TLS handshake is broken for modern clients,
 # so the MCP servers connect with sslmode=disable. Two ways to reach it:

@@ -62,3 +62,18 @@ mcp_portal_oauth2_cookie_secret: "{{ vault_mcp_portal_oauth2_cookie_secret | def
 # mcp-execute, Administrators, masswiki-admin, masswiki-lab, masswiki-community,
 # masswiki-student).
 mcp_portal_oauth2_allowed_groups: []
+
+# ---- Publish the site (tag mcp_portal_publish; never part of a default converge) ----
+# Builds wcmc-mcp on the controller and rsyncs site/dist to the docroot. Pin the
+# ref to a commit or tag for a reproducible release; `main` publishes the tip.
+mcp_portal_publish_repo: https://github.com/metabolomics-us/wcmc-mcp.git
+mcp_portal_publish_ref: main
+# Gitignored (ansible/.ansible/); reused between runs, never /tmp.
+mcp_portal_publish_workdir: "{{ playbook_dir }}/.ansible/mcp-portal-publish"
+# GNU rsync on the controller. macOS /usr/bin/rsync is openrsync and rejects
+# --chmod=D0755,F0644; empty = first non-openrsync of the candidates below.
+mcp_portal_publish_rsync: ""
+mcp_portal_publish_rsync_candidates:
+  - /opt/homebrew/bin/rsync
+  - /usr/local/bin/rsync
+  - rsync
