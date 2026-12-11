@@ -84,3 +84,8 @@ woodpecker_project_ci_max_projects: 100
 # Up to 3 workflows of one repository run in parallel, each in its own allocation
 # with the repository's cpus/memory budget (see docs/runbooks/project-ci-resources.md).
 woodpecker_project_ci_max_agents_per_project: 3
+# No whiteale node carries a Slurm 'docker' feature yet (sinfo: g7/bigmem only), so the
+# role default --constraint=docker makes every project allocation fail with 'Invalid
+# feature specification' (sbatch --test-only, 2026-12-10). Empty keeps placement as
+# today; restore 'docker' once the Docker-capable nodes have that feature.
+woodpecker_project_ci_constraint: ""
