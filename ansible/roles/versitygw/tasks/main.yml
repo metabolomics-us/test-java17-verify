@@ -1,0 +1,136 @@
+---
+# Managed by Ansible. VersityGW as its own unprivileged account in Apptainer.
+# See defaults/main.yml; reconstructed from the live head.
+
+- name: Look for the VersityGW image
+  ansible.builtin.stat:
+    path: "{{ versitygw_sif }}"
+  register: versitygw_sif_stat
+
+- name: Refuse to converge without the image
+  ansible.builtin.assert:
+    that:
+      - versitygw_sif_stat.stat.exists
+    fail_msg: >-
+      {{ versitygw_sif }} is missing. The SIF is placed by hand (its name carries
+      the version and digest); this role only runs what is there.
+    quiet: true
+
+# Without the mount, the directory tasks below would create the object tree on
+# the head's root filesystem and the gateway would serve that. The unit's
+# RequiresMountsFor covers a boot; this covers a converge.
+- name: BeeGFS must be mounted before the object tree is touched
+  ansible.builtin.command: findmnt --noheadings --target {{ versitygw_beegfs_mount }} --types beegfs
+  register: versitygw_mount
+  changed_when: false
+  check_mode: false
+  failed_when: versitygw_mount.rc != 0
+
+- name: VersityGW group
+  ansible.builtin.group:
+    name: "{{ versitygw_group }}"
+    system: true
+
+- name: VersityGW system account (no login)
+  ansible.builtin.user:
+    name: "{{ versitygw_user }}"
+    group: "{{ versitygw_group }}"
+    system: true
+    home: "{{ versitygw_home }}"
+    create_home: false
+    shell: /sbin/nologin
+    comment: "VersityGW S3 gateway (Apptainer, unprivileged)"
+  register: versitygw_account
+
+# In --check the account is only predicted, not created.
+- name: Decide whether the account can be named yet
+  ansible.builtin.set_fact:
+    versitygw_account_ready: "{{ not (ansible_check_mode and versitygw_account is changed) }}"
+
+- name: VersityGW home and image directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ versitygw_user }}"
+    group: "{{ versitygw_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ versitygw_home }}", mode: "0700" }
+    - { path: "{{ versitygw_images_dir }}", mode: "0755" }
+  when: versitygw_account_ready | bool
+
+# The parent stays root-owned and traversable; the gateway owns only what it writes.
+- name: Object tree root
+  ansible.builtin.file:
+    path: "{{ versitygw_beegfs_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Object tree (objects, versions, sidecar metadata, IAM store)
+  ansible.builtin.file:
+    path: "{{ versitygw_beegfs_root }}/{{ item }}"
+    state: directory
+    owner: "{{ versitygw_user }}"
+    group: "{{ versitygw_group }}"
+    mode: "0700"
+  loop: "{{ versitygw_data_subdirs }}"
+  when: versitygw_account_ready | bool
+
+- name: Env directory
+  ansible.builtin.file:
+    path: "{{ versitygw_env_dir }}"
+    state: directory
+    owner: root
+    group: "{{ versitygw_group }}"
+    mode: "0750"
+  when: versitygw_account_ready | bool
+
+# no_log: --diff would print the rendered root credentials.
+- name: Env file (rendered when the vault holds the root credentials)
+  ansible.builtin.template:
+    src: versitygw.env.j2
+    dest: "{{ versitygw_env_file }}"
+    owner: root
+    group: "{{ versitygw_group }}"
+    mode: "0640"
+  no_log: true
+  when: versitygw_account_ready | bool and versitygw_manage_env | bool
+  notify: Restart versitygw
+
+- name: Env file stays 0640 root:service (content left alone, vault secrets missing)
+  ansible.builtin.file:
+    path: "{{ versitygw_env_file }}"
+    state: file
+    owner: root
+    group: "{{ versitygw_group }}"
+    mode: "0640"
+  when: versitygw_account_ready | bool and not (versitygw_manage_env | bool)
+
+- name: Say so when the env file is not rendered
+  ansible.builtin.debug:
+    msg: >-
+      vault_versitygw_root_access_key / vault_versitygw_root_secret_key are not in
+      the vault: {{ versitygw_env_file }} was NOT rendered, only its owner and mode
+      were enforced.
+  when: not (versitygw_manage_env | bool)
+
+- name: VersityGW unit
+  ansible.builtin.template:
+    src: versitygw.service.j2
+    dest: "/etc/systemd/system/{{ versitygw_unit }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart versitygw
+
+- name: Enable and start VersityGW
+  ansible.builtin.systemd:
+    name: "{{ versitygw_unit }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  # Only a check-mode failure: before the first real converge the unit does not exist.
+  ignore_errors: "{{ ansible_check_mode }}"
+  when: versitygw_activate | bool

@@ -1,0 +1,54 @@
+---
+# versitygw: the VersityGW S3 gateway on the head (POSIX backend on BeeGFS),
+# reachable only through nginx (roles/nginx/files/conf.d/s3.metabolomics.us.conf)
+# and by Artifact Studio.
+#
+# RECONSTRUCTED from the live head (kvm-node-12 / whiteale) after the original
+# role was lost: its unit still says "Ansible managed (versitygw role)". Every
+# default is the value found on the host on 2026-12-10, so a converge is a no-op.
+
+versitygw_unit: versitygw
+versitygw_user: versitygw
+versitygw_group: versitygw
+
+# Gateway account home and image directory: host-local, 0700.
+versitygw_home: /var/lib/versitygw
+versitygw_images_dir: "{{ versitygw_home }}/images"
+# Placed by hand on 2026-10-19 (v1.9.0, digest in the name); asserted, never
+# built or fetched here. Bump together with a hand-placed image.
+versitygw_sif: "{{ versitygw_images_dir }}/versitygw-v1.9.0-eb7f786fcd91.sif"
+
+# Object namespace. All five live on BeeGFS: the objects (s3), versions, the
+# sidecar metadata, the IAM store. Do not move this under /home: the unit sets
+# ProtectHome=yes.
+versitygw_beegfs_mount: /mnt/beegfs
+versitygw_beegfs_root: /mnt/beegfs/opt/artifacts
+versitygw_data_subdirs: [iam, meta, s3, s3-versions]
+
+# Loopback only (IPAddressDeny=any in the unit, nginx is the public path).
+versitygw_listen_host: 127.0.0.1
+versitygw_port: 7070
+versitygw_admin_port: 7071
+versitygw_region: us-west-2
+versitygw_dir_perms: "0750"
+versitygw_file_perms: "0640"
+
+# The root account, passed to the container with --env-file (not as flags, so it
+# is not in `ps`). 0640 root:versitygw in a 0750 directory: apptainer opens the
+# env file as the service account.
+versitygw_env_dir: /etc/versitygw
+versitygw_env_file: "{{ versitygw_env_dir }}/versitygw.env"
+
+# ---- secrets (vault) -------------------------------------------------------
+# On the host's env file today, not in this repo's vault: copy them from
+# /etc/versitygw/versitygw.env into group_vars/all/vault.yml.
+versitygw_root_access_key: "{{ vault_versitygw_root_access_key | default('') }}"
+versitygw_root_secret_key: "{{ vault_versitygw_root_secret_key | default('') }}"
+# Render the env file only when both are in the vault; otherwise only its owner
+# and mode are enforced, so a converge can never replace a working key with an
+# empty one.
+versitygw_manage_env: >-
+  {{ (versitygw_root_access_key | length > 0) and (versitygw_root_secret_key | length > 0) }}
+
+# Enable and start the service. Restarted only when the unit or env file changes.
+versitygw_activate: true

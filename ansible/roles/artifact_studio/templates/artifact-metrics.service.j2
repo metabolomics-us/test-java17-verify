@@ -1,0 +1,16 @@
+[Unit]
+Description=Write artifact-tier health to node_exporter textfile collector
+[Service]
+Type=oneshot
+ExecStart={{ artifact_studio_metrics_script }}
+User={{ artifact_studio_metrics_user }}
+Group={{ artifact_studio_metrics_user }}
+SupplementaryGroups={{ artifact_studio_textfile_group }}
+UMask=0022
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# curl needs to resolve nothing (every target is a literal loopback
+# address) but does need to create sockets, so no PrivateNetwork.
+ReadWritePaths={{ artifact_studio_textfile_dir }}

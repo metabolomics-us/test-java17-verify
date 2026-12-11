@@ -118,6 +118,14 @@
     # The pre-Cognito OpenViking on :8090 that viking-portal still falls back
     # to: an Apptainer image run as its own unprivileged account, never root.
     - { role: openviking, tags: [openviking, viking] }
+    # artifacts.metabolomics.us: Artifact Studio (Libre WebUI) and the VersityGW S3
+    # gateway behind s3.metabolomics.us, both Apptainer units under their own
+    # unprivileged accounts, plus Artifact Studio's metrics and nightly-backup timers.
+    # Reconstructed from the live head after the original roles were lost; their
+    # env files are only rendered once the vault holds the secrets. After nginx
+    # (which owns both vhosts); the gateway refuses to run unless /mnt/beegfs is mounted.
+    - { role: versitygw, tags: [versitygw, artifacts] }
+    - { role: artifact_studio, tags: [artifact_studio, artifacts] }
 
 - name: Cluster users (head accounts + live Warewulf users overlay)
   hosts: head

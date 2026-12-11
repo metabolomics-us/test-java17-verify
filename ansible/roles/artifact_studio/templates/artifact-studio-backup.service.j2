@@ -1,0 +1,10 @@
+[Unit]
+Description=Cold-copy Artifact Studio data (stops the service briefly)
+# Root, not a service user: the script must systemctl stop/start the
+# unit and read a 0700 data directory.
+[Service]
+Type=oneshot
+ExecStart={{ artifact_studio_backup_script }}
+TimeoutStartSec={{ artifact_studio_backup_timeout_seconds }}
+[Install]
+WantedBy=multi-user.target

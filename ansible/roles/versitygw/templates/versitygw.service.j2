@@ -1,0 +1,89 @@
+# Ansible managed (versitygw role)
+[Unit]
+Description=VersityGW S3 gateway (Apptainer, unprivileged) on {{ versitygw_beegfs_root }}/s3
+Documentation=https://github.com/versity/versitygw/wiki
+Documentation=https://github.com/versity/versitygw/wiki/POSIX-Backend
+After=network-online.target beegfs-client.service
+Wants=network-online.target
+# Without this, a start racing the BeeGFS mount would create the bucket tree
+# on the head's root filesystem and serve it as the object namespace. The
+# findmnt preflight in the role covers a converge; this covers a boot.
+RequiresMountsFor=/mnt/beegfs
+
+[Service]
+Type=simple
+User={{ versitygw_user }}
+Group={{ versitygw_group }}
+# Read by systemd (root) AND passed to the container by --env-file; see the
+# template's note on why that forces 0640 root:versitygw.
+EnvironmentFile={{ versitygw_env_file }}
+
+# Global options BEFORE the backend word, backend options after it, and the
+# gateway root LAST -- that ordering is the command format upstream documents,
+# and the posix backend chdir's into the root during startup, which is why every
+# path below is absolute.
+ExecStart=/usr/bin/apptainer run --contain --cleanenv --no-home --home {{ versitygw_home }} \
+    --bind {{ versitygw_beegfs_root }}:{{ versitygw_beegfs_root }} \
+    --bind {{ versitygw_home }}:{{ versitygw_home }} \
+    --env-file {{ versitygw_env_file }} \
+    {{ versitygw_sif }} \
+    --port {{ versitygw_listen_host }}:{{ versitygw_port }} \
+    --admin-port {{ versitygw_listen_host }}:{{ versitygw_admin_port }} \
+    --region {{ versitygw_region }} \
+    --iam-dir {{ versitygw_beegfs_root }}/iam \
+    posix \
+    --dir-perms {{ versitygw_dir_perms }} \
+    --file-perms {{ versitygw_file_perms }} \
+    --versioning-dir {{ versitygw_beegfs_root }}/s3-versions \
+    --sidecar {{ versitygw_beegfs_root }}/meta \
+    --disableotmp \
+    --object-lock-mode flock \
+    {{ versitygw_beegfs_root }}/s3
+
+Restart=on-failure
+RestartSec=5
+# KillMode=mixed, as in the llm-review unit: unprivileged apptainer mounts the
+# SIF with a squashfuse_ll process in THIS cgroup, and under the default
+# control-group mode it is TERMed first, which can yank the image out from
+# under a process that is still finishing an upload.
+KillMode=mixed
+# Room for in-flight multipart parts to land; a SIGKILL mid-rename would leave
+# a named temp file in .sgwtmp rather than a half-written object.
+TimeoutStopSec=45
+
+# Hardening as probed for apptainer's unprivileged user-namespace mode on this
+# head (see roles/llm_review/templates/llm-review.service.j2 for what must NOT
+# be set and why: PrivateDevices hides /dev/fuse, which squashfuse needs).
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+# Safe: BeeGFS is /mnt/beegfs here, not /home, and nothing the gateway reads is
+# under a home directory. Do not move versitygw_beegfs_root under /home without
+# dropping this.
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+
+# Loopback only. nginx is the only public path (roles/nginx/files/conf.d/
+# s3.metabolomics.us.conf), and this filter is what makes "deny by default"
+# true even if a firewall rule is wrong: the S3 port, the admin API and the
+# WebUI are unreachable from any network but this host.
+IPAddressAllow=localhost
+IPAddressDeny=any
+
+ReadWritePaths={{ versitygw_home }} {{ versitygw_beegfs_root }}
+
+[Install]
+WantedBy=multi-user.target

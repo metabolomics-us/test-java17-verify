@@ -1,0 +1,74 @@
+# Ansible managed (artifact_studio role)
+[Unit]
+Description=Artifact Studio (Libre WebUI, Apptainer, unprivileged) on {{ artifact_studio_listen_host }}:{{ artifact_studio_port }}
+Documentation=https://github.com/libre-webui/libre-webui
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ artifact_studio_user }}
+Group={{ artifact_studio_group }}
+EnvironmentFile={{ artifact_studio_env_file }}
+
+# run, not exec: the image's own entrypoint starts backend + frontend.
+# No --containall: the app needs a real HOME and /tmp, and the bind list below
+# is what limits what it can see. Nothing from the host is bound in -- not
+# /home, not /mnt/beegfs, not the Docker socket (see the env file's note on
+# Work). Artifact bytes reach the app through the S3 endpoint, not a mount.
+# --pwd is required, not cosmetic: the image's CMD is `node ./backend/dist/main.js`
+# and systemd starts the unit with cwd=/, so without it node resolves
+# ./backend against / and dies with "Cannot find module '/backend/dist/main.js'".
+# /app is the WORKDIR the image declares, and the path its own runscript assumes.
+# The home bind keeps apptainer from warning about an unhomable HOME.
+ExecStart=/usr/bin/apptainer run --pwd /app \
+    --home {{ artifact_studio_home }} \
+    --bind {{ artifact_studio_home }}:{{ artifact_studio_home }} \
+    --bind {{ artifact_studio_home }}/data:{{ artifact_studio_home }}/data \
+    # The app's startup preflight for an EXISTING SQLite database makes
+    # /app/backend/temp/preflight, and /app lives in the read-only SIF. Without
+    # this bind a restored database cannot start: the preflight dies with
+    # ENOENT on that mkdir (observed during the restore drill, 2026-10-20).
+    --bind {{ artifact_studio_home }}/temp:/app/backend/temp \
+    --env-file {{ artifact_studio_env_file }} \
+    {{ artifact_studio_sif }}
+
+Restart=on-failure
+RestartSec=5
+# KillMode=mixed, as in llm-review: unprivileged apptainer mounts the SIF with a
+# squashfuse_ll process in this cgroup, and killing it first can pull the image
+# out from under a process that is still writing its database.
+KillMode=mixed
+TimeoutStopSec=45
+
+# Hardening as probed for apptainer's unprivileged mode on this head (see
+# roles/llm_review/templates/llm-review.service.j2 for what must NOT be set).
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+
+# NOT set, on purpose: IPAddressDeny=any. The openviking unit can afford it,
+# but this service has to reach the cluster's OpenAI-compatible inference
+# endpoint over the network, exactly like llm-review reaching its judge. The
+# thing that keeps it off the public surface is WEBUI_HOST=127.0.0.1 in the env
+# file plus the nginx vhost; if that ever has to be tightened, allow the
+# inference host by address and re-test model calls before denying the rest.
+ReadWritePaths={{ artifact_studio_home }} {{ artifact_studio_home }}/data
+
+[Install]
+WantedBy=multi-user.target

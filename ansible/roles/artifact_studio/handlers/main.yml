@@ -1,0 +1,12 @@
+---
+- name: Reload systemd daemon (artifact_studio)
+  ansible.builtin.systemd: { daemon_reload: true }
+
+# Only fires when the unit or the env file really changed. KillMode=mixed in the
+# unit lets apptainer's squashfuse exit after the app has closed its database.
+- name: Restart artifact-studio
+  ansible.builtin.systemd:
+    name: "{{ artifact_studio_unit }}"
+    state: restarted
+    daemon_reload: true
+  when: artifact_studio_activate | bool
