@@ -104,3 +104,12 @@ vault_studyinterface_submission_api_token: CHANGE_ME
 # Only when venus_pg_tunnel_enabled: true (roles/venus_pg_tunnel): the PRIVATE
 # ed25519 key for the venus-tunnel account on venus.fiehnlab.ucdavis.edu.
 vault_venus_tunnel_ssh_key: CHANGE_ME
+
+# CI deploy keys: the private halves of the Woodpecker secrets
+# <id>_deploy_ssh_key (events: push) on metabolomics-us/<id>-mcp. Woodpecker
+# cannot read a secret back, so this is the recovery copy; the public halves are
+# <id>_deploy_ci_pubkey in each role's defaults. denoise, flasheic, masswiki and
+# insight have no copy here (their private halves exist only in Woodpecker).
+vault_gcbinbase_deploy_ci_ssh_key: "CHANGE-ME"   # the whole private key file, as a | block
+vault_minix_deploy_ci_ssh_key: "CHANGE-ME"   # the whole private key file, as a | block
+vault_studyinterface_deploy_ci_ssh_key: "CHANGE-ME"   # the whole private key file, as a | block
