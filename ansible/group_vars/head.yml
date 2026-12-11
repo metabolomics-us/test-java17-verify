@@ -80,7 +80,23 @@ woodpecker_log_store: database
 # Per-project Docker budgets; workflow YAML still uses backend: docker.
 woodpecker_project_ci: true
 woodpecker_project_ci_defaults: {cpus: 4, memory_mib: 8192}
-woodpecker_project_ci_resources: {}
+# Per-repository budgets from measured peak RSS x 1.5 (sacct MaxRSS of
+# wpci-whiteale-project jobs joined with the project-dispatch journal,
+# 2026-12-07..11; owner request 2026-12-11, "50% over provision is fine").
+# CPUs must be even. Most repositories peak far below the 4 CPU / 8 GiB default,
+# so smaller allocations let more of them run at once. agar hit the old 8 GiB
+# ceiling in 70 runs, so its real need is unknown: 12 GiB, re-measure.
+# Repositories not listed keep the default.
+woodpecker_project_ci_resources:
+  berlinguyinca/agar: {cpus: 4, memory_mib: 12288}           # peak >= 8.0 GiB (capped), 231 runs
+  berlinguyinca/inferweave-report-bench: {cpus: 2, memory_mib: 3072}  # peak 1.9 GiB, 9 runs
+  InferWeave/inferweave: {cpus: 2, memory_mib: 7168}         # peak 4.6 GiB, 8 runs
+  metabolomics-us/RTQC_v1: {cpus: 4, memory_mib: 8192}       # peak 5.2 GiB, 22 runs
+  metabolomics-us/fiehnlab-slurm-cluster: {cpus: 2, memory_mib: 2048}  # peak 0.4 GiB, 231 runs
+  metabolomics-us/futurama-cluster: {cpus: 2, memory_mib: 4096}  # peak 2.4 GiB, 40 runs
+  metabolomics-us/wcmc-data-portal: {cpus: 2, memory_mib: 7168}  # peak 4.5 GiB, 104 runs
+  metabolomics-us/wcmc-lab-board: {cpus: 2, memory_mib: 2048}    # peak 0.5 GiB, 570 runs
+  metabolomics-us/woodpecker-slurm: {cpus: 2, memory_mib: 4096}  # peak 2.0 GiB, 71 runs
 # Live since 2026-12-08 (hand-edited in /etc/woodpecker/project-ci.json, now recorded here):
 # the role default of 2 concurrent projects queued unrelated repositories behind each other.
 # Jobs go to partition `low`, so Slurm still orders all of them behind other users' work.
