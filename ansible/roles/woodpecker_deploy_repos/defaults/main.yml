@@ -19,6 +19,7 @@ woodpecker_deploy_repos_force_update: false
 #   repo       owner/name (same on Woodpecker and GitHub)
 #   github_id  numeric GitHub repo id (forge_remote_id for activation)
 #   value_var  optional: name of the vault variable holding the private key
+#   events     optional: secret events, default [push]
 #   key_path   the head's generated GitHub deploy key (private half; .pub beside it)
 #   key_title  title for the GitHub deploy key when it has to be registered
 woodpecker_deploy_repos_list:
@@ -40,24 +41,29 @@ woodpecker_deploy_repos_list:
     value_var: vault_minix_deploy_ci_ssh_key
     key_path: "{{ minix_deploy_dir | default('/var/lib/minix-deploy') }}/github_ed25519"
     key_title: whiteale minix-deploy (read-only)
-  # No private half in the vault for the next four: the secret must exist, it is never written.
   - id: flasheic
     repo: metabolomics-us/flasheic
     github_id: 758336304
+    value_var: vault_flasheic_deploy_ci_ssh_key
     key_path: "{{ flasheic_deploy_dir | default('/var/lib/flasheic-deploy') }}/github_ed25519"
     key_title: whiteale flasheic-deploy (read-only)
   - id: masswiki
     repo: metabolomics-us/masswiki-mcp
     github_id: 1380560571
+    value_var: vault_masswiki_deploy_ci_ssh_key
     key_path: "{{ masswiki_deploy_dir | default('/var/lib/masswiki-deploy') }}/github_ed25519"
     key_title: whiteale masswiki-deploy (read-only)
   - id: denoise
     repo: metabolomics-us/impossible-mass-denoise
     github_id: 1384132651
+    value_var: vault_denoise_deploy_ci_ssh_key
     key_path: "{{ denoise_deploy_dir | default('/var/lib/denoise-deploy') }}/github_ed25519"
     key_title: whiteale denoise-deploy (read-only)
   - id: insight
     repo: metabolomics-us/wcmc-data-portal-llm
     github_id: 1465120483
+    value_var: vault_insight_deploy_ci_ssh_key
+    # deploy.yml also runs on a 15-minute cron reconciler, which needs the key.
+    events: [cron, push]
     key_path: "{{ insight_state_dir | default('/var/lib/insight-deploy') }}/github_ed25519"
     key_title: whiteale insight-deploy (read-only)

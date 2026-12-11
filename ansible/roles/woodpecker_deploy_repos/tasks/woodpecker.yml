@@ -74,6 +74,7 @@
         'secret_name': item.item.id ~ '_deploy_ssh_key',
         'secret': (woodpecker_deploy_repos_secrets.results[idx].json | default([])
                    | selectattr('name', 'eq', item.item.id ~ '_deploy_ssh_key') | list | first | default({})),
+        'events': item.item.events | default(['push']),
         'value_var': item.item.value_var | default(''),
         'have_value': (item.item.value_var | default('')) | length > 0
                       and (lookup('vars', item.item.value_var, default='CHANGE-ME')) is not match('CHANGE.ME')
@@ -92,7 +93,7 @@
     body:
       name: "{{ item.secret_name }}"
       value: "{{ lookup('vars', item.value_var) }}"
-      events: [push]
+      events: "{{ item.events }}"
       images: []
       note: Managed by ansible (woodpecker_deploy_repos)
     status_code: [200]
@@ -110,7 +111,7 @@
     body_format: json
     body:
       value: "{{ lookup('vars', item.value_var) }}"
-      events: [push]
+      events: "{{ item.events }}"
       images: []
     status_code: [200]
   no_log: true
@@ -127,7 +128,8 @@
       {{ item.repo }}: repo {{ 'ACTIVE' if item.active else 'NOT ACTIVE (activated above)' }};
       secret {{ item.secret_name }}
       {{ 'exists (events ' ~ (item.secret.events | default([]) | join(','))
-           ~ ('' if item.secret.events | default([]) == ['push'] else ', differs from [push]: left as is') ~ ')'
+           ~ ('' if item.secret.events | default([]) | sort == item.events | sort
+               else ', differs from ' ~ (item.events | join(',')) ~ ': left as is unless force_update') ~ ')'
          if item.secret != {}
          else ('MISSING (created from the vault)' if item.have_value else 'MISSING and no vault value: create it by hand') }}
   loop: "{{ woodpecker_deploy_repos_state }}"

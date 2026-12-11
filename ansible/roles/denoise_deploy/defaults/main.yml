@@ -30,7 +30,7 @@ denoise_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
 # (events: push only) on metabolomics-us/impossible-mass-denoise.
 # Public keys are not secrets; rotating means replacing both halves.
 denoise_deploy_ci_pubkey: >-
-  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA3s9vpKsb+khkcOmqRq4HpejadehnhqONm7GHc/DbjL
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBzQw435Wl+zjxj3ckkfMA6p7lbBC8s1SpbSoFoW6i6w
   woodpecker denoise deploy (push to main only)
 
 # Releases, the live symlink and the shared config sit on BeeGFS so both nodes
