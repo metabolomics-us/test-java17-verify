@@ -47,7 +47,73 @@ build. Invalid or above-ceiling policies fail validation before installation.
 `wpci-project-dispatch.timer` checks pending work every minute. It submits
 `wpci-whiteale-project` jobs into partition `low` (the lowest PriorityTier, so
 CI waits behind other users' jobs; no preemption) and, while it exists, into the
-`woodpecker_project_ci_reservation` reservation (default `whiteale-ci-share`).
+`woodpecker_project_ci_reservation` reservation (default `""`, none, since 2026-12-10).
+At each submission the dispatcher runs `scontrol show reservation <name>`: if
+the reservation exists it passes `--reservation`; if it does not, it logs
+`reservation <name> does not exist; submitting without a reservation` and
+submits without it. If scontrol gives no clear answer, nothing is submitted.
+An empty `woodpecker_project_ci_reservation: ""` disables the reservation.
+
+### Removing the whiteale-ci-share reservation (no nodes reserved for CI)
+
+The reservation was created by hand and is not in this repo. Slurm denies
+`scontrol delete reservation` while any job is associated with it, and ending
+it early (EndTime) kills its running jobs (`ResvOverRun = 0`). So, without
+killing anything:
+
+1. As root on whiteale, open it to everyone and let jobs use it without asking:
+   `scontrol update ReservationName=whiteale-ci-share Users=-nobody` and
+   `scontrol update ReservationName=whiteale-ci-share Flags+=MAGNETIC`
+   (staged as `~/.wpci-resv-open.sh`). From then on it reserves nothing.
+2. Merge and apply `woodpecker_project_ci_reservation: ""` and a
+   woodpecker-slurm pin whose pools carry no `--reservation` (#54 or later).
+3. Delete it once `squeue -R whiteale-ci-share` is empty: as root,
+   `scontrol update ReservationName=whiteale-ci-share Flags-=MAGNETIC`, wait
+   for its jobs to finish, then `scontrol delete reservation=whiteale-ci-share`.
+
+Pending, running and completing allocations and
+running workflows on untracked agents all count against that limit. The role
+default is 1 (the old behaviour); the cluster `head.yml` sets 3, so a repository
+may use at most 3 x its budget at once.
+
+Per repository the dispatcher starts
+`min(pending - idle allocations, max_agents_per_project - occupied)` new
+allocations, oldest pending workflow first. `max_projects` still caps the number
+of distinct repositories that hold allocations at once (a repository that already
+holds one may grow to its own limit), so the worst case is
+`max_projects x max_agents_per_project` allocations.
+
+Configure the cluster Ansible `group_vars/head.yml`:
+
+```yaml
+woodpecker_project_ci: true
+woodpecker_project_ci_defaults: {cpus: 4, memory_mib: 8192}
+woodpecker_project_ci_resources:
+  metabolomics-us/RTQC_v1:
+    cpus: 8
+    memory_mib: 16384
+    max_agents_per_project: 2   # optional per-repository override
+woodpecker_project_ci_max_agents_per_project: 3   # global value
+```
+
+The override above is an example, not the installed default. Omitted projects
+receive 4 logical CPUs and 8192 MiB. CPU counts must be positive and even on
+this SMT/core-scheduled pool. Current operator ceilings are 24 logical CPUs
+and 55296 MiB per project; at most two projects (`woodpecker_project_ci_max_projects`) are allocated concurrently.
+These ceilings are configurable in the role defaults. Compute nodes are
+scheduled normally by Slurm; the controller runs no CI jobs and the earlier
+50% head-resource policy is not consumed by this pool.
+
+Keep `labels: {backend: docker}` in workflow YAML. The server supplies the
+repository identity; project agents require that exact repository label.
+No resource labels are necessary in individual steps or workflows.
+Changing Ansible policy affects future allocations, not an already running
+build. Invalid or above-ceiling policies fail validation before installation.
+
+`wpci-project-dispatch.timer` checks pending work every minute. It submits
+`wpci-whiteale-project` jobs into partition `low` (the lowest PriorityTier, so
+CI waits behind other users' jobs; no preemption) and, while it exists, into the
+`woodpecker_project_ci_reservation` reservation (default `""`, none, since 2026-12-10).
 At each submission the dispatcher runs `scontrol show reservation <name>`: if
 the reservation exists it passes `--reservation`; if it does not, it logs
 `reservation <name> does not exist; submitting without a reservation` and
