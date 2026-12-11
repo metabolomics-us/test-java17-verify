@@ -124,12 +124,32 @@
   register: dash_dl
   failed_when: false
 
+# Only repoint at provisioned datasource if the file was actually fetched or still contains placeholder.
+# This prevents the replace task from always reporting changed on a host with no drift.
+- name: Check if dashboards need datasource repoint
+  ansible.builtin.stat:
+    path: "/var/lib/grafana/dashboards/Infrastructure/grafana-{{ item }}.json"
+  register: dash_stat
+  loop: [1860, 4323]
+  failed_when: false
+
+- name: Check if placeholder exists in fetched dashboard
+  ansible.builtin.slurp:
+    path: "/var/lib/grafana/dashboards/Infrastructure/grafana-{{ item }}.json"
+  loop: [1860, 4323]
+  register: dash_content
+  when: dash_stat.results[index].stat.exists | default(false)
+  failed_when: false
+
 - name: Point fetched dashboards at the provisioned datasource
   ansible.builtin.replace:
     path: "/var/lib/grafana/dashboards/Infrastructure/grafana-{{ item }}.json"
     regexp: '\$\{DS_PROMETHEUS\}'
     replace: 'prometheus'
   loop: [1860, 4323]
+  when:
+    - dash_stat.results[loop.index0].stat.exists | default(false)
+    - dash_content.results[loop.index0].content | default('') | b64decode | search('\$\{DS_PROMETHEUS\}')
   failed_when: false
   notify: Restart grafana
 
