@@ -111,6 +111,20 @@
 # the cron below then fails once a minute into a log nobody reads. Fail loudly
 # instead, the same way the dispatcher asserts the clone still has the paths it
 # points cron at.
+# The runner the failover pool executes, at the pinned commit. Without this the
+# pin (woodpecker_slurm_version) only took effect where the whiteale dispatcher
+# runs, which the head does not. The read-only deploy key is registered on
+# GitHub (dispatcher.yml documents how; a rebuilt head prints the command).
+- name: woodpecker-slurm at the pinned commit (failover)
+  become: true
+  become_user: "{{ woodpecker_ci_user }}"
+  ansible.builtin.git:
+    repo: git@github.com:metabolomics-us/woodpecker-slurm.git
+    dest: "{{ woodpecker_runner_dir }}"
+    version: "{{ woodpecker_slurm_version }}"
+    key_file: "/home/{{ woodpecker_ci_user }}/.ssh/woodpecker-slurm_deploy"
+    accept_newhostkey: true
+
 - name: The failover env file exists in the clone
   ansible.builtin.stat:
     path: "{{ woodpecker_runner_dir }}/clusters/whiteale-hive-failover.env"
@@ -125,6 +139,50 @@
       not exist. That file was hand-authored on the head during the 2026-12-07
       hive outage and is not managed here. Commit it into woodpecker-slurm and
       bump woodpecker_slurm_version, or set woodpecker_hive_failover to false.
+
+# The failover agents read agent.env (agent secret, forge tokens) from their
+# own secrets directory (WPCI_SECRETS_DIR in the env file). It was written by
+# hand; render it from the vault so a rebuilt head gets it back.
+- name: Read the failover env file
+  ansible.builtin.slurp:
+    src: "{{ woodpecker_runner_dir }}/clusters/whiteale-hive-failover.env"
+  register: woodpecker_failover_env_content
+
+- name: The role writes the secrets where the failover pool reads them
+  ansible.builtin.assert:
+    that:
+      - ('WPCI_SECRETS_DIR=' ~ woodpecker_hive_failover_secrets_dir) in
+        (woodpecker_failover_env_content.content | b64decode).splitlines()
+    fail_msg: >-
+      WPCI_SECRETS_DIR in clusters/whiteale-hive-failover.env is not
+      {{ woodpecker_hive_failover_secrets_dir }}; set
+      woodpecker_hive_failover_secrets_dir to match.
+
+- name: Refuse empty failover agent credentials
+  ansible.builtin.assert:
+    that:
+      - woodpecker_agent_secret | length >= 32
+      - woodpecker_forge_tokens | length > 0
+      - woodpecker_forge_tokens.values() | select('match', '^(|dummy|CHANGE.ME)$') | list | length == 0
+    quiet: true
+  no_log: true
+
+- name: Failover secrets directory
+  ansible.builtin.file:
+    path: "{{ woodpecker_hive_failover_secrets_dir }}"
+    state: directory
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    mode: "0700"
+
+- name: Failover agent environment (agent secret, forge tokens)
+  ansible.builtin.template:
+    src: agent.env.j2
+    dest: "{{ woodpecker_hive_failover_secrets_dir }}/agent.env"
+    owner: "{{ woodpecker_ci_user }}"
+    group: "{{ woodpecker_ci_user }}"
+    mode: "0600"
+  no_log: true
 
 - name: Dispatch the hive failover pool every minute
   ansible.builtin.cron:

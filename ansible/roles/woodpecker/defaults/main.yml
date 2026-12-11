@@ -147,6 +147,10 @@ woodpecker_state_dir: /opt/woodpecker-ci/state
 # this role is written to prevent, reintroduced by the wrong path.
 woodpecker_runner_dir: /mnt/beegfs/home/wohlgemuth/woodpecker/runner
 
+# Where the hive failover pool's agents read agent.env and m2-settings.xml
+# (WPCI_SECRETS_DIR in clusters/whiteale-hive-failover.env; asserted).
+woodpecker_hive_failover_secrets_dir: /mnt/beegfs/home/wohlgemuth/.woodpecker-ci/whiteale-failover-secrets
+
 # Same tree as the runner, one level up. Dispatch logs go here, alongside the
 # whiteale dispatcher's own dispatch.log, so both pools' history is in one place.
 woodpecker_logs_dir: /mnt/beegfs/home/wohlgemuth/woodpecker/logs
