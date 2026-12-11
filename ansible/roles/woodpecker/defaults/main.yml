@@ -178,7 +178,7 @@ woodpecker_agent_version: "3.20.1"
 # repo's clusters/whiteale.env, so a floating ref would let a fleet-sizing
 # change reach production with no diff here. Bump it deliberately, and say
 # in the commit what changed upstream.
-woodpecker_slurm_version: 80b733af4a7697a733717b45d73411df78f58e36
+woodpecker_slurm_version: 090f75993eafe926b363af031ac863a05ac02393
 woodpecker_ci_partition: compute
 # API token the dispatcher reads the queue with. Vault or -e; the agents
 # deliberately never receive it, only the shared agent secret.
