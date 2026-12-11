@@ -126,7 +126,9 @@
     msg: >-
       {{ item.repo }}: repo {{ 'ACTIVE' if item.active else 'NOT ACTIVE (activated above)' }};
       secret {{ item.secret_name }}
-      {{ 'exists (events ' ~ (item.secret.events | default([]) | join(',')) ~ ('' if item.secret.events | default([]) == ['push'] else ', differs from [push]: left as is') ~ ')' if item.secret != {}
+      {{ 'exists (events ' ~ (item.secret.events | default([]) | join(','))
+           ~ ('' if item.secret.events | default([]) == ['push'] else ', differs from [push]: left as is') ~ ')'
+         if item.secret != {}
          else ('MISSING (created from the vault)' if item.have_value else 'MISSING and no vault value: create it by hand') }}
   loop: "{{ woodpecker_deploy_repos_state }}"
   loop_control: { label: "{{ item.repo }}" }
