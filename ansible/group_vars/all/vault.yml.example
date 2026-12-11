@@ -113,3 +113,7 @@ vault_venus_tunnel_ssh_key: CHANGE_ME
 vault_gcbinbase_deploy_ci_ssh_key: "CHANGE-ME"   # the whole private key file, as a | block
 vault_minix_deploy_ci_ssh_key: "CHANGE-ME"   # the whole private key file, as a | block
 vault_studyinterface_deploy_ci_ssh_key: "CHANGE-ME"   # the whole private key file, as a | block
+
+# Woodpecker admin API token for roles/woodpecker_deploy_repos (repo activation and the
+# <id>_deploy_ssh_key secrets, API on the head only). Never overwrite secrets without the force flag.
+vault_woodpecker_admin_api_token: "CHANGE-ME"
