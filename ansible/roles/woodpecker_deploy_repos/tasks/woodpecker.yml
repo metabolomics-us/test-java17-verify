@@ -1,0 +1,141 @@
+---
+# Runs on the head. GETs run in check mode too (check_mode: false); every
+# POST/PATCH is skipped in check mode (so it shows as "would change").
+- name: Admin API token is available
+  ansible.builtin.assert:
+    that: woodpecker_deploy_repos_token | length > 0
+    fail_msg: vault_woodpecker_admin_api_token is not set in the vault
+  no_log: true
+
+- name: Look up each repo in Woodpecker
+  ansible.builtin.uri:
+    url: "{{ woodpecker_deploy_repos_api }}/repos/lookup/{{ item.repo }}"
+    headers:
+      Authorization: "Bearer {{ woodpecker_deploy_repos_token }}"
+    status_code: [200, 404]
+    return_content: true
+  register: woodpecker_deploy_repos_lookup
+  check_mode: false
+  changed_when: false
+  no_log: true
+  loop: "{{ woodpecker_deploy_repos_list }}"
+  loop_control: { label: "{{ item.repo }}" }
+
+- name: Activate repos that are not active
+  ansible.builtin.uri:
+    url: "{{ woodpecker_deploy_repos_api }}/repos?forge_remote_id={{ item.item.github_id }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ woodpecker_deploy_repos_token }}"
+    status_code: [200]
+  no_log: true
+  when: item.status == 404 or not (item.json.active | default(false))
+  loop: "{{ woodpecker_deploy_repos_lookup.results }}"
+  loop_control: { label: "{{ item.item.repo }}" }
+
+# Re-read: an activation changes the repo (and gives a new one an id).
+- name: Re-read repos
+  ansible.builtin.uri:
+    url: "{{ woodpecker_deploy_repos_api }}/repos/lookup/{{ item.repo }}"
+    headers:
+      Authorization: "Bearer {{ woodpecker_deploy_repos_token }}"
+    status_code: [200, 404]
+    return_content: true
+  register: woodpecker_deploy_repos_repos
+  check_mode: false
+  changed_when: false
+  no_log: true
+  loop: "{{ woodpecker_deploy_repos_list }}"
+  loop_control: { label: "{{ item.repo }}" }
+
+- name: List each repo's secrets (Woodpecker never returns the values)
+  ansible.builtin.uri:
+    url: "{{ woodpecker_deploy_repos_api }}/repos/{{ item.json.id }}/secrets?perPage=100"
+    headers:
+      Authorization: "Bearer {{ woodpecker_deploy_repos_token }}"
+    status_code: [200]
+    return_content: true
+  register: woodpecker_deploy_repos_secrets
+  check_mode: false
+  changed_when: false
+  no_log: true
+  when: item.status == 200
+  loop: "{{ woodpecker_deploy_repos_repos.results }}"
+  loop_control: { label: "{{ item.item.repo }}" }
+
+- name: Build the per-repo state
+  ansible.builtin.set_fact:
+    woodpecker_deploy_repos_state: >-
+      {{ woodpecker_deploy_repos_state | default([]) + [{
+        'id': item.item.id,
+        'repo': item.item.repo,
+        'wp_id': (item.json.id | default(0)) if item.status == 200 else 0,
+        'active': item.status == 200 and (item.json.active | default(false)),
+        'secret_name': item.item.id ~ '_deploy_ssh_key',
+        'secret': (woodpecker_deploy_repos_secrets.results[idx].json | default([])
+                   | selectattr('name', 'eq', item.item.id ~ '_deploy_ssh_key') | list | first | default({})),
+        'value_var': item.item.value_var | default(''),
+        'have_value': (item.item.value_var | default('')) | length > 0
+                      and (lookup('vars', item.item.value_var, default='CHANGE-ME')) is not match('CHANGE.ME')
+      }] }}
+  loop: "{{ woodpecker_deploy_repos_repos.results }}"
+  loop_control: { label: "{{ item.item.repo }}", index_var: idx }
+  no_log: true
+
+- name: Create missing secrets that have a vault value
+  ansible.builtin.uri:
+    url: "{{ woodpecker_deploy_repos_api }}/repos/{{ item.wp_id }}/secrets"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ woodpecker_deploy_repos_token }}"
+    body_format: json
+    body:
+      name: "{{ item.secret_name }}"
+      value: "{{ lookup('vars', item.value_var) }}"
+      events: [push]
+      images: []
+      note: Managed by ansible (woodpecker_deploy_repos)
+    status_code: [200]
+  no_log: true
+  when: item.wp_id | int > 0 and item.secret == {} and item.have_value
+  loop: "{{ woodpecker_deploy_repos_state }}"
+  loop_control: { label: "{{ item.repo }}" }
+
+- name: Overwrite secret values from the vault (only with woodpecker_deploy_repos_force_update)
+  ansible.builtin.uri:
+    url: "{{ woodpecker_deploy_repos_api }}/repos/{{ item.wp_id }}/secrets/{{ item.secret_name }}"
+    method: PATCH
+    headers:
+      Authorization: "Bearer {{ woodpecker_deploy_repos_token }}"
+    body_format: json
+    body:
+      value: "{{ lookup('vars', item.value_var) }}"
+      events: [push]
+      images: []
+    status_code: [200]
+  no_log: true
+  when:
+    - woodpecker_deploy_repos_force_update | bool
+    - item.secret != {}
+    - item.have_value
+  loop: "{{ woodpecker_deploy_repos_state }}"
+  loop_control: { label: "{{ item.repo }}" }
+
+- name: Report Woodpecker state
+  ansible.builtin.debug:
+    msg: >-
+      {{ item.repo }}: repo {{ 'ACTIVE' if item.active else 'NOT ACTIVE (activated above)' }};
+      secret {{ item.secret_name }}
+      {{ 'exists (events ' ~ (item.secret.events | default([]) | join(',')) ~ ('' if item.secret.events | default([]) == ['push'] else ', differs from [push]: left as is') ~ ')' if item.secret != {}
+         else ('MISSING (created from the vault)' if item.have_value else 'MISSING and no vault value: create it by hand') }}
+  loop: "{{ woodpecker_deploy_repos_state }}"
+  loop_control: { label: "{{ item.repo }}" }
+
+- name: Fail when a secret is missing and cannot be created
+  ansible.builtin.fail:
+    msg: "Woodpecker secret(s) missing with no vault value: {{ missing | join(', ') }}"
+  vars:
+    missing: >-
+      {{ woodpecker_deploy_repos_state
+         | selectattr('secret', 'eq', {}) | rejectattr('have_value') | map(attribute='secret_name') | list }}
+  when: missing | length > 0
