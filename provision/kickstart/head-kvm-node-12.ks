@@ -133,6 +133,8 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password
 MaxAuthTries 4
+# Lab sources (ansible group_vars ssh_trusted_sources) are exempt from sshd's per-source penalties.
+PerSourcePenaltyExemptList 192.168.5.0/24,128.120.136.17/32,128.120.143.36/32
 # From the .5 cluster fabric: allow password auth for non-root; root stays key-only.
 Match Address 192.168.5.0/24
     PasswordAuthentication yes

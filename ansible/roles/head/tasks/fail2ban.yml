@@ -28,6 +28,8 @@
       [sshd]
       enabled  = true
       backend  = systemd
+      # Never ban the lab's own sources (group_vars ssh_trusted_sources).
+      ignoreip = 127.0.0.1/8 ::1 {{ ssh_trusted_sources | join(' ') }}
       maxretry = 4
       findtime = 10m
       bantime  = 1h

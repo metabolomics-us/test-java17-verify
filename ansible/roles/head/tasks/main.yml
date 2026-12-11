@@ -24,6 +24,7 @@
   ansible.builtin.import_tasks: containers.yml
 - name: Fail2ban
   ansible.builtin.import_tasks: fail2ban.yml
+  tags: [fail2ban]
 - name: Github
   ansible.builtin.import_tasks: github.yml
 - name: Dev-tools

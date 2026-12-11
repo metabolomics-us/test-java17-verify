@@ -82,6 +82,23 @@
 # password auth for non-root accounts (operator convenience on the trusted net); root is key-only
 # everywhere (rootpw is locked anyway). Kept identical to the kickstart %post so first-boot ==
 # converged. The kickstart writes this same file so the head is hardened before Ansible ever runs.
+# PerSourcePenaltyExemptList exists only from OpenSSH 9.8 (when PerSourcePenalties arrived); an older
+# sshd rejects it and the drop-in's `sshd -t` validate would fail, so emit it only where supported.
+- name: Read the sshd version (for version-gated directives)
+  ansible.builtin.shell: "/usr/sbin/sshd -V 2>&1 | head -1"
+  register: sshd_version_out
+  changed_when: false
+  check_mode: false
+  tags: [sshd]
+
+- name: Version-gated PerSourcePenaltyExemptList line
+  ansible.builtin.set_fact:
+    sshd_penalty_exempt_line: >-
+      {{ ('PerSourcePenaltyExemptList ' ~ (ssh_trusted_sources | join(',')))
+         if ((sshd_version_out.stdout | regex_search('(?<=^OpenSSH_)[0-9]+[.][0-9]+') | default('0', true))
+             is version('9.8', '>=')) else '' }}
+  tags: [sshd]
+
 - name: "SSH hardening drop-in (zone-based: key-only outside, password for non-root on the fabric)"
   ansible.builtin.copy:
     dest: /etc/ssh/sshd_config.d/99-hardening.conf
@@ -94,11 +111,15 @@
       KbdInteractiveAuthentication no
       PermitRootLogin prohibit-password
       MaxAuthTries 4
+      # Lab sources (group_vars ssh_trusted_sources) are exempt from sshd's per-source penalties
+      # (OpenSSH >= 9.8 only; empty on older sshd).
+      {{ sshd_penalty_exempt_line }}
       # From the .5 cluster fabric: allow password auth for non-root; root stays key-only.
       Match Address {{ cluster_fabric_cidr }}
           PasswordAuthentication yes
           PermitRootLogin prohibit-password
   notify: Reload sshd
+  tags: [sshd]
 
 # ---- node_exporter (Prometheus node metrics) — upstream static binary (no rpm in repos) ----
 # Runs as its own unprivileged user. Tagged so it can be converged on its own

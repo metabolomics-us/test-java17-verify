@@ -31,6 +31,12 @@ head_disabled_nics: [eno1, eno2]
 cluster_gateway: "192.168.5.1"     # next-hop on the .5 fabric (compute/storage egress)
 cluster_dns: ["192.168.5.1"]       # cluster-side resolver; resolves openhpc/beegfs/amazonaws
 cluster_fabric_cidr: "192.168.5.0/24"  # the trusted .5 fabric (SSH password allowed for non-root here)
+# Lab sources the head must never throttle or ban: the .5 fabric, bigmac/fry's NAT egress
+# (128.120.136.17) and the compute nodes' campus egress (128.120.143.36). CI on bigmac opens bursts
+# of short SSH sessions to the head (lowcarbconsultant's per-run API stack); a few failed key offers
+# made sshd's PerSourcePenalties drop bigmac for ~20 s on 2026-12-11, and fail2ban (4 fails/10 min)
+# could ban it for an hour. Exempt only from penalties/bans: key-only auth and MaxAuthTries still apply.
+ssh_trusted_sources: ["192.168.5.0/24", "128.120.136.17/32", "128.120.143.36/32"]
 # Head campus uplink (the head's own default route + DNS), confirmed 2026-06-09:
 head_public_ip: "128.120.143.172"        # on head_campus_nic (ens1f0)
 head_public_prefix: 24
