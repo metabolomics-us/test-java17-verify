@@ -460,3 +460,112 @@ class ReservationOptionalTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SizedWorkflowTests(unittest.TestCase):
+    """Docker workflows that declare cpus/mem labels (e.g. mona: cpus=8, mem=16G) get an
+    allocation of exactly that size whose agent advertises !cpus=/!mem=. Before this they
+    were silently skipped and waited forever."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dispatch = load('wpci-project-dispatch')
+        cls.agent = load('wpci-docker-agent')
+
+    def policy(self, agents=3, max_projects=10):
+        return self.dispatch.parse_policy({'defaults': {'cpus': 4, 'memory_mib': 8192},
+                                           'maximum': {'cpus': 24, 'memory_mib': 55296},
+                                           'projects': {}, 'max_projects': max_projects,
+                                           'max_agents_per_project': agents})
+
+    def task(self, repo, created=100, **labels):
+        base = {'repo': repo, 'backend': 'docker'}
+        base.update(labels)
+        return {'labels': base, 'created': created}
+
+    def queue(self, pending, running=()):
+        return {'pending': [dict(t, created=100 + i) for i, t in enumerate(pending)], 'running': list(running)}
+
+    def test_mona_manual_pipeline_is_dispatched_with_its_own_size(self):
+        task = self.task('metabolomics-us/mona', cpus='8', mem='16G')
+        task['labels'].update({'org-id': '3', 'woodpecker-ci.org/event': 'manual'})
+        plan = self.dispatch.plan_projects(self.policy(), self.queue([task]), {})
+        self.assertEqual(len(plan), 1)
+        project, budget = plan[0]
+        self.assertEqual(project, 'metabolomics-us/mona')
+        self.assertEqual((budget.cpus, budget.memory_mib, budget.size), (8, 16384, '8/16G'))
+
+    def test_incomplete_or_non_canonical_sizes_are_not_dispatched(self):
+        for labels in ({'cpus': '8'}, {'mem': '16G'}, {'cpus': '8.0', 'mem': '16G'},
+                       {'cpus': '8', 'mem': '16GB'}, {'cpus': '8', 'mem': '16384M'}, {'cpus': '0', 'mem': '1G'}):
+            with self.subTest(labels=labels):
+                self.assertEqual(self.dispatch.pending_projects(self.queue([self.task('o/r', **labels)])), [])
+
+    def test_odd_cpu_request_allocates_whole_cores_but_keeps_label(self):
+        budget = self.dispatch.sized_budget('3/5G')
+        self.assertEqual((budget.cpus, budget.memory_mib, budget.label_cpus), (4, 5120, '3'))
+
+    def test_size_over_operator_maximum_is_skipped_not_fatal(self):
+        pending = [self.task('o/big', cpus='32', mem='16G'), self.task('o/ok')]
+        self.assertEqual([p for p, _ in self.dispatch.plan_projects(self.policy(), self.queue(pending), {})], ['o/ok'])
+
+    def test_unsized_idle_allocation_does_not_cover_a_sized_workflow(self):
+        jobs = self.dispatch.parse_jobs('1|PENDING|wpci-project:o/r\n')
+        plan = self.dispatch.plan_projects(self.policy(), self.queue([self.task('o/r', cpus='8', mem='16G')]), jobs)
+        self.assertEqual([b.size for _, b in plan], ['8/16G'])
+
+    def test_sized_idle_allocation_covers_same_size_only(self):
+        jobs = self.dispatch.parse_jobs('1|PENDING|wpci-project:o/r@8/16G\n')
+        self.assertEqual(jobs, {'o/r': ['1@8/16G']})
+        same = self.queue([self.task('o/r', cpus='8', mem='16G')])
+        self.assertEqual(self.dispatch.plan_projects(self.policy(), same, jobs), [])
+        other = self.queue([self.task('o/r', cpus='4', mem='16G'), self.task('o/r')])
+        self.assertEqual([getattr(b, 'size', '') for _, b in self.dispatch.plan_projects(self.policy(), other, jobs)],
+                         ['4/16G', ''])
+
+    def test_agent_cap_counts_all_sizes_of_a_project(self):
+        jobs = self.dispatch.parse_jobs('1|RUNNING|wpci-project:o/r@8/16G\n2|RUNNING|wpci-project:o/r\n')
+        running = [self.task('o/r', cpus='8', mem='16G'), self.task('o/r')]
+        pending = [self.task('o/r', cpus='8', mem='16G'), self.task('o/r'), self.task('o/r', cpus='2', mem='4G')]
+        plan = self.dispatch.plan_projects(self.policy(agents=3), self.queue(pending, running), jobs)
+        self.assertEqual(len(plan), 1)
+
+    def test_sized_allocation_occupies_a_project_slot(self):
+        jobs = self.dispatch.parse_jobs('1|RUNNING|wpci-project:o/a@8/16G\n')
+        plan = self.dispatch.plan_projects(self.policy(max_projects=1), self.queue([self.task('o/b')]), jobs)
+        self.assertEqual(plan, [])
+
+    def test_bad_sized_comment_is_rejected(self):
+        for comment in ('wpci-project:o/r@8', 'wpci-project:o/r@8/16GB', 'wpci-project:o/r@x/1G'):
+            with self.subTest(comment=comment), self.assertRaises(ValueError):
+                self.dispatch.parse_jobs('1|RUNNING|' + comment + '\n')
+
+    def test_submission_passes_size_to_launcher_and_comment(self):
+        config = {'job_name': 'wpci-whiteale-project', 'partition': 'low', 'reservation': '',
+                  'walltime': '04:00:00', 'state_dir': '/s', 'log_dir': '/l',
+                  'cluster_file': '/c.env', 'launcher': '/agent', 'constraint': 'docker'}
+        command = self.dispatch.submission('metabolomics-us/mona', self.dispatch.sized_budget('8/16G'), Path('/p'), config)
+        self.assertIn('--cpus-per-task=8', command)
+        self.assertIn('--mem=16384M', command)
+        self.assertIn('--comment=wpci-project:metabolomics-us/mona@8/16G', command)
+        export = [a for a in command if a.startswith('--export=')][0]
+        self.assertTrue(export.endswith(',WPCI_SIZE_CPUS=8,WPCI_SIZE_MEM=16G'))
+        # The comment the dispatcher writes is one parse_jobs reads back.
+        jobs = self.dispatch.parse_jobs('5|RUNNING|' + command[command.index('--comment=wpci-project:metabolomics-us/mona@8/16G')][len('--comment='):] + '\n')
+        self.assertEqual(jobs, {'metabolomics-us/mona': ['5@8/16G']})
+        unsized = self.dispatch.submission('o/r', self.dispatch.Resources(4, 8192), Path('/p'), config)
+        self.assertIn('--comment=wpci-project:o/r', unsized)
+        self.assertNotIn('WPCI_SIZE', ' '.join(unsized))
+
+    def test_launcher_advertises_required_size_labels(self):
+        secrets = {'WOODPECKER_SERVER': 's', 'WOODPECKER_AGENT_SECRET': 'x'}
+        env = self.agent.agent_environment({'PATH': '/bin', 'WPCI_SIZE_CPUS': '8', 'WPCI_SIZE_MEM': '16G'},
+                                           secrets, 'n', Path('/run/d.sock'), project='metabolomics-us/mona')
+        self.assertEqual(env['WOODPECKER_AGENT_LABELS'],
+                         'platform=linux/amd64,cluster=hive,!backend=docker,!repo=metabolomics-us/mona,!cpus=8,!mem=16G')
+        self.assertNotIn('WPCI_SIZE_CPUS', env)
+        plain = self.agent.agent_environment({'PATH': '/bin'}, secrets, 'n', Path('/run/d.sock'), project='o/r')
+        self.assertNotIn('cpus', plain['WOODPECKER_AGENT_LABELS'])
+        for bad in ({'WPCI_SIZE_CPUS': '8'}, {'WPCI_SIZE_CPUS': '8', 'WPCI_SIZE_MEM': '16G,x=y'}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.agent.agent_environment(dict(bad, PATH='/bin'), secrets, 'n', Path('/run/d.sock'), project='o/r')

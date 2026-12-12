@@ -93,6 +93,13 @@ def agent_environment(base, secrets, name, socket, project=None):
             raise ValueError('invalid project filter')
         env['WOODPECKER_AGENT_LABELS'] += ',!repo=' + project
         env['WOODPECKER_AGENT_SINGLE_WORKFLOW'] = 'true'
+    # A sized allocation (the workflow's cpus/mem labels) takes only workflows of
+    # exactly that size: `!` makes each label a requirement on the task.
+    cpus, mem = base.get('WPCI_SIZE_CPUS', ''), base.get('WPCI_SIZE_MEM', '')
+    if cpus or mem:
+        if not re.fullmatch(r'[1-9][0-9]{0,3}', cpus) or not re.fullmatch(r'[1-9][0-9]{0,4}G', mem):
+            raise ValueError('WPCI_SIZE_CPUS/WPCI_SIZE_MEM must be <int> and <int>G')
+        env['WOODPECKER_AGENT_LABELS'] += ',!cpus=' + cpus + ',!mem=' + mem
     return env
 
 

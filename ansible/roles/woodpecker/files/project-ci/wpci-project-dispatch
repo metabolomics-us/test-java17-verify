@@ -30,6 +30,27 @@ class Resources(NamedTuple):
     memory_mib: int
 
 
+class SizedResources(NamedTuple):
+    """A workflow's own `cpus`/`mem` labels. The agent must advertise exactly these
+    strings as `!cpus=`/`!mem=`: Woodpecker offers a task only to an agent that has
+    every task label with the same value, and `!` makes the agent take only tasks
+    of exactly this size (the convention of woodpecker-slurm's sized pools)."""
+    cpus: int
+    memory_mib: int
+    label_cpus: str
+    label_mem: str
+
+    @property
+    def size(self) -> str:
+        return self.label_cpus + '/' + self.label_mem
+
+
+# Canonical forms only: matching is exact string equality, so a normalised value
+# would start an agent the server never offers the task (same as woodpecker-slurm).
+SIZE_CPUS = re.compile(r'[1-9][0-9]{0,3}')
+SIZE_MEM = re.compile(r'([1-9][0-9]{0,4})G')
+
+
 class Policy(NamedTuple):
     defaults: Resources
     maximum: Resources
@@ -121,29 +142,65 @@ def queue_tasks(queue: object, state: str) -> list:
     return tasks
 
 
+def task_size(labels: dict) -> str:
+    """'' for an unsized workflow, 'CPUS/MEM' (the label strings) for a sized one,
+    None when the size labels are incomplete or not canonical (never dispatched)."""
+    cpus, mem = labels.get('cpus', ''), labels.get('mem', '')
+    if not cpus and not mem:
+        return ''
+    if not SIZE_CPUS.fullmatch(cpus) or not SIZE_MEM.fullmatch(mem):
+        return None
+    return cpus + '/' + mem
+
+
+def sized_budget(size: str) -> SizedResources:
+    cpus, mem = size.split('/')
+    # Slurm hands out whole cores (two hyperthreads); an odd request would get a
+    # wider cpuset than SLURM_CPUS_PER_TASK and fail the launcher's cgroup check.
+    count = int(cpus) + int(cpus) % 2
+    return SizedResources(count, int(SIZE_MEM.fullmatch(mem).group(1)) * 1024, cpus, mem)
+
+
 def docker_project(task: dict) -> str:
     labels = task['labels']
     if labels.get('backend') != 'docker':
         return ''
     # Never allocate for constraints this launcher cannot satisfy. Organization
     # routing labels are enforced by Woodpecker and not reported as capabilities.
-    supported = {'repo', 'backend', 'cluster', 'platform', 'org-id'}
+    supported = {'repo', 'backend', 'cluster', 'platform', 'org-id', 'cpus', 'mem'}
     if any(value and key not in supported and not key.startswith('woodpecker-ci.org/')
            for key, value in labels.items()):
         return ''
     if labels.get('cluster', '') not in ('', 'hive') or labels.get('platform', '') not in ('', 'linux/amd64'):
         return ''
+    if task_size(labels) is None:
+        return ''
     return repository(labels.get('repo', ''))
+
+
+def docker_key(task: dict) -> Tuple[str, str]:
+    """(lower-case project, size) for a dispatchable Docker task, else ('', '')."""
+    project = docker_project(task)
+    return (project.lower(), task_size(task['labels'])) if project else ('', '')
 
 
 def pending_workflows(queue: object) -> List[str]:
     """One entry per pending Docker workflow, oldest first (repeats are kept)."""
+    return [project for project, _ in pending_sized_workflows(queue)]
+
+
+def pending_sized_workflows(queue: object) -> List[Tuple[str, str]]:
+    """(project, size) per pending Docker workflow, oldest first; size '' = unsized."""
     tasks = queue_tasks(queue, 'pending')
     queue_tasks(queue, 'running')
     if queue.get('paused', False):
         return []
-    return [project for project in (docker_project(task) for task in
-            sorted(tasks, key=lambda item: item.get('created', 0))) if project]
+    result = []
+    for task in sorted(tasks, key=lambda item: item.get('created', 0)):
+        project = docker_project(task)
+        if project:
+            result.append((project, task_size(task['labels'])))
+    return result
 
 
 def pending_projects(queue: object) -> List[str]:
@@ -157,7 +214,8 @@ def pending_projects(queue: object) -> List[str]:
 
 
 def parse_jobs(output: str) -> Dict[str, List[str]]:
-    """Live allocation job ids per (lower-case) project; several are allowed."""
+    """Live allocation job ids per (lower-case) project; several are allowed.
+    A sized allocation (comment wpci-project:org/repo@CPUS/MEM) is listed as 'JOB@CPUS/MEM'."""
     jobs: Dict[str, List[str]] = {}
     for line in output.splitlines():
         fields = line.split('|')
@@ -170,7 +228,12 @@ def parse_jobs(output: str) -> Dict[str, List[str]]:
             raise LegacyAllocation('legacy Docker allocation is still live')
         if not comment.startswith('wpci-project:'):
             raise ValueError('legacy or unknown Docker allocation remains; drain it before project dispatch')
-        project = repository(comment.removeprefix('wpci-project:')).lower()
+        project, _, size = comment.removeprefix('wpci-project:').partition('@')
+        project = repository(project).lower()
+        if size:
+            if task_size({'cpus': size.partition('/')[0], 'mem': size.partition('/')[2]}) != size:
+                raise ValueError('invalid sized allocation comment')
+            job += '@' + size
         jobs.setdefault(project, []).append(job)
     return jobs
 
@@ -191,29 +254,40 @@ def plan_projects(policy: Policy, queue: object, jobs: Dict[str, List[str]], *, 
     not applied: main() walks that list through a ProjectGate (project_gate()),
     so a refused submission frees its project slot for the next project.
     """
-    pending = pending_workflows(queue)
-    running = collections.Counter(docker_project(task).lower() for task in queue_tasks(queue, 'running')
-                                  if docker_project(task))
-    allocated = {project: len(ids) for project, ids in jobs.items()}
-    wanted = collections.Counter(project.lower() for project in pending)
-    room = {}
-    occupied_projects = set()
+    # Sized and unsized agents never take each other's workflows (the agent's
+    # `!cpus=`/`!mem=` labels), so idleness and need are counted per (project,
+    # size); max_agents_per_project still bounds all sizes of a project together.
+    pending = pending_sized_workflows(queue)
+    running = collections.Counter(key for key in (docker_key(task) for task in queue_tasks(queue, 'running'))
+                                  if key[0])
+    allocated = collections.Counter()
+    for project, ids in jobs.items():
+        for job in ids:
+            allocated[(project, job.partition('@')[2])] += 1
+    wanted = collections.Counter((project.lower(), size) for project, size in pending)
+    need, busy = {}, collections.Counter()
     for key in set(allocated) | set(running) | set(wanted):
-        busy = max(allocated.get(key, 0), running.get(key, 0))
-        idle = max(0, allocated.get(key, 0) - running.get(key, 0))
-        if busy:
-            occupied_projects.add(key)
-        room[key] = max(0, min(wanted.get(key, 0) - idle, policy.agents_for_project(key) - busy))
+        busy[key[0]] += max(allocated.get(key, 0), running.get(key, 0))
+        need[key] = max(0, wanted.get(key, 0) - max(0, allocated.get(key, 0) - running.get(key, 0)))
+    occupied_projects = {project for project, count in busy.items() if count}
+    slots = {project: max(0, policy.agents_for_project(project) - busy.get(project, 0))
+             for project, _ in need}
     free_projects = max(0, policy.max_projects - len(occupied_projects))
 
-    left = dict(room)
     candidates = []
-    for project in pending:
-        key = project.lower()
-        if left[key] <= 0:
+    for project, size in pending:
+        key = (project.lower(), size)
+        if need[key] <= 0 or slots[key[0]] <= 0:
             continue
-        left[key] -= 1
-        candidates.append((project, policy.for_project(project)))
+        budget = sized_budget(size) if size else policy.for_project(project)
+        if budget.cpus > policy.maximum.cpus or budget.memory_mib > policy.maximum.memory_mib:
+            print('project=' + project + ' size=' + size + ' exceeds the operator maximum; not dispatched',
+                  file=sys.stderr, flush=True)
+            need[key] = 0
+            continue
+        need[key] -= 1
+        slots[key[0]] -= 1
+        candidates.append((project, budget))
     if not respect_capacity:
         return candidates
     gate = ProjectGate(occupied_projects, free_projects)
@@ -249,7 +323,7 @@ class ProjectGate:
 
 def project_gate(policy: Policy, queue: object, jobs: Dict[str, List[str]]) -> ProjectGate:
     """The occupancy gate main() applies while submitting plan_projects(respect_capacity=False)."""
-    running = {docker_project(task).lower() for task in queue_tasks(queue, 'running') if docker_project(task)}
+    running = {docker_key(task)[0] for task in queue_tasks(queue, 'running') if docker_key(task)[0]}
     occupied = {project for project, ids in jobs.items() if ids} | running
     return ProjectGate(occupied, max(0, policy.max_projects - len(occupied)))
 
@@ -293,6 +367,12 @@ def submission(project: str, budget: Resources, config_path: Path, config: dict)
     if not re.fullmatch(r'[0-9]{2}:[0-5][0-9]:[0-5][0-9]', walltime):
         raise ValueError('walltime must be HH:MM:SS')
     export = '--export=ALL,WPCI_CLUSTER_FILE=' + config['cluster_file'] + ',WPCI_DOCKER_PROJECT=' + project
+    comment = 'wpci-project:' + project.lower()
+    if isinstance(budget, SizedResources):
+        if task_size({'cpus': budget.label_cpus, 'mem': budget.label_mem}) != budget.size:
+            raise ValueError('invalid workflow size')
+        export += ',WPCI_SIZE_CPUS=' + budget.label_cpus + ',WPCI_SIZE_MEM=' + budget.label_mem
+        comment += '@' + budget.size
     archive, checksum = config.get('bootstrap_archive', ''), config.get('bootstrap_sha256', '')
     if archive or checksum:
         if (not isinstance(archive, str) or not Path(archive).is_absolute()
@@ -308,7 +388,7 @@ def submission(project: str, budget: Resources, config_path: Path, config: dict)
             '--partition=' + config['partition'], *reservation, *constraint,
             '--nodes=1', '--ntasks=1', '--cpus-per-task=' + str(budget.cpus),
             '--mem=' + str(budget.memory_mib) + 'M', '--time=' + walltime,
-            '--no-requeue', '--signal=B:TERM@180', '--comment=wpci-project:' + project.lower(),
+            '--no-requeue', '--signal=B:TERM@180', '--comment=' + comment,
             '--output=' + str(Path(config['log_dir']) / 'project-agent-%j.out'),
             export,
             config['launcher']]
@@ -414,7 +494,8 @@ def main() -> int:
             uncertain.unlink()
             gate.started(project)
             print('submitted project=' + project + ' job=' + job + ' cpus=' + str(budget.cpus)
-                  + ' memory_mib=' + str(budget.memory_mib), flush=True)
+                  + ' memory_mib=' + str(budget.memory_mib)
+                  + (' size=' + budget.size if isinstance(budget, SizedResources) else ''), flush=True)
     return 0
 
 
