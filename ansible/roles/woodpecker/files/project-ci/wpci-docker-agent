@@ -22,6 +22,21 @@ import time
 from typing import Mapping, Optional, Tuple
 
 
+
+def probe_daemon(command, env, timeout=10):
+    """One readiness probe of the per-job daemon: the finished process, or None if it hung.
+
+    A starting rootless dockerd can accept the socket and then take longer than
+    `timeout` to answer, most often in a small (2 CPU) allocation on a busy node.
+    That is "not ready yet", exactly like a non-zero exit, so the caller retries
+    until its own 90 s deadline. Raising TimeoutExpired instead ended the agent
+    on the first slow answer (jobs 15963/15966/15967, 2026-12-11).
+    """
+    try:
+        return subprocess.run(command, env=env, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None
+
 def read_env(path):
     result = {}
     for line in Path(path).read_text().splitlines():
@@ -209,9 +224,8 @@ def main():
                 return 0
             if daemon.poll() is not None or time.monotonic() >= deadline:
                 raise RuntimeError('per-job rootless Docker daemon did not become ready')
-            result = subprocess.run(docker + ['info', '--format={{json .}}'], env=daemon_env,
-                                    capture_output=True, text=True, timeout=10)
-            if result.returncode == 0:
+            result = probe_daemon(docker + ['info', '--format={{json .}}'], daemon_env)
+            if result is not None and result.returncode == 0:
                 info = json.loads(result.stdout)
                 if info.get('CgroupDriver') != 'none' or not any('rootless' in s for s in info.get('SecurityOptions', [])):
                     raise ValueError('expected rootless Docker with inherited Slurm cgroups, without systemd delegation')
