@@ -39,6 +39,8 @@ skip_clone: true
 # Explicit labels replace WOODPECKER_DEFAULT_WORKFLOW_LABELS (=cluster=hive)
 # rather than adding to it -- see the note in .woodpecker/secrets.yml.
 labels:
+  cpus: "2"
+  mem: "3G"
   cluster: hive
 
 steps:
