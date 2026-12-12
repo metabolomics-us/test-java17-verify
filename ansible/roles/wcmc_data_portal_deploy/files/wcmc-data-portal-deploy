@@ -1,0 +1,337 @@
+#!/bin/bash
+# Managed by Ansible (wcmc_data_portal_deploy role); edits are overwritten.
+#
+# wcmc-data-portal-deploy <40-hex sha>      (as root)
+#
+# Deploys one commit of metabolomics-us/wcmc-data-portal to production: the
+# static client portal in S3 behind CloudFront. CI reaches it only through the
+# ci_ssh_deploy forced command (`deploy <sha>`), after ci-deploy-run has checked
+# with GitHub that the sha is on the deploy branch and that its push CI context
+# is green, and while ci-deploy-run holds the service's queue lock.
+#
+# What it does, in order (every step prints, the output is the CI log):
+#  1. A commit that already carries a deploy-<YYYYMMDD>-<HHMM>-<sha7> tag is
+#     deployed: exits 0 without touching anything (GitHub API; the token file
+#     comes from the conf and never appears in argv).
+#  2. The sha must be the CURRENT head of the deploy branch. An older commit of
+#     the branch answers "superseded" and exits 0: the newer commit's own
+#     pipeline deploys it, and an older build never overwrites a newer one.
+#     Not on the branch -> 65.
+#  3. Fetches exactly that commit from GitHub (git, depth 1) into a fresh
+#     directory and reads the Playwright image
+#     from the commit's own .woodpecker/ci.yml (only
+#     mcr.microsoft.com/playwright:vX.Y.Z-noble is accepted), so the gates run
+#     on exactly the image the repo's CI uses.
+#  4. The gates of the old .woodpecker/deploy.yml, in that image, on that tree:
+#     npm ci (scripts ignored) for the portal and infra/auth, npm test,
+#     npm run build, npm run check:artifact, npm run test:e2e. Red -> 70,
+#     nothing uploaded.
+#  5. Uploads with the IAM user wcmc-data-portal-woodpecker-deploy (credentials
+#     file from the conf, mounted read-only into the aws-cli container, never in
+#     the environment): s3 sync of dist/site to the production bucket, the staff
+#     builder to the portals bucket, CloudFront invalidation of / and
+#     /index.html. Failure -> 71 (the site may be partly updated: redeploy).
+#  6. Tags the commit deploy-<YYYYMMDD>-<HHMM>-<sha7> (UTC) on GitHub, the
+#     repo's convention: the live version is the newest deploy- tag. A failure
+#     here -> 72: production IS updated, the tag is missing.
+#
+# Exit codes: 0 deployed, already deployed or superseded; 64 bad request;
+# 65 not on the deploy branch; 69 could not verify / not configured (no token,
+# no AWS credentials, API error, fetch failed, odd image); 70 gates failed;
+# 71 upload or invalidation failed; 72 deployed but not tagged; 75 another
+# run holds the lock past LOCK_WAIT.
+#
+# Test modes (scripts/test-wcmc-data-portal-deploy.sh), both read the GitHub API
+# for real and never upload or tag:
+#   DRY_RUN=1     steps 1-3, then prints the docker commands of 4-6.
+#   NO_PUBLISH=1  steps 1-4 (the gates really run in docker), prints 5-6.
+# Only in those modes WCMC_DEPLOY_CONF replaces the conf path. sudo's env_reset
+# drops all three on the CI path.
+set -euo pipefail
+# ci-deploy-run runs under umask 077 and sudo's secure_path: reset both, so the
+# tree the container builds is readable and docker/curl/python3 are found.
+umask 022
+
+readonly API=https://api.github.com
+readonly TAG='wcmc-data-portal-deploy'
+
+say() {
+    printf '%s: %s\n' "$TAG" "$*"
+    logger -t "$TAG" -p auth.notice -- "$*" 2>/dev/null || true
+}
+die() { # <rc> <message>
+    local rc=$1
+    shift
+    say "FAILED (exit $rc): $*"
+    exit "$rc"
+}
+
+mode=deploy
+conf=/etc/wcmc-data-portal-deploy/deploy.conf
+if [[ ${DRY_RUN:-} == 1 ]]; then
+    mode=dry-run
+elif [[ ${NO_PUBLISH:-} == 1 ]]; then
+    mode=no-publish
+fi
+readonly SYSTEM_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+if [[ $mode == deploy ]]; then
+    export PATH=$SYSTEM_PATH
+else
+    # a test run keeps the caller's tools (a developer's flock may live elsewhere)
+    conf=${WCMC_DEPLOY_CONF:-$conf}
+    export PATH=$PATH:$SYSTEM_PATH
+fi
+
+sha=${1-}
+if [[ $# -ne 1 || ! $sha =~ ^[0-9a-f]{40}$ ]]; then
+    die 64 "usage: wcmc-data-portal-deploy <40-hex sha>"
+fi
+short=${sha:0:7}
+
+[[ -f $conf ]] || die 69 "no configuration at $conf"
+if [[ $mode == deploy ]]; then
+    [[ $EUID -eq 0 ]] || die 64 "must run as root"
+    [[ -n $(find "$conf" -maxdepth 0 -user root ! -perm -0020 ! -perm -0002 2>/dev/null) ]] ||
+        die 69 "$conf is not root-owned or is writable by others"
+fi
+unset REPO BRANCH TOKEN_FILE AWS_CREDENTIALS_FILE AWS_REGION PRODUCTION_BUCKET PORTALS_BUCKET \
+    CLOUDFRONT_DISTRIBUTION_ID AWS_CLI_IMAGE STATE_DIR GATE_TIMEOUT LOCK_WAIT
+# shellcheck source=/dev/null
+. "$conf"
+[[ ${REPO:-} =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die 69 "$conf: bad REPO"
+[[ ${BRANCH:-} =~ ^[A-Za-z0-9._/-]+$ && $BRANCH != *..* ]] || die 69 "$conf: bad BRANCH"
+[[ ${TOKEN_FILE:-} == /* ]] || die 69 "$conf: TOKEN_FILE is not an absolute path"
+[[ ${AWS_CREDENTIALS_FILE:-} == /* ]] || die 69 "$conf: AWS_CREDENTIALS_FILE is not an absolute path"
+[[ ${AWS_REGION:-} =~ ^[a-z0-9-]+$ ]] || die 69 "$conf: bad AWS_REGION"
+[[ ${PRODUCTION_BUCKET:-} =~ ^[a-z0-9.-]+$ ]] || die 69 "$conf: bad PRODUCTION_BUCKET"
+[[ ${PORTALS_BUCKET:-} =~ ^[a-z0-9.-]+$ ]] || die 69 "$conf: bad PORTALS_BUCKET"
+[[ ${CLOUDFRONT_DISTRIBUTION_ID:-} =~ ^[A-Z0-9]+$ ]] || die 69 "$conf: bad CLOUDFRONT_DISTRIBUTION_ID"
+[[ ${AWS_CLI_IMAGE:-} =~ ^[a-z0-9./_-]+:[A-Za-z0-9._-]+(@sha256:[0-9a-f]{64})?$ ]] || die 69 "$conf: bad AWS_CLI_IMAGE"
+[[ ${STATE_DIR:-} == /* ]] || die 69 "$conf: STATE_DIR is not an absolute path"
+[[ ${GATE_TIMEOUT:-} =~ ^[0-9]+$ ]] || die 69 "$conf: bad GATE_TIMEOUT"
+[[ ${LOCK_WAIT:-} =~ ^[0-9]+$ ]] || die 69 "$conf: bad LOCK_WAIT"
+
+need=(base64 curl flock git logger python3)
+[[ $mode == dry-run ]] || need+=(docker timeout)
+for t in "${need[@]}"; do
+    command -v "$t" >/dev/null || die 69 "missing tool: $t"
+done
+
+say "request: deploy $REPO@$sha from branch $BRANCH ($mode)"
+
+# ---- own lock ----
+# ci-deploy-run already queues CI requests (/run/ci-deploy/wcmc-data-portal.lock);
+# this second lock also serializes a deploy an operator starts by hand.
+if [[ $mode == deploy ]]; then lock=/run/$TAG.lock; else lock=$STATE_DIR/$TAG.lock; fi
+mkdir -p "$(dirname "$lock")"
+exec 9>"$lock"
+if ! flock -n 9; then
+    say "waiting up to ${LOCK_WAIT}s for the running deploy"
+    flock -w "$LOCK_WAIT" 9 || die 75 "$lock still held after ${LOCK_WAIT}s"
+fi
+
+# ---- GitHub ----
+[[ -r $TOKEN_FILE ]] || die 69 "GitHub token file $TOKEN_FILE is not readable (vault_wcmc_data_portal_deploy_github_token not applied?)"
+token=
+IFS= read -r token <"$TOKEN_FILE" || true
+token=${token//[[:space:]]/}
+[[ $token =~ ^[A-Za-z0-9_.-]+$ ]] || die 69 "GitHub token file $TOKEN_FILE is empty or malformed"
+
+# gh_api <method> <path> [json body]: sets code and body. The token reaches
+# curl as a config file on stdin, never as an argument.
+code=
+body=
+gh_api() {
+    local method=$1 path=$2 data=${3-} out
+    local args=(-sS --max-time 60 --retry 2 -K - -X "$method"
+        -H 'Accept: application/vnd.github+json'
+        -H 'X-GitHub-Api-Version: 2022-11-28'
+        -A "$TAG (wcmc_data_portal_deploy role)"
+        -w '\n%{http_code}')
+    [[ -z $data ]] || args+=(-H 'Content-Type: application/json' --data-binary "$data")
+    code=000
+    body=
+    out=$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl "${args[@]}" "$API$path") || return 1
+    code=${out##*$'\n'}
+    body=${out%$'\n'*}
+}
+
+# json <key> [<key>...]: prints body[key][key]... of the last response ("" if absent).
+json() {
+    printf '%s' "$body" | python3 -I -c '
+import json, sys
+v = json.load(sys.stdin)
+for k in sys.argv[1:]:
+    v = v.get(k) if isinstance(v, dict) else None
+print("" if v is None else v)' "$@"
+}
+
+# show <label> <command...>: prints the command, shell-quoted.
+show() {
+    local label=$1 shown
+    shift
+    printf -v shown '%q ' "$@"
+    say "$label: would run: ${shown% }"
+}
+
+# deployed_tag <sha>: prints the deploy- tag naming that commit, if any.
+deployed_tag() {
+    local s=${1:0:7}
+    # matching-refs is not paginated: it returns every matching ref.
+    gh_api GET "/repos/$REPO/git/matching-refs/tags/deploy-" || die 69 "GitHub API unreachable (matching-refs)"
+    [[ $code == 200 ]] || die 69 "GET git/matching-refs/tags/deploy- returned HTTP $code"
+    printf '%s' "$body" | python3 -I -c '
+import json, sys
+for r in json.load(sys.stdin):
+    name = r.get("ref", "").removeprefix("refs/tags/")
+    if name.startswith("deploy-") and name.endswith("-" + sys.argv[1]):
+        print(name)
+        break' "$s"
+}
+
+main_deploy() {
+    local existing
+    existing=$(deployed_tag "$sha")
+    if [[ -n $existing ]]; then
+        say "already deployed: $sha carries $existing. Nothing done (delete the tag to redeploy)."
+        exit 0
+    fi
+
+    gh_api GET "/repos/$REPO/branches/$BRANCH" || die 69 "GitHub API unreachable (GET branches/$BRANCH)"
+    [[ $code == 200 ]] || die 69 "GET /repos/$REPO/branches/$BRANCH returned HTTP $code"
+    local tip
+    tip=$(json commit sha) || die 69 "unparsable branch response"
+    [[ $tip =~ ^[0-9a-f]{40}$ ]] || die 69 "odd head of $BRANCH: '$tip'"
+    if [[ $tip != "$sha" ]]; then
+        gh_api GET "/repos/$REPO/compare/$sha...$BRANCH?per_page=1" || die 69 "GitHub API unreachable (compare)"
+        case $code in
+            200) ;;
+            404) die 65 "$sha is not a commit of $REPO" ;;
+            *) die 69 "compare returned HTTP $code" ;;
+        esac
+        local status
+        status=$(json status) || die 69 "unparsable compare response"
+        if [[ $status == ahead ]]; then
+            say "superseded: $BRANCH has moved on to $tip; that commit's own pipeline deploys it. Nothing done."
+            exit 0
+        fi
+        die 65 "$sha is not on $BRANCH (compare status: $status)"
+    fi
+    say "ok: $sha is the head of $BRANCH and carries no deploy- tag"
+
+    if [[ $mode == deploy ]]; then
+        if ! { [[ -r $AWS_CREDENTIALS_FILE ]] &&
+            grep -q '^aws_access_key_id *= *[A-Z0-9]' "$AWS_CREDENTIALS_FILE" &&
+            grep -q '^aws_secret_access_key *= *[^ ]' "$AWS_CREDENTIALS_FILE"; }; then
+            die 69 "AWS credentials file $AWS_CREDENTIALS_FILE is missing or incomplete (vault_wcmc_data_portal_deploy_aws_* not applied?)"
+        fi
+    fi
+
+    # ---- source ----
+    mkdir -p "$STATE_DIR"
+    work=$(mktemp -d "$STATE_DIR/build.XXXXXX")
+    gates_name="wcmc-data-portal-gates-${sha:0:12}"
+    trap 'docker rm -f "$gates_name" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+    # A real git checkout at depth 1, not a tarball: the build stamps the page
+    # header with `git rev-parse --short HEAD` and the commit date
+    # (vite.config.js buildInfo). The token reaches git as an environment
+    # config entry (GIT_CONFIG_*), never in argv.
+    mkdir "$work/src" "$work/home"
+    git -C "$work/src" init --quiet
+    local basic
+    basic=$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')
+    GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+        GIT_CONFIG_VALUE_0="Authorization: Basic $basic" \
+        git -C "$work/src" fetch --quiet --depth=1 --no-tags "https://github.com/$REPO.git" "$sha" ||
+        die 69 "could not fetch $sha from github.com/$REPO"
+    git -C "$work/src" -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
+    [[ $(git -C "$work/src" rev-parse HEAD) == "$sha" ]] || die 69 "the checkout is not $sha"
+    say "fetched $sha into $work/src"
+
+    local imgs
+    mapfile -t imgs < <(grep -oE 'mcr\.microsoft\.com/playwright:v[0-9]+\.[0-9]+\.[0-9]+-noble' \
+        "$work/src/.woodpecker/ci.yml" 2>/dev/null | sort -u)
+    [[ ${#imgs[@]} -eq 1 ]] ||
+        die 69 "expected exactly one mcr.microsoft.com/playwright:vX.Y.Z-noble image in .woodpecker/ci.yml, found ${#imgs[@]}"
+    local image=${imgs[0]}
+    say "gate image (from the commit's .woodpecker/ci.yml): $image"
+
+    # ---- gates (the old deploy.yml's install, test, build, e2e steps) ----
+    local gates='npm ci --ignore-scripts
+npm ci --ignore-scripts --prefix infra/auth
+npm test
+npm run build
+npm run check:artifact
+npm run test:e2e
+test -d dist/site
+test -s dist/builder-hosted/builder.html'
+    local gate_cmd=(docker run --rm --name "$gates_name" --pull always
+        --user "$(id -u):$(id -g)" --shm-size 1g
+        -e CI=true -e HOME=/build-home
+        -v "$work/home:/build-home" -v "$work/src:/work" -w /work
+        "$image" bash -euxo pipefail -c "$gates")
+
+    # ---- publish (the old deploy.yml's upload step) ----
+    local aws=(docker run --rm
+        -v "$AWS_CREDENTIALS_FILE:/aws-credentials:ro"
+        -e AWS_SHARED_CREDENTIALS_FILE=/aws-credentials -e AWS_CONFIG_FILE=/dev/null
+        -e AWS_DEFAULT_REGION="$AWS_REGION"
+        -v "$work/src/dist:/dist:ro"
+        "$AWS_CLI_IMAGE")
+    local html='text/html; charset=utf-8'
+    local up1=("${aws[@]}" s3 sync /dist/site "s3://$PRODUCTION_BUCKET/" --delete --exclude csp.txt
+        --exclude 'portals/*' --cache-control no-store --content-type "$html")
+    local up2=("${aws[@]}" s3 cp /dist/builder-hosted/builder.html "s3://$PORTALS_BUCKET/portals/builder.html"
+        --cache-control no-store --content-type "$html")
+    local up3=("${aws[@]}" cloudfront create-invalidation --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID"
+        --paths /index.html /)
+
+    if [[ $mode == dry-run ]]; then
+        show DRY_RUN "${gate_cmd[@]}"
+        show DRY_RUN "${up1[@]}"
+        show DRY_RUN "${up2[@]}"
+        show DRY_RUN "${up3[@]}"
+        say "DRY_RUN: would tag $sha deploy-$(date -u +%Y%m%d-%H%M)-$short"
+        exit 0
+    fi
+
+    if [[ $mode == deploy ]]; then
+        docker pull --quiet "$AWS_CLI_IMAGE" >/dev/null || die 69 "could not pull $AWS_CLI_IMAGE"
+    fi
+    say "gates: npm ci, npm test, npm run build, npm run check:artifact, npm run test:e2e (timeout ${GATE_TIMEOUT}s)"
+    local rc=0
+    timeout --kill-after=30 "$GATE_TIMEOUT" "${gate_cmd[@]}" </dev/null || rc=$?
+    [[ $rc -eq 0 ]] || die 70 "gates failed (exit $rc) for $sha; nothing uploaded"
+    say "gates green for $sha"
+
+    if [[ $mode == no-publish ]]; then
+        show NO_PUBLISH "${up1[@]}"
+        show NO_PUBLISH "${up2[@]}"
+        show NO_PUBLISH "${up3[@]}"
+        say "NO_PUBLISH: would tag $sha deploy-$(date -u +%Y%m%d-%H%M)-$short"
+        exit 0
+    fi
+
+    say "uploading to s3://$PRODUCTION_BUCKET and s3://$PORTALS_BUCKET/portals/builder.html"
+    "${up1[@]}" </dev/null || die 71 "s3 sync to $PRODUCTION_BUCKET failed: production may be PARTLY updated; redeploy"
+    "${up2[@]}" </dev/null || die 71 "upload of the staff builder failed: the site is updated, the builder is not; redeploy"
+    "${up3[@]}" </dev/null || die 71 "CloudFront invalidation failed: the new site is uploaded but cached copies may be served; redeploy"
+    say "uploaded and invalidated $CLOUDFRONT_DISTRIBUTION_ID"
+
+    # ---- tag ----
+    local name tagobj msg
+    name="deploy-$(date -u +%Y%m%d-%H%M)-$short"
+    msg="Deployed to production by $TAG on $(hostname -s) (CI over SSH, ci_ssh_deploy service wcmc-data-portal)"
+    gh_api POST "/repos/$REPO/git/tags" "$(python3 -I -c '
+import json, sys
+print(json.dumps({"tag": sys.argv[1], "object": sys.argv[2], "type": "commit", "message": sys.argv[3]}))' \
+        "$name" "$sha" "$msg")" || die 72 "DEPLOYED $sha but the GitHub API is unreachable: create tag $name by hand"
+    [[ $code == 201 ]] || die 72 "DEPLOYED $sha but creating the tag object returned HTTP $code: create tag $name by hand"
+    tagobj=$(json sha) || die 72 "DEPLOYED $sha but the tag response is unparsable: create tag $name by hand"
+    gh_api POST "/repos/$REPO/git/refs" "{\"ref\":\"refs/tags/$name\",\"sha\":\"$tagobj\"}" ||
+        die 72 "DEPLOYED $sha but the GitHub API is unreachable: create tag $name by hand"
+    [[ $code == 201 ]] || die 72 "DEPLOYED $sha but creating refs/tags/$name returned HTTP $code: create it by hand"
+    say "DEPLOYED $sha to production, tagged $name"
+}
+
+main_deploy

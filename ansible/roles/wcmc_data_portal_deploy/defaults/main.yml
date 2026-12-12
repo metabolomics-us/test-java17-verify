@@ -1,0 +1,68 @@
+---
+# wcmc_data_portal_deploy: production deploys of metabolomics-us/wcmc-data-portal
+# (the static client portal: S3 + CloudFront) from CI over SSH, on the whiteale
+# head. Replaces the repo's Woodpecker crons "deploy" and "auto-merge" (owner
+# decision 2026-12-11: no CI timers, every deploy over SSH). README.md has the
+# whole picture.
+#
+# A push to the repo's `deploy` branch runs .woodpecker/ci.yml (the gates) and
+# then .woodpecker/deploy.yml, whose one step runs
+#   ssh wcmc-data-portal-deploy@whiteale.fiehnlab.ucdavis.edu deploy <sha>
+# The ci_ssh_deploy role (included by this one) owns the account, the
+# forced-command key and the GitHub checks (sha on `deploy`, push CI context
+# green, flock queue); this role owns what runs then:
+# /usr/local/sbin/wcmc-data-portal-deploy <sha>.
+
+wcmc_data_portal_deploy_repo: metabolomics-us/wcmc-data-portal
+wcmc_data_portal_deploy_branch: deploy
+# Commit status ci-deploy-run requires: .woodpecker/ci.yml on push to deploy,
+# which deploy.yml depends_on (never deploy.yml's own context).
+wcmc_data_portal_deploy_context: ci/woodpecker/push/ci
+
+# ci_ssh_deploy service id (conf, lock and sudoers names) and the login account
+# (<id>-deploy).
+wcmc_data_portal_deploy_id: wcmc-data-portal
+
+# Where CI connects from, as insight_deploy_from: 192.168.5.0/24 (the whiteale
+# fabric the CI agents run on since the all-nodes rollout), 169.237.233.0/24
+# (hive), 128.120.143.36/32 (main.genomecenter: hive jobs' egress since
+# 2026-12-10). Widen only on the evidence of a refused request (journalctl -t
+# ci-deploy logs SSH_CLIENT).
+wcmc_data_portal_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
+
+# Public half of the Woodpecker secret wcmc_data_portal_deploy_ssh_key (events:
+# push) on metabolomics-us/wcmc-data-portal; the private half is
+# vault_wcmc_data_portal_deploy_ci_ssh_key, from which woodpecker_deploy_repos
+# creates the secret. Generated 2026-12-11. Rotating means replacing both.
+wcmc_data_portal_deploy_ci_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIArxbXw3snrUKo7Sss7yMa1I+lkzzk4hGAewjOZ9BjT2 woodpecker wcmc-data-portal deploy"
+
+# How long a deploy waits for the one before it (the gates take minutes).
+wcmc_data_portal_deploy_lock_wait_seconds: 3600
+# Upper bound for npm ci + tests + build + e2e in the container.
+wcmc_data_portal_deploy_gate_timeout_seconds: 2700
+
+wcmc_data_portal_deploy_conf_dir: /etc/wcmc-data-portal-deploy
+wcmc_data_portal_deploy_state_dir: /var/lib/wcmc-data-portal-deploy
+
+# Secrets, root-only, at the fleet's fixed location (plain 0600 files under
+# ~/.config/herdr-engineering/secrets/<NAME>). Written only when the vault has
+# them; until then the deploy (and ci-deploy-run's check) fails with exit 69.
+wcmc_data_portal_deploy_secrets_dir: /root/.config/herdr-engineering/secrets
+# A GitHub token for metabolomics-us/wcmc-data-portal ONLY: contents read and
+# WRITE (fetch the commit, create the deploy- tag), commit statuses read,
+# metadata read. vault_wcmc_data_portal_deploy_github_token.
+wcmc_data_portal_deploy_token_file: "{{ wcmc_data_portal_deploy_secrets_dir }}/WCMC_DATA_PORTAL_DEPLOY_GITHUB_TOKEN"
+wcmc_data_portal_deploy_github_token: "{{ vault_wcmc_data_portal_deploy_github_token | default('') }}"
+# The existing IAM user wcmc-data-portal-woodpecker-deploy (infra/main.tf in the
+# repo: production bucket, staff builder object, CloudFront invalidation, from
+# 128.120.0.0/16 only). Its access key: vault_wcmc_data_portal_deploy_aws_*.
+wcmc_data_portal_deploy_aws_credentials_file: "{{ wcmc_data_portal_deploy_secrets_dir }}/WCMC_DATA_PORTAL_DEPLOY_AWS_CREDENTIALS"
+wcmc_data_portal_deploy_aws_access_key_id: "{{ vault_wcmc_data_portal_deploy_aws_access_key_id | default('') }}"
+wcmc_data_portal_deploy_aws_secret_access_key: "{{ vault_wcmc_data_portal_deploy_aws_secret_access_key | default('') }}"
+
+# The old .woodpecker/deploy.yml's upload values (terraform output woodpecker_values).
+wcmc_data_portal_deploy_aws_region: us-west-2
+wcmc_data_portal_deploy_production_bucket: wcmc-data-portal-production
+wcmc_data_portal_deploy_portals_bucket: wcmc-data-portal-portals-production
+wcmc_data_portal_deploy_cloudfront_distribution_id: E2VZH9BOWKVOU
+wcmc_data_portal_deploy_aws_cli_image: amazon/aws-cli:2.31.39

@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+# Sourced by /usr/local/sbin/wcmc-data-portal-deploy (as root; it refuses this
+# file unless it is root-owned and not group/world-writable). No secrets here:
+# the token and the AWS key are separate root-only files. Every value is
+# shell-quoted.
+REPO={{ wcmc_data_portal_deploy_repo | quote }}
+BRANCH={{ wcmc_data_portal_deploy_branch | quote }}
+TOKEN_FILE={{ wcmc_data_portal_deploy_token_file | quote }}
+AWS_CREDENTIALS_FILE={{ wcmc_data_portal_deploy_aws_credentials_file | quote }}
+AWS_REGION={{ wcmc_data_portal_deploy_aws_region | quote }}
+PRODUCTION_BUCKET={{ wcmc_data_portal_deploy_production_bucket | quote }}
+PORTALS_BUCKET={{ wcmc_data_portal_deploy_portals_bucket | quote }}
+CLOUDFRONT_DISTRIBUTION_ID={{ wcmc_data_portal_deploy_cloudfront_distribution_id | quote }}
+AWS_CLI_IMAGE={{ wcmc_data_portal_deploy_aws_cli_image | quote }}
+STATE_DIR={{ wcmc_data_portal_deploy_state_dir | quote }}
+GATE_TIMEOUT={{ wcmc_data_portal_deploy_gate_timeout_seconds | string | quote }}
+LOCK_WAIT={{ wcmc_data_portal_deploy_lock_wait_seconds | string | quote }}

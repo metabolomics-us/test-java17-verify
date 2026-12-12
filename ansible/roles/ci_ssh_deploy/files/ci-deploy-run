@@ -6,16 +6,18 @@
 #
 # Loads /etc/ci-deploy/<id>.conf and, BEFORE anything is deployed, asks the
 # GitHub REST API (token from TOKEN_FILE, never in argv):
-#   a) GET /repos/REPO, then GET /repos/REPO/compare/<sha>...<default branch>:
-#      status "identical" (sha is the branch head) or "ahead" (the branch head
-#      has commits the sha lacks, i.e. the sha is an ancestor of it) passes;
-#      "behind"/"diverged", or a 404 for a repo that was just readable, refuses.
+#   a) GET /repos/REPO, then GET /repos/REPO/compare/<sha>...<branch>, where
+#      <branch> is BRANCH from the conf or, when that is empty, the repo's
+#      default branch: status "identical" (sha is the branch head) or "ahead"
+#      (the branch head has commits the sha lacks, i.e. the sha is an ancestor
+#      of it) passes; "behind"/"diverged", or a 404 for a repo that was just
+#      readable, refuses.
 #   b) GET /repos/REPO/commits/<sha>/status: CONTEXT must be "success".
 # Then it queues on flock -w LOCK_WAIT, runs `COMMAND <sha>` as RUN_AS with the
 # ENV_* values exported, and exits with COMMAND's status.
 #
 # Exit codes: 0 deployed (COMMAND's status otherwise), 64 bad request,
-# 65 sha not on the default branch, 66 CI context not green, 67 lock timeout,
+# 65 sha not on the deploy branch, 66 CI context not green, 67 lock timeout,
 # 69 verification could not be performed (no token, API error, bad config):
 # never deploy unverified.
 #
@@ -63,13 +65,14 @@ if [[ $conf_dir == /etc/ci-deploy ]] &&
     refuse 69 "$conf is not root-owned or is writable by others"
 fi
 
-unset ID REPO CONTEXT RUN_AS COMMAND LOCK_WAIT TOKEN_FILE
+unset ID REPO BRANCH CONTEXT RUN_AS COMMAND LOCK_WAIT TOKEN_FILE
 while read -r v; do unset "$v"; done < <(compgen -v ENV_ || true)
 # shellcheck source=/dev/null
 . "$conf"
 
 [[ ${ID:-} == "$id" ]] || refuse 69 "$conf: ID does not match '$id'"
 [[ ${REPO:-} =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || refuse 69 "$conf: bad REPO"
+[[ -z ${BRANCH:-} || ( ${BRANCH} =~ ^[A-Za-z0-9._/-]+$ && ${BRANCH} != *..* ) ]] || refuse 69 "$conf: bad BRANCH"
 [[ ${CONTEXT:-} =~ ^[[:print:]]+$ ]] || refuse 69 "$conf: bad CONTEXT"
 [[ ${RUN_AS:-} =~ ^[a-z_][a-z0-9_-]*$ ]] || refuse 69 "$conf: bad RUN_AS"
 [[ ${COMMAND:-} == /* ]] || refuse 69 "$conf: COMMAND is not an absolute path"
@@ -124,8 +127,12 @@ print(next((s.get("state") for s in d.get("statuses", []) if s.get("context") ==
 
 api "/repos/$REPO" || refuse 69 "GitHub API unreachable (GET /repos/$REPO)"
 [[ $code == 200 ]] || refuse 69 "GET /repos/$REPO returned HTTP $code (token without access?)"
-branch=$(json_field default_branch) || refuse 69 "unparsable GET /repos/$REPO response"
-[[ $branch =~ ^[A-Za-z0-9._/-]+$ ]] || refuse 69 "odd default branch '$branch'"
+if [[ -n ${BRANCH:-} ]]; then
+    branch=$BRANCH
+else
+    branch=$(json_field default_branch) || refuse 69 "unparsable GET /repos/$REPO response"
+    [[ $branch =~ ^[A-Za-z0-9._/-]+$ ]] || refuse 69 "odd default branch '$branch'"
+fi
 
 api "/repos/$REPO/compare/$sha...$branch?per_page=1" || refuse 69 "GitHub API unreachable (compare)"
 case $code in

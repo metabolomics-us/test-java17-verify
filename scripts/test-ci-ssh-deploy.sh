@@ -106,6 +106,11 @@ reject "env key with a dash" '{"env":{"A-B":"x"}}'
 reject "lock wait not a number" '{"lock_wait_seconds":"10; id"}'
 reject "run_as with a space" '{"run_as":"a b"}'
 reject "missing token file" '{"github_token_file":""}'
+reject "branch with a space" '{"branch":"de ploy"}'
+reject "branch with a semicolon" '{"branch":"deploy;id"}'
+reject "branch with .." '{"branch":"a/../b"}'
+validate -e '{"ci_ssh_deploy_services": [{"id":"x","repo":"o/r","branch":"deploy","context":"c","command":"/x","github_token_file":"/t"}]}' \
+  && ok "validation accepts branch: deploy" || bad "validation rejects branch: deploy"
 if validate -e '{"ci_ssh_deploy_services": [{"id":"a","repo":"o/r","context":"c","command":"/x","github_token_file":"/t","account":"same"},{"id":"b","repo":"o/r","context":"c","command":"/x","github_token_file":"/t","account":"same"}]}'; then
   bad "validation accepted two services on one account"; else ok "validation rejects two services on one account"; fi
 if validate -e '{"ci_ssh_deploy_services": [{"id":"a","repo":"o/r","context":"c","command":"/x","github_token_file":"/t"},{"id":"a","repo":"o/r","context":"c","command":"/x","github_token_file":"/t","account":"other"}]}'; then
@@ -133,7 +138,7 @@ bash -n "$tmp/conf/demo.conf" && ok "conf is valid shell" || bad "conf is not va
   && [ "$RUN_AS" = "$me" ] && [ "$COMMAND" = /usr/bin/true ] && [ "$LOCK_WAIT" = 2 ] && [ "$TOKEN_FILE" = "$tmp/token" ] \
   && [ "$ENV_GREETING" = "hello world" ] && [ "$ENV_DEPLOY_ENV" = test ] ) \
   && ok "conf values round-trip through the shell (env with a space included)" || bad "conf values: $(cat "$tmp/conf/selfrun.conf")"
-( set -eu; . "$tmp/conf/demo.conf"; [ "$RUN_AS" = root ] && [ "$LOCK_WAIT" = 1800 ] ) && ok "conf defaults: run_as root, lock wait 1800" || bad "conf defaults"
+( set -eu; . "$tmp/conf/demo.conf"; [ "$RUN_AS" = root ] && [ "$LOCK_WAIT" = 1800 ] && [ -z "$BRANCH" ] ) && ok "conf defaults: run_as root, lock wait 1800, BRANCH empty (default branch)" || bad "conf defaults"
 
 want="restrict,from=\"128.120.143.36/32,128.120.143.172/32,169.237.233.0/24\",command=\"/usr/local/bin/ci-deploy-request demo\" $PUB"
 [ "$(cat "$tmp/ak.line")" = "$want" ] && ok "authorized key line is exactly restrict,from=<default>,command=<request demo> <pubkey>" || bad "authorized key line: $(cat "$tmp/ak.line")"
@@ -293,6 +298,21 @@ if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
     sed -e 's/^ID=.*/ID=nocontext/' -e "s|^CONTEXT=.*|CONTEXT=ci/woodpecker/push/no-such-workflow|" "$tmp/conf/selfrun.conf" > "$tmp/conf/nocontext.conf"
     drun nocontext "$GREEN"; leak; expect "green main commit, context never reported" 66
     drun selfrun "$UNKNOWN"; leak; expect "unknown sha (404 from compare, repo readable)" 65
+    # branch: the sha must be on that branch instead of the default one.
+    # BRANCHED is the head of OFFMAIN's branch; its parent is an ancestor of it.
+    BRANCHED=chore/bump-woodpecker-slurm-pin
+    BRANCHED_PARENT=0a2502e974751f225043aa000f901aed0bfe5088  # parent of OFFMAIN; compare to the branch: ahead
+    sed -e 's/^ID=.*/ID=onbranch/' -e "s|^BRANCH=.*|BRANCH=$BRANCHED|" -e "s|^CONTEXT=.*|CONTEXT=ci/woodpecker/pr/gates|" \
+      "$tmp/conf/selfrun.conf" > "$tmp/conf/onbranch.conf"
+    drun onbranch "$OFFMAIN"; leak
+    if [ $rc -eq 0 ] && grep -q "is the head of $BRANCHED" <<<"$out"; then ok "branch: head of the configured branch -> 0"
+    else bad "branch head: rc=$rc out=$out"; fi
+    drun onbranch "$BRANCHED_PARENT"; leak
+    if [ $rc -eq 0 ] || [ $rc -eq 66 ]; then
+      grep -q "is an ancestor of $BRANCHED" <<<"$out" && ok "branch: ancestor of the configured branch passes the branch check" \
+        || bad "branch ancestor: rc=$rc out=$out"
+    else bad "branch ancestor: rc=$rc out=$out"; fi
+    drun onbranch "$GREEN"; leak; expect "branch: a main commit not on the configured branch" 65
     printf 'ghp_notarealtoken000000000000000000000000\n' > "$tmp/badtoken"; chmod 600 "$tmp/badtoken"
     sed -e 's/^ID=.*/ID=badtoken/' -e "s|^TOKEN_FILE=.*|TOKEN_FILE=$tmp/badtoken|" "$tmp/conf/selfrun.conf" > "$tmp/conf/badtoken.conf"
     drun badtoken "$GREEN"; expect "rejected token (GitHub 401)" 69

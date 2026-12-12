@@ -6,7 +6,8 @@ repo's Woodpecker push-to-main pipeline runs
     ssh <account>@<host> deploy <40-hex sha>
 
 with a key that can do nothing else. This host then checks with GitHub that the
-sha is on the repo's default branch and that its required CI context is green,
+sha is on the repo's default branch (or the service's `branch`) and that its
+required CI context is green,
 queues behind a running deploy of the same service, and runs the host's own
 deploy command with the sha. ssh's exit status, and so the CI step, is the
 deploy's result.
@@ -35,7 +36,7 @@ Per service:
 |---|---|
 | account | `<id>-deploy` by default: system user, locked password, bash, home `/var/lib/<account>-home` with a root-owned `~/.ssh`. With `create_account: false` the account must exist and only its key is managed. |
 | one authorized key | `restrict,from="<from>",command="/usr/local/bin/ci-deploy-request <id>" <pubkey>`, `exclusive: true`: any other key on the account is removed. Not installed while `pubkey` is empty. |
-| `/etc/ci-deploy/<id>.conf` | root, 0644, shell-quoted `KEY=VALUE`: `ID REPO CONTEXT RUN_AS COMMAND LOCK_WAIT TOKEN_FILE` and `ENV_<name>` per `env` entry |
+| `/etc/ci-deploy/<id>.conf` | root, 0644, shell-quoted `KEY=VALUE`: `ID REPO BRANCH CONTEXT RUN_AS COMMAND LOCK_WAIT TOKEN_FILE` and `ENV_<name>` per `env` entry |
 | `/etc/sudoers.d/ci-deploy-<id>` | `<account> ALL=(root) NOPASSWD: /usr/local/sbin/ci-deploy-run <id> [0-9a-f]x40`, `visudo`-validated; only when `run_as` differs from `account` (removed otherwise) |
 | Warewulf guard | only with `ci_ssh_deploy_warewulf_guard: true` (whiteale nodes): root-owned `~/.ssh/config` so `/etc/profile.d/ssh_setup.sh` cannot add an unrestricted `~/.ssh/cluster` key; removes one already minted |
 
@@ -56,6 +57,7 @@ Each service:
 |---|---|---|
 | `id` | yes | `[a-z0-9-]{1,24}` |
 | `repo` | yes | GitHub `org/name` |
+| `branch` | no | the branch the sha must be on (its head or an ancestor); default the repo's default branch. For repos that deploy from another branch (wcmc-data-portal deploys from `deploy`) |
 | `context` | yes | commit-status context that must be `success`, e.g. `ci/woodpecker/push/ci`; from a workflow the deploy workflow `depends_on`, never the deploy workflow's own |
 | `command` | yes | absolute path of the host's deploy command, run as `command <sha>` |
 | `github_token_file` | yes | host path of a read-only GitHub token (repo contents + commit statuses read); root-only unless `run_as == account` |
@@ -95,7 +97,8 @@ ci_ssh_deploy_services:
    is not root-owned or is group/world-writable), and asks the GitHub REST API,
    with the token passed to curl as a config file on stdin (never in argv):
    - `GET /repos/{repo}` (token and repo readable, default branch);
-   - `GET /repos/{repo}/compare/{sha}...{default_branch}`: `identical` or
+   - `GET /repos/{repo}/compare/{sha}...{branch}` (`branch` from the conf, else
+     the default branch): `identical` or
      `ahead` (the branch head has commits the sha lacks, so the sha is an
      ancestor of it) passes; `behind`, `diverged`, or a 404 for the repo just
      read refuses with **65**;

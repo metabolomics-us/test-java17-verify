@@ -1,0 +1,14 @@
+---
+# The ci_ssh_deploy entry this role passes to the shared role (tasks/main.yml).
+# scripts/test-wcmc-data-portal-deploy.sh runs ci_ssh_deploy's validation and
+# templates on exactly this list.
+wcmc_data_portal_deploy_ci_services:
+  - id: "{{ wcmc_data_portal_deploy_id }}"
+    repo: "{{ wcmc_data_portal_deploy_repo }}"
+    branch: "{{ wcmc_data_portal_deploy_branch }}"
+    context: "{{ wcmc_data_portal_deploy_context }}"
+    command: /usr/local/sbin/wcmc-data-portal-deploy
+    github_token_file: "{{ wcmc_data_portal_deploy_token_file }}"
+    pubkey: "{{ wcmc_data_portal_deploy_ci_pubkey }}"
+    from: "{{ wcmc_data_portal_deploy_from }}"
+    lock_wait_seconds: "{{ wcmc_data_portal_deploy_lock_wait_seconds }}"

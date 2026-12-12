@@ -10,6 +10,7 @@
       - ci_ssh_deploy_svc.id is match('^[a-z0-9-]{1,24}$')
       - ci_ssh_deploy_svc.repo is defined
       - ci_ssh_deploy_svc.repo is match('^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$')
+      - ci_ssh_deploy_s.branch | length == 0 or (ci_ssh_deploy_s.branch is match('^[A-Za-z0-9._/-]+$') and '..' not in ci_ssh_deploy_s.branch)
       - ci_ssh_deploy_svc.context is defined
       - ci_ssh_deploy_svc.context is match('^[ -~]+$')
       - ci_ssh_deploy_svc.command is defined

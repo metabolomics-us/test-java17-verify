@@ -11,6 +11,9 @@
 #
 #   id                 short name, [a-z0-9-]+ (sudoers drop-in, conf file, lock)
 #   repo               GitHub org/name the sha must be on
+#   branch             optional: the branch the sha must be on (its head or an
+#                      ancestor of it); default the repo's default branch. For
+#                      repos that deploy from a branch other than main.
 #   context            commit-status context that must be `success` for the sha,
 #                      e.g. ci/woodpecker/push/ci. It must be produced by a
 #                      DIFFERENT workflow than the one running the deploy step

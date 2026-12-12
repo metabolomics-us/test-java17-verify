@@ -1,0 +1,87 @@
+---
+# wcmc-data-portal production deploys from CI over SSH. See README.md and
+# defaults/main.yml. Nothing here builds or deploys during a converge.
+
+- name: Docker is installed (the gates and the upload run in containers)
+  ansible.builtin.command: docker version
+  register: wcmc_data_portal_deploy_docker
+  changed_when: false
+  check_mode: false
+
+- name: Configuration, state and secrets directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ wcmc_data_portal_deploy_conf_dir }}", mode: "0755" }
+    - { path: "{{ wcmc_data_portal_deploy_state_dir }}", mode: "0700" }
+    - { path: "{{ wcmc_data_portal_deploy_secrets_dir | dirname }}", mode: "0700" }
+    - { path: "{{ wcmc_data_portal_deploy_secrets_dir }}", mode: "0700" }
+
+- name: Deploy configuration (no secrets)
+  ansible.builtin.template:
+    src: deploy.conf.j2
+    dest: "{{ wcmc_data_portal_deploy_conf_dir }}/deploy.conf"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy command
+  ansible.builtin.copy:
+    src: wcmc-data-portal-deploy
+    dest: /usr/local/sbin/wcmc-data-portal-deploy
+    owner: root
+    group: root
+    mode: "0755"
+
+# Secrets: written only from real vault values. Missing ones are reported, not
+# invented; the deploy then fails loudly (exit 69) until they are applied.
+- name: GitHub token (root-only)
+  ansible.builtin.copy:
+    content: "{{ wcmc_data_portal_deploy_github_token | trim }}\n"
+    dest: "{{ wcmc_data_portal_deploy_token_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: wcmc_data_portal_deploy_github_token is not match('^(|CHANGE.ME)$')
+
+- name: AWS credentials of the IAM deploy user (root-only)
+  ansible.builtin.template:
+    src: aws-credentials.j2
+    dest: "{{ wcmc_data_portal_deploy_aws_credentials_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when:
+    - wcmc_data_portal_deploy_aws_access_key_id is not match('^(|CHANGE.ME)$')
+    - wcmc_data_portal_deploy_aws_secret_access_key is not match('^(|CHANGE.ME)$')
+
+- name: Say which vault values are still missing
+  ansible.builtin.debug:
+    msg: >-
+      wcmc_data_portal_deploy: {{ missing | join(', ') }} not in the vault, so
+      {{ wcmc_data_portal_deploy_id }} deploys fail with exit 69 until they are added
+      and this role is applied again (README.md, "Owner actions").
+  vars:
+    missing: >-
+      {{ ([] if wcmc_data_portal_deploy_github_token is not match('^(|CHANGE.ME)$')
+             else ['vault_wcmc_data_portal_deploy_github_token'])
+         + ([] if wcmc_data_portal_deploy_aws_access_key_id is not match('^(|CHANGE.ME)$')
+             else ['vault_wcmc_data_portal_deploy_aws_access_key_id'])
+         + ([] if wcmc_data_portal_deploy_aws_secret_access_key is not match('^(|CHANGE.ME)$')
+             else ['vault_wcmc_data_portal_deploy_aws_secret_access_key']) }}
+  when: missing | length > 0
+
+# The account, the forced-command key, the GitHub checks and the queue: the
+# shared role, with this one service.
+- name: SSH trigger through ci_ssh_deploy for {{ wcmc_data_portal_deploy_id }}
+  ansible.builtin.include_role:
+    name: ci_ssh_deploy
+  vars:
+    ci_ssh_deploy_warewulf_guard: true
+    ci_ssh_deploy_services: "{{ wcmc_data_portal_deploy_ci_services }}"

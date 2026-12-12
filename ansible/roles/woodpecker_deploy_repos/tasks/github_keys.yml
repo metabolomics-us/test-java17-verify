@@ -2,7 +2,8 @@
 # Each deploy role generates a key pair on the head; its public half has to be a
 # READ-ONLY deploy key on the repo. Read the .pub on the head, then register it
 # from the controller with `gh` (GET compares by key material, POST only when
-# missing). Check mode only reports.
+# missing). Check mode only reports. Entries without a key_path have no deploy
+# key and are left out (woodpecker_deploy_repos_keyed).
 - name: Read the public deploy keys on the head
   ansible.builtin.slurp:
     src: "{{ item.key_path }}.pub"
@@ -10,7 +11,7 @@
   check_mode: false
   failed_when: false
   changed_when: false
-  loop: "{{ woodpecker_deploy_repos_list }}"
+  loop: "{{ woodpecker_deploy_repos_keyed }}"
   loop_control: { label: "{{ item.repo }}" }
 
 - name: Is gh installed and authenticated on the controller?
@@ -42,7 +43,7 @@
   changed_when: false
   failed_when: false
   when: woodpecker_deploy_repos_gh.rc == 0
-  loop: "{{ woodpecker_deploy_repos_list }}"
+  loop: "{{ woodpecker_deploy_repos_keyed }}"
   loop_control: { label: "{{ item.repo }}" }
 
 - name: Compare by key material
@@ -60,7 +61,7 @@
     p: "{{ woodpecker_deploy_repos_pubs.results[idx] }}"
     k: "{{ woodpecker_deploy_repos_gh_keys.results[idx] | default({}) }}"
     pub: "{{ (p.content | b64decode | trim) if p.content is defined else '' }}"
-  loop: "{{ woodpecker_deploy_repos_list }}"
+  loop: "{{ woodpecker_deploy_repos_keyed }}"
   loop_control: { label: "{{ item.repo }}", index_var: idx }
   run_once: true
   when: woodpecker_deploy_repos_gh.rc == 0

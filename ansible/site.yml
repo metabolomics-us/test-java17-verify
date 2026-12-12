@@ -107,6 +107,11 @@
     # which owns the vhost, and after docker. Rollouts are `insight-deploy`, not a
     # converge; see docs/runbooks/insight-service.md.
     - { role: insight_deploy, tags: [insight_deploy, insight] }
+    # wcmc-data-portal (portal.metabolomics.us, S3 + CloudFront): production deploys
+    # from CI over SSH (`deploy <sha>` after a push to its deploy branch), gated,
+    # built in Docker and uploaded from here. Includes ci_ssh_deploy for its key.
+    # See roles/wcmc_data_portal_deploy/README.md.
+    - { role: wcmc_data_portal_deploy, tags: [wcmc_data_portal_deploy, ci] }
     # CI download cache (docs/runbooks/ci-cache.md): pull-through caches for Docker
     # Hub, ghcr.io, npm, PyPI, Go, Maven Central (+ the lab's hosted Maven repos)
     # and plain downloads, one compose project in /opt/ci-cache, data on BeeGFS,

@@ -14,13 +14,19 @@ woodpecker_deploy_repos_token: "{{ vault_woodpecker_admin_api_token | default(''
 # flag an existing secret's value is never touched.
 woodpecker_deploy_repos_force_update: false
 
+# The entries that have a GitHub deploy key (key_path), for tasks/github_keys.yml.
+woodpecker_deploy_repos_keyed: "{{ woodpecker_deploy_repos_list | selectattr('key_path', 'defined') | list }}"
+
 # Entries:
 #   id         deploy role prefix; the secret is <id>_deploy_ssh_key
 #   repo       owner/name (same on Woodpecker and GitHub)
 #   github_id  numeric GitHub repo id (forge_remote_id for activation)
 #   value_var  optional: name of the vault variable holding the private key
 #   events     optional: secret events, default [push]
-#   key_path   the head's generated GitHub deploy key (private half; .pub beside it)
+#   key_path   optional: the head's generated GitHub deploy key (private half;
+#              .pub beside it). Entries without one have no GitHub deploy key
+#              (wcmc_data_portal fetches with a token) and are skipped by the
+#              GitHub half (tasks/github_keys.yml).
 #   key_title  title for the GitHub deploy key when it has to be registered
 woodpecker_deploy_repos_list:
   - id: studyinterface
@@ -67,3 +73,9 @@ woodpecker_deploy_repos_list:
     events: [cron, push]
     key_path: "{{ insight_state_dir | default('/var/lib/insight-deploy') }}/github_ed25519"
     key_title: whiteale insight-deploy (read-only)
+  # The host fetches with a GitHub token (roles/wcmc_data_portal_deploy), so no
+  # deploy key: no key_path.
+  - id: wcmc_data_portal
+    repo: metabolomics-us/wcmc-data-portal
+    github_id: 1457177134
+    value_var: vault_wcmc_data_portal_deploy_ci_ssh_key
