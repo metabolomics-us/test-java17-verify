@@ -48,11 +48,17 @@ wcmc_data_portal_deploy_state_dir: /var/lib/wcmc-data-portal-deploy
 # ~/.config/herdr-engineering/secrets/<NAME>). Written only when the vault has
 # them; until then the deploy (and ci-deploy-run's check) fails with exit 69.
 wcmc_data_portal_deploy_secrets_dir: /root/.config/herdr-engineering/secrets
-# A GitHub token for metabolomics-us/wcmc-data-portal ONLY: contents read and
-# WRITE (fetch the commit, create the deploy- tag), commit statuses read,
-# metadata read. vault_wcmc_data_portal_deploy_github_token.
-wcmc_data_portal_deploy_token_file: "{{ wcmc_data_portal_deploy_secrets_dir }}/WCMC_DATA_PORTAL_DEPLOY_GITHUB_TOKEN"
-wcmc_data_portal_deploy_github_token: "{{ vault_wcmc_data_portal_deploy_github_token | default('') }}"
+# GitHub: no long-lived token. Every run mints a one-hour installation token of
+# the herdr-engineering GitHub App (files/wcmc-data-portal-github-token), narrowed
+# to this repository with contents write (fetch, deploy- tag), statuses read and
+# metadata read; ci-deploy-run gets it through ci_ssh_deploy's
+# github_token_command. The App's private key already lives on the head; the
+# role copies it there, remote to remote (owner-approved 2026-12-11), so it never
+# passes through the controller or the vault. The converge fails if it is missing.
+wcmc_data_portal_deploy_github_app_id: 5532935
+wcmc_data_portal_deploy_github_app_key_src: /home/wohlgemuth/.config/herdr-engineering/github-app/github-app.pem
+wcmc_data_portal_deploy_github_app_key_file: "{{ wcmc_data_portal_deploy_secrets_dir }}/WCMC_DATA_PORTAL_DEPLOY_GITHUB_APP_KEY.pem"
+wcmc_data_portal_deploy_token_command: /usr/local/sbin/wcmc-data-portal-github-token
 # The existing IAM user wcmc-data-portal-woodpecker-deploy (infra/main.tf in the
 # repo: production bucket, staff builder object, CloudFront invalidation, from
 # 128.120.0.0/16 only). Its access key: vault_wcmc_data_portal_deploy_aws_*.

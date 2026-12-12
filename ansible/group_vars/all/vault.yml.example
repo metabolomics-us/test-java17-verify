@@ -117,7 +117,6 @@ vault_wcmc_data_portal_deploy_ci_ssh_key: "CHANGE-ME"   # metabolomics-us/wcmc-d
 
 # wcmc-data-portal production deploys (roles/wcmc_data_portal_deploy). Written root-only
 # to ~root/.config/herdr-engineering/secrets/ on the head; deploys fail (exit 69) until set.
-vault_wcmc_data_portal_deploy_github_token: "CHANGE-ME"            # fine-grained, wcmc-data-portal only: contents read+write, commit statuses read
 vault_wcmc_data_portal_deploy_aws_access_key_id: "CHANGE-ME"       # IAM user wcmc-data-portal-woodpecker-deploy (infra/main.tf)
 vault_wcmc_data_portal_deploy_aws_secret_access_key: "CHANGE-ME"
 

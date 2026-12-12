@@ -1,11 +1,14 @@
 # {{ ansible_managed }}
 # Sourced by /usr/local/sbin/wcmc-data-portal-deploy (as root; it refuses this
 # file unless it is root-owned and not group/world-writable). No secrets here:
-# the token and the AWS key are separate root-only files. Every value is
+# the App key and the AWS key are separate root-only files. Every value is
 # shell-quoted.
 REPO={{ wcmc_data_portal_deploy_repo | quote }}
 BRANCH={{ wcmc_data_portal_deploy_branch | quote }}
-TOKEN_FILE={{ wcmc_data_portal_deploy_token_file | quote }}
+# GitHub App installation token per run (wcmc-data-portal-github-token reads the next two)
+TOKEN_COMMAND={{ wcmc_data_portal_deploy_token_command | quote }}
+GITHUB_APP_ID={{ wcmc_data_portal_deploy_github_app_id | string | quote }}
+GITHUB_APP_KEY_FILE={{ wcmc_data_portal_deploy_github_app_key_file | quote }}
 AWS_CREDENTIALS_FILE={{ wcmc_data_portal_deploy_aws_credentials_file | quote }}
 AWS_REGION={{ wcmc_data_portal_deploy_aws_region | quote }}
 PRODUCTION_BUCKET={{ wcmc_data_portal_deploy_production_bucket | quote }}

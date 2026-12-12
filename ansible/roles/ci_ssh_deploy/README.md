@@ -36,7 +36,7 @@ Per service:
 |---|---|
 | account | `<id>-deploy` by default: system user, locked password, bash, home `/var/lib/<account>-home` with a root-owned `~/.ssh`. With `create_account: false` the account must exist and only its key is managed. |
 | one authorized key | `restrict,from="<from>",command="/usr/local/bin/ci-deploy-request <id>" <pubkey>`, `exclusive: true`: any other key on the account is removed. Not installed while `pubkey` is empty. |
-| `/etc/ci-deploy/<id>.conf` | root, 0644, shell-quoted `KEY=VALUE`: `ID REPO BRANCH CONTEXT RUN_AS COMMAND LOCK_WAIT TOKEN_FILE` and `ENV_<name>` per `env` entry |
+| `/etc/ci-deploy/<id>.conf` | root, 0644, shell-quoted `KEY=VALUE`: `ID REPO BRANCH CONTEXT RUN_AS COMMAND LOCK_WAIT TOKEN_FILE TOKEN_COMMAND` and `ENV_<name>` per `env` entry |
 | `/etc/sudoers.d/ci-deploy-<id>` | `<account> ALL=(root) NOPASSWD: /usr/local/sbin/ci-deploy-run <id> [0-9a-f]x40`, `visudo`-validated; only when `run_as` differs from `account` (removed otherwise) |
 | Warewulf guard | only with `ci_ssh_deploy_warewulf_guard: true` (whiteale nodes): root-owned `~/.ssh/config` so `/etc/profile.d/ssh_setup.sh` cannot add an unrestricted `~/.ssh/cluster` key; removes one already minted |
 
@@ -60,7 +60,8 @@ Each service:
 | `branch` | no | the branch the sha must be on (its head or an ancestor); default the repo's default branch. For repos that deploy from another branch (wcmc-data-portal deploys from `deploy`) |
 | `context` | yes | commit-status context that must be `success`, e.g. `ci/woodpecker/push/ci`; from a workflow the deploy workflow `depends_on`, never the deploy workflow's own |
 | `command` | yes | absolute path of the host's deploy command, run as `command <sha>` |
-| `github_token_file` | yes | host path of a read-only GitHub token (repo contents + commit statuses read); root-only unless `run_as == account` |
+| `github_token_file` | one of the two | host path of a read-only GitHub token (repo contents + commit statuses read); root-only unless `run_as == account` |
+| `github_token_command` | one of the two | instead of a token file: absolute path of a root-owned command that prints a short-lived token on stdout (wcmc-data-portal mints a GitHub App installation token per run); run as the verifier's user, output never printed |
 | `pubkey` | no | public half of Woodpecker secret `<id>_deploy_ssh_key`; empty = no key yet |
 | `account` | no | default `<id>-deploy` |
 | `create_account` | no | default `true` |

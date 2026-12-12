@@ -11,8 +11,9 @@
 #
 # What it does, in order (every step prints, the output is the CI log):
 #  1. A commit that already carries a deploy-<YYYYMMDD>-<HHMM>-<sha7> tag is
-#     deployed: exits 0 without touching anything (GitHub API; the token file
-#     comes from the conf and never appears in argv).
+#     deployed: exits 0 without touching anything. Every GitHub call uses a
+#     GitHub App installation token minted for this run by TOKEN_COMMAND
+#     (wcmc-data-portal-github-token); it never appears in argv or output.
 #  2. The sha must be the CURRENT head of the deploy branch. An older commit of
 #     the branch answers "superseded" and exits 0: the newer commit's own
 #     pipeline deploys it, and an older build never overwrites a newer one.
@@ -36,7 +37,7 @@
 #     here -> 72: production IS updated, the tag is missing.
 #
 # Exit codes: 0 deployed, already deployed or superseded; 64 bad request;
-# 65 not on the deploy branch; 69 could not verify / not configured (no token,
+# 65 not on the deploy branch; 69 could not verify / not configured (no App token,
 # no AWS credentials, API error, fetch failed, odd image); 70 gates failed;
 # 71 upload or invalidation failed; 72 deployed but not tagged; 75 another
 # run holds the lock past LOCK_WAIT.
@@ -45,8 +46,8 @@
 # for real and never upload or tag:
 #   DRY_RUN=1     steps 1-3, then prints the docker commands of 4-6.
 #   NO_PUBLISH=1  steps 1-4 (the gates really run in docker), prints 5-6.
-# Only in those modes WCMC_DEPLOY_CONF replaces the conf path. sudo's env_reset
-# drops all three on the CI path.
+# Only in those modes WCMC_DEPLOY_CONF replaces the conf path (the token command
+# inherits both). sudo's env_reset drops all three on the CI path.
 set -euo pipefail
 # ci-deploy-run runs under umask 077 and sudo's secure_path: reset both, so the
 # tree the container builds is readable and docker/curl/python3 are found.
@@ -94,13 +95,13 @@ if [[ $mode == deploy ]]; then
     [[ -n $(find "$conf" -maxdepth 0 -user root ! -perm -0020 ! -perm -0002 2>/dev/null) ]] ||
         die 69 "$conf is not root-owned or is writable by others"
 fi
-unset REPO BRANCH TOKEN_FILE AWS_CREDENTIALS_FILE AWS_REGION PRODUCTION_BUCKET PORTALS_BUCKET \
+unset REPO BRANCH TOKEN_COMMAND GITHUB_APP_ID GITHUB_APP_KEY_FILE AWS_CREDENTIALS_FILE AWS_REGION PRODUCTION_BUCKET PORTALS_BUCKET \
     CLOUDFRONT_DISTRIBUTION_ID AWS_CLI_IMAGE STATE_DIR GATE_TIMEOUT LOCK_WAIT
 # shellcheck source=/dev/null
 . "$conf"
 [[ ${REPO:-} =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die 69 "$conf: bad REPO"
 [[ ${BRANCH:-} =~ ^[A-Za-z0-9._/-]+$ && $BRANCH != *..* ]] || die 69 "$conf: bad BRANCH"
-[[ ${TOKEN_FILE:-} == /* ]] || die 69 "$conf: TOKEN_FILE is not an absolute path"
+[[ ${TOKEN_COMMAND:-} == /* ]] || die 69 "$conf: TOKEN_COMMAND is not an absolute path"
 [[ ${AWS_CREDENTIALS_FILE:-} == /* ]] || die 69 "$conf: AWS_CREDENTIALS_FILE is not an absolute path"
 [[ ${AWS_REGION:-} =~ ^[a-z0-9-]+$ ]] || die 69 "$conf: bad AWS_REGION"
 [[ ${PRODUCTION_BUCKET:-} =~ ^[a-z0-9.-]+$ ]] || die 69 "$conf: bad PRODUCTION_BUCKET"
@@ -131,11 +132,12 @@ if ! flock -n 9; then
 fi
 
 # ---- GitHub ----
-[[ -r $TOKEN_FILE ]] || die 69 "GitHub token file $TOKEN_FILE is not readable (vault_wcmc_data_portal_deploy_github_token not applied?)"
-token=
-IFS= read -r token <"$TOKEN_FILE" || true
+# A fresh GitHub App installation token for this run (wcmc-data-portal-github-token:
+# one repository, contents write + statuses read, valid one hour). Never printed.
+[[ -x $TOKEN_COMMAND ]] || die 69 "token command $TOKEN_COMMAND is not executable"
+token=$("$TOKEN_COMMAND" </dev/null) || die 69 "could not mint a GitHub App installation token ($TOKEN_COMMAND)"
 token=${token//[[:space:]]/}
-[[ $token =~ ^[A-Za-z0-9_.-]+$ ]] || die 69 "GitHub token file $TOKEN_FILE is empty or malformed"
+[[ $token =~ ^[A-Za-z0-9_.-]+$ ]] || die 69 "$TOKEN_COMMAND printed no usable token"
 
 # gh_api <method> <path> [json body]: sets code and body. The token reaches
 # curl as a config file on stdin, never as an argument.

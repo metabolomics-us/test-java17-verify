@@ -63,29 +63,28 @@ Logs: the CI step's output, plus `journalctl -t ci-deploy -t wcmc-data-portal-de
 | Path | What |
 |---|---|
 | `/usr/local/sbin/wcmc-data-portal-deploy` | the deploy command |
+| `/usr/local/sbin/wcmc-data-portal-github-token` | mints a one-hour installation token of the herdr-engineering GitHub App (App 5532935) for this repository only (contents write, statuses read, metadata read): JWT RS256 signed with openssl, `GET /repos/{repo}/installation`, `POST /app/installations/{id}/access_tokens`. Used by ci-deploy-run (`github_token_command`) and by the deploy (fetch, tag); prints only the token |
 | `/etc/wcmc-data-portal-deploy/deploy.conf` | repo, branch, buckets, distribution, image, timeouts (no secrets) |
 | `/var/lib/wcmc-data-portal-deploy/` | per-deploy build directories, removed after each run |
-| `~root/.config/herdr-engineering/secrets/WCMC_DATA_PORTAL_DEPLOY_GITHUB_TOKEN` | 0600, from `vault_wcmc_data_portal_deploy_github_token` |
+| `~root/.config/herdr-engineering/secrets/WCMC_DATA_PORTAL_DEPLOY_GITHUB_APP_KEY.pem` | 0600, copied on the head from `~wohlgemuth/.config/herdr-engineering/github-app/github-app.pem` (`remote_src`; never via the controller or the vault; the converge fails if the source is missing) |
 | `~root/.config/herdr-engineering/secrets/WCMC_DATA_PORTAL_DEPLOY_AWS_CREDENTIALS` | 0600, from `vault_wcmc_data_portal_deploy_aws_access_key_id` / `_secret_access_key` |
 | via `ci_ssh_deploy` | account `wcmc-data-portal-deploy`, its one key, `/etc/ci-deploy/wcmc-data-portal.conf`, `/etc/sudoers.d/ci-deploy-wcmc-data-portal`, the Warewulf guard |
 
-Secrets are written only from real vault values. Until they exist the role
-reports which are missing and every deploy fails with exit 69: nothing is ever
-deployed unverified or with made-up credentials.
+The AWS credentials are written only from real vault values. Until they exist
+the role reports which are missing and every deploy fails with exit 69: nothing
+is ever deployed unverified or with made-up credentials. There is no long-lived
+GitHub token anywhere.
 
 ## Owner actions
 
-- **Vault** (`ansible/group_vars/all/vault.yml`):
-  - `vault_wcmc_data_portal_deploy_aws_access_key_id` and
-    `vault_wcmc_data_portal_deploy_aws_secret_access_key`: an access key of the
-    existing IAM user `wcmc-data-portal-woodpecker-deploy`. The current one
-    lives only in the Woodpecker secrets `wcmc_deploy_*`, which cannot be read
-    back, so either a copy kept elsewhere or a new key
-    (`aws iam create-access-key --user-name wcmc-data-portal-woodpecker-deploy`,
-    then delete the old one once the Woodpecker secrets are retired).
-  - `vault_wcmc_data_portal_deploy_github_token`: a fine-grained token for
-    `metabolomics-us/wcmc-data-portal` only, with Contents read and write,
-    Commit statuses read, Metadata read.
+- **Vault**: `vault_wcmc_data_portal_deploy_aws_access_key_id` and
+  `vault_wcmc_data_portal_deploy_aws_secret_access_key`, an access key of the
+  existing IAM user `wcmc-data-portal-woodpecker-deploy` (added 2026-12-11).
+  Rotate with `aws iam create-access-key --user-name
+  wcmc-data-portal-woodpecker-deploy`, update the vault, apply, delete the old key.
+- **GitHub App**: the herdr-engineering App must stay installed on
+  metabolomics-us with access to wcmc-data-portal and grant Contents read/write
+  and Commit statuses read. Its key on the head is the copy source.
 - **AWS policy**: none needed. The IAM policy allows `var.ci_source_cidrs`
   (`128.120.0.0/16`), which contains the head's egress, 128.120.143.172.
 - **Woodpecker secret** `wcmc_data_portal_deploy_ssh_key`: created by

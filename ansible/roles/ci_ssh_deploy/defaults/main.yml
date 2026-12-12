@@ -32,6 +32,9 @@
 #   from               optional, overrides ci_ssh_deploy_from for this service
 #   lock_wait_seconds  optional, default ci_ssh_deploy_lock_wait_seconds
 #   env                optional dict exported to the command
+#   github_token_command  instead of github_token_file: absolute path of a
+#                      root-owned command printing a short-lived token on stdout
+#                      (e.g. a GitHub App installation token). Exactly one of the two.
 #   github_token_file  path ON THE HOST of a read-only GitHub token (contents:read
 #                      and commit statuses:read on repo). Readable by root, or by
 #                      the account when run_as == account.

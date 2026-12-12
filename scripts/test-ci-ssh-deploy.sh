@@ -106,6 +106,10 @@ reject "env key with a dash" '{"env":{"A-B":"x"}}'
 reject "lock wait not a number" '{"lock_wait_seconds":"10; id"}'
 reject "run_as with a space" '{"run_as":"a b"}'
 reject "missing token file" '{"github_token_file":""}'
+reject "token file AND token command" '{"github_token_command":"/usr/local/sbin/mint"}'
+reject "relative token command" '{"github_token_file":"","github_token_command":"mint"}'
+validate -e '{"ci_ssh_deploy_services": [{"id":"x","repo":"o/r","context":"c","command":"/x","github_token_command":"/usr/local/sbin/mint"}]}' \
+  && ok "validation accepts github_token_command instead of a token file" || bad "validation rejects github_token_command"
 reject "branch with a space" '{"branch":"de ploy"}'
 reject "branch with a semicolon" '{"branch":"deploy;id"}'
 reject "branch with .." '{"branch":"a/../b"}'
@@ -135,7 +139,7 @@ render authorized-key.j2 "$tmp/ak.line1" 1 || bad "authorized key line does not 
 bash -n "$tmp/conf/demo.conf" && ok "conf is valid shell" || bad "conf is not valid shell"
 ( set -eu; . "$tmp/conf/selfrun.conf"
   [ "$ID" = selfrun ] && [ "$REPO" = metabolomics-us/fiehnlab-slurm-cluster ] && [ "$CONTEXT" = ci/woodpecker/push/gates ] \
-  && [ "$RUN_AS" = "$me" ] && [ "$COMMAND" = /usr/bin/true ] && [ "$LOCK_WAIT" = 2 ] && [ "$TOKEN_FILE" = "$tmp/token" ] \
+  && [ "$RUN_AS" = "$me" ] && [ "$COMMAND" = /usr/bin/true ] && [ "$LOCK_WAIT" = 2 ] && [ "$TOKEN_FILE" = "$tmp/token" ] && [ -z "$TOKEN_COMMAND" ] \
   && [ "$ENV_GREETING" = "hello world" ] && [ "$ENV_DEPLOY_ENV" = test ] ) \
   && ok "conf values round-trip through the shell (env with a space included)" || bad "conf values: $(cat "$tmp/conf/selfrun.conf")"
 ( set -eu; . "$tmp/conf/demo.conf"; [ "$RUN_AS" = root ] && [ "$LOCK_WAIT" = 1800 ] && [ -z "$BRANCH" ] ) && ok "conf defaults: run_as root, lock wait 1800, BRANCH empty (default branch)" || bad "conf defaults"
@@ -271,6 +275,13 @@ sed -e 's/^ID=.*/ID=other/' "$tmp/conf/selfrun.conf" > "$tmp/conf/idmismatch.con
 drun idmismatch "$SHA"; expect "conf whose ID is another service" 69
 sed -e 's/^ID=.*/ID=notoken/' -e "s|^TOKEN_FILE=.*|TOKEN_FILE=$tmp/no-such-token|" "$tmp/conf/selfrun.conf" > "$tmp/conf/notoken.conf"
 drun notoken "$SHA"; expect "token file missing (never deploy unverified)" 69
+sed -e 's/^ID=.*/ID=bothtoken/' -e "s|^TOKEN_COMMAND=.*|TOKEN_COMMAND=/usr/bin/false|" "$tmp/conf/selfrun.conf" > "$tmp/conf/bothtoken.conf"
+drun bothtoken "$SHA"; expect "conf with TOKEN_FILE and TOKEN_COMMAND" 69
+sed -e 's/^ID=.*/ID=failcmd/' -e 's/^TOKEN_FILE=.*/TOKEN_FILE=/' -e "s|^TOKEN_COMMAND=.*|TOKEN_COMMAND=/usr/bin/false|" "$tmp/conf/selfrun.conf" > "$tmp/conf/failcmd.conf"
+drun failcmd "$SHA"; expect "token command that fails" 69
+printf '#!/bin/sh\necho "not a token; rm -rf"\n' > "$tmp/junkcmd"; chmod 755 "$tmp/junkcmd"
+sed -e 's/^ID=.*/ID=junkcmd/' -e 's/^TOKEN_FILE=.*/TOKEN_FILE=/' -e "s|^TOKEN_COMMAND=.*|TOKEN_COMMAND=$tmp/junkcmd|" "$tmp/conf/selfrun.conf" > "$tmp/conf/junkcmd.conf"
+drun junkcmd "$SHA"; expect "token command that prints no usable token" 69
 if [ ! -e /etc/ci-deploy/selfrun.conf ]; then
   out=$(CI_DEPLOY_CONF_DIR="$tmp/conf" bash "$RUN" selfrun "$SHA" 2>&1 </dev/null); rc=$?
   expect "CI_DEPLOY_CONF_DIR ignored without DRY_RUN" 64
@@ -316,6 +327,13 @@ if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
     printf 'ghp_notarealtoken000000000000000000000000\n' > "$tmp/badtoken"; chmod 600 "$tmp/badtoken"
     sed -e 's/^ID=.*/ID=badtoken/' -e "s|^TOKEN_FILE=.*|TOKEN_FILE=$tmp/badtoken|" "$tmp/conf/selfrun.conf" > "$tmp/conf/badtoken.conf"
     drun badtoken "$GREEN"; expect "rejected token (GitHub 401)" 69
+    # TOKEN_COMMAND: the token comes from a command's stdout (here: gh's own
+    # token, a real credential), with the same verification after it.
+    printf '#!/bin/sh\nexec gh auth token\n' > "$tmp/ghcmd"; chmod 755 "$tmp/ghcmd"
+    sed -e 's/^ID=.*/ID=tokcmd/' -e 's/^TOKEN_FILE=.*/TOKEN_FILE=/' -e "s|^TOKEN_COMMAND=.*|TOKEN_COMMAND=$tmp/ghcmd|" "$tmp/conf/selfrun.conf" > "$tmp/conf/tokcmd.conf"
+    drun tokcmd "$GREEN"; leak
+    if [ $rc -eq 0 ] && grep -q "would run as $me" <<<"$out"; then ok "token from TOKEN_COMMAND: green main commit -> 0"; else bad "TOKEN_COMMAND: rc=$rc out=$out"; fi
+    drun tokcmd "$RED"; leak; expect "token from TOKEN_COMMAND: red context" 66
     sed -e 's/^ID=.*/ID=otherrepo/' -e "s|^REPO=.*|REPO=metabolomics-us/no-such-repo-ci-deploy-test|" "$tmp/conf/selfrun.conf" > "$tmp/conf/otherrepo.conf"
     drun otherrepo "$GREEN"; leak; expect "repo the token cannot read" 69
     # Queueing: hold the service's lock, the run waits LOCK_WAIT (2s) and gives up.
