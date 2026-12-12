@@ -575,11 +575,11 @@ character class without `$` misses the `rounds=` and bcrypt-cost forms entirely.
 self-test discipline exists because the first three scans run during this review each
 reported "no leaks found" against a directory that had not been written to.
 
-## Who tells ops (the scheduled override audit, 2026-11-19)
+## Who tells ops (the post-merge override audit, 2026-11-19; moved off cron 2026-12-11)
 
 Detection that a gate was walked past is worthless if reading the report is a manual
-errand. Three merges sat unexamined for weeks that way. So the auditor now runs on a
-schedule and publishes to one tracking issue: `.woodpecker/audit.yml` →
+errand. Three merges sat unexamined for weeks that way. So the auditor now runs after every
+push to main (a merge is the only moment an override can happen) and publishes to one tracking issue: `.woodpecker/audit.yml` →
 `ops/ci/gate-override-audit-notify.py` → issue labelled `gate-override-audit`.
 
 `ops/ci/gate-override-audit.py` is unchanged and still the classifier. The notifier
@@ -611,32 +611,27 @@ merge and cannot certify a pipeline. Two zero-CI heads stay `no-ci-gaps`, and a 
 where CI ran keeps the ordinary reading: the rule is all-of-N with N >= 3, never a bare count,
 so it cannot drift with the size of the audit window.
 
-**The freshness rule exists and is not yet enforcing (2026-11-19, #279).** `ops/ci/audit-staleness.py`
-decides whether a recorded audit timestamp is older than grace (default 45 days for a `@daily`
-schedule) and exits 1 if it is not fresh -- including when the timestamp is missing, empty,
-unparseable, written without a UTC offset, or in the future relative to `now`. It is deliberately
-**not wired into `gates`**, for two reasons: the source of the timestamp is still undecided (a
-heartbeat file the cron commits to main, versus reading #277 over an API that is 404 without a
-token on a private repo), and a freshness check that lands before the cron does reddens every PR
-at once. Until then, staleness is still a human reading `Last run:` on #277, and that is the
-known gap, not an oversight. Try it by hand:
-
-```
-python3 ops/ci/audit-staleness.py --last-run-iso 2026-09-01T00:00:00Z   # exit 1, "stale", and the command to run
-python3 scripts/test-audit-staleness.sh                                 # 21 cases, all injected `now`
-```
+**No timer, so no heartbeat (owner decision 2026-12-11).** The audit used to be a Woodpecker
+cron (`@daily`) with a heartbeat branch and a staleness judge, none of which ever ran. All of
+that is removed: `ops/ci/woodpecker-cron-ensure.py`, `ops/ci/scheduled-jobs.tsv`,
+`ops/ci/audit-heartbeat.py`, `ops/ci/audit-staleness.py` and their tests. What is lost: a
+daily proof of life, and any way to notice "no merges for a month" versus "audit broken" -- the
+audit only runs when something merges. If it stops running, the tell is `Last run:` on the
+tracker being older than the last merge to main. An override still gets audited by the next
+merge's run at the latest, because every run covers the whole window since the earliest
+required control.
 
 ### What the issue is for
 
 * The body is rewritten on **every** conclusive run, clean included, and carries a
   `Last run:` timestamp. That timestamp is the proof of life; the comment is not.
-* A comment is posted only when the finding set changes, so a daily run cannot bury
+* A comment is posted only when the finding set changes, so a per-merge run cannot bury
   the signal. The body holds the current state, so nothing is lost by staying quiet.
 * **Nothing here ever closes it.** A clean run updates the body and leaves the issue
   open. The first revision closed the tracker on a clean sweep, which was wrong in a way
   only visible from the other side: `Last run:` lives in that body, so closing it on the
   first quiet week removed the only record that the audit runs at all, and "clean for a
-  month" became indistinguishable from "the cron died in its sleep" — the exact confusion
+  month" became indistinguishable from "the audit stopped running" — the exact confusion
   #277 was created to prevent. Closing is a human act; `find_tracking_issue()` reads open
   issues only, so a closed tracker is respected, and a later finding opens a fresh one
   rather than reopening a settled conversation.
@@ -662,38 +657,21 @@ python3 scripts/test-audit-staleness.sh                                 # 21 cas
 ### Provenance is stated in the body, not implied
 
 Every body says who triggered the run (`--triggered-by`, which CI passes as
-`$CI_PIPELINE_SOURCE`) and that **no human reviewed the output**. The notifier never
+`CI push to main ($CI_PIPELINE_SOURCE)`) and that **no human reviewed the output**. The notifier never
 writes `ops/ci/gate-overrides-acked.tsv`, and a test asserts no code path writes the
 ack ledger: an agent that acks its own findings closes the one loop nobody is supposed
 to close. The two first runs above were manual and say so in the issue.
 
-### Not enabled, and nothing in this repo can enable it
+### Operator setup
 
-The workflow is inert until an operator does both of these:
-
-1. `woodpecker-cli secret add --repository metabolomics-us/fiehnlab-slurm-cluster
-   --name gate_audit_token --value <fine-grained PAT>` — `contents: read` plus
-   `issues: read/write` on this repo only. Not the admin PAT: this job runs on a timer
-   with nobody watching, so it must not hold merge rights.
-2. Create the cron entry (`@daily`) for the repo, which needs a Woodpecker admin token.
-
-Until then the file parses and never runs. Do not read its presence as coverage.
-Without a token the notifier exits 2 naming the secret, so a renamed secret is a red
-pipeline and not a "clean" report.
-
-### The limit of this design, stated
-
-A scheduled job that stops running emits nothing, and nothing is byte-identical to
-"clean". Woodpecker cannot report that Woodpecker did not fire. Until the follow-up
-lands, "the cron stopped" is detectable only by opening the tracker and reading its
-timestamp. The next change inverts the burden: commit a heartbeat and have `gates` fail
-when the last recorded run goes older than the schedule plus grace, so every PR becomes
-the watchdog and a silent scheduler cannot survive a merge. That needs one design
-decision — where the heartbeat lives — because a per-PR commit to a fixed path on a
-branch cannot be read off the base without writing to a shared ref, which
-`--admin` merges already make contentious. Fleet alerting is still separately unresolved
-in #239: no Alertmanager exists, so this issue is a destination for *this* report only,
-not for `FleetJobFailedCritical` or cert expiry.
+The workflow needs the Woodpecker secret (events must include `push`):
+`woodpecker-cli secret add --repository metabolomics-us/fiehnlab-slurm-cluster
+--name gate_audit_token --value <fine-grained PAT>` -- `contents: read` plus
+`issues: read/write` on this repo only, never merge rights. Without it the notifier exits 2
+naming the secret, so the post-merge status `ci/woodpecker/push/audit` on main goes red
+rather than reporting "clean". That status is not a required PR context and cannot redden a
+PR; a finding or an inconclusive audit also turns it red on main, on purpose. No cron entry
+is needed or wanted; delete the old `gate-override-audit` cron in the Woodpecker UI/API.
 
 ### Running it by hand
 

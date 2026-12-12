@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-gate-override-audit-notify.sh — the scheduled auditor must report, must not
+# test-gate-override-audit-notify.sh — the post-merge auditor must report, must not
 # invent, and must be unable to call "could not look" a clean bill of health.
 #
 # WHY TESTED. ops/ci/gate-override-audit.py detects merges that landed over a red
@@ -58,16 +58,20 @@ else
   ok "--since is required; no unbounded audit"
 fi
 
-# 5. The cron workflow must not be reachable from a pull request. A workflow that
+# 5. The audit workflow must not be reachable from a pull request. A workflow that
 #    fires on both would let any PR write to the tracker and to issues in general.
 if python3 - <<'PY'
 import re, sys, pathlib
 text = pathlib.Path('.woodpecker/audit.yml').read_text()
 block = text.split('when:', 1)[1].split('steps:', 1)[0]
-sys.exit(0 if ('cron' in block and 'pull_request' not in block and 'push' not in block) else 1)
+ev = re.findall(r'event:\s*\[?([^\]\n]+)', block)
+branches = re.findall(r'branch:\s*(\S+)', block)
+ok = (ev == ['push'] and branches == ['main'] and 'pull_request' not in block
+      and 'cron' not in block and 'manual' not in block)
+sys.exit(0 if ok else 1)
 PY
 then
-  ok "audit.yml triggers on cron only: a PR cannot drive the publisher"
+  ok "audit.yml triggers on push to main only: a PR cannot drive the publisher"
 else
   bad "audit.yml trigger block is wrong: a PR must not be able to publish to the tracker"
 fi
@@ -91,10 +95,10 @@ for n in ast.walk(tree):
 sys.exit(0 if not offenders else 1)
 PY
 then
-  ok "nothing in the notifier writes the ack ledger (heartbeat aside)"
+  ok "nothing in the notifier writes the ack ledger "
 else
   bad "the notifier writes to a file; the ack ledger is a human-only record"
 fi
 
-echo "--- $([ "$fail" -eq 0 ] && echo 'the scheduled auditor reports, stays silent only when it can see, and cannot ack its own findings' || echo 'SEE FAILURES ABOVE')"
+echo "--- $([ "$fail" -eq 0 ] && echo 'the post-merge auditor reports, stays silent only when it can see, and cannot ack its own findings' || echo 'SEE FAILURES ABOVE')"
 exit "$fail"

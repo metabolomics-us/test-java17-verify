@@ -1,78 +1,41 @@
-# Woodpecker CI -- scheduled gate-override audit. Workflow 3 of 3; see gates.yml for
+# Woodpecker CI -- post-merge gate-override audit. Workflow 3 of 3; see gates.yml for
 # the toolchain gate and secrets.yml for the secret scan.
 #
-# WHAT IT DOES. Runs ops/ci/gate-override-audit.py over the PRs merged into main, and
-# publishes the result to one tracking issue (create/update/close) through
-# ops/ci/gate-override-audit-notify.py. Docs: docs/runbooks/secret-scanning.md.
+# WHAT IT DOES. After every push to main (i.e. every merge), runs
+# ops/ci/gate-override-audit.py over the PRs merged into main and publishes the result
+# to one tracking issue (create/update) through ops/ci/gate-override-audit-notify.py.
+# Docs: docs/runbooks/secret-scanning.md ("Who tells ops").
 #
-# WHY IT IS ON A SCHEDULE AT ALL. main's rulesets allow `gh pr merge --admin`, so a
-# red check can be walked past by design -- the trade buys the ability to fix a CI
-# outage during a CI outage. That makes detection the control, and detection that
-# nobody runs is not detection. Three merges (#187, #200, #197) sat unexamined for
-# weeks precisely because reading this report was a manual errand.
+# WHY A PUSH-TO-MAIN TRIGGER AND NO TIMER. main's rulesets allow `gh pr merge --admin`,
+# so a red check can be walked past by design; detection is the control. An override can
+# only happen at a merge, and a merge is exactly a push to main, so the audit runs when
+# the thing it audits happens. There is deliberately no cron/schedule anywhere in this
+# repo (owner decision 2026-12-11). Consequence, stated plainly: there is no daily
+# proof-of-life and no heartbeat. A repo with no merges is not audited, which is fine
+# because nothing can have been overridden; "the audit stopped running" is visible as
+# `Last run:` on the tracking issue being older than the last merge.
 #
-# WHY CRON AND NOT A PR TRIGGER. The question the audit answers is about main, and it
-# can only be answered after a merge. A PR-time audit cannot see a merge that has not
-# happened yet, so the schedule is not laziness -- it is the only place the question
-# has a truth value.
+# TRIGGER: PUSH TO MAIN ONLY, DELIBERATELY. No pull_request, no manual, no cron. This
+# workflow writes to the repo's issues with a real token; a PR-triggered workflow must
+# never be able to drive that token (PR content is attacker-influenced and the issue body
+# is rendered to every watcher). It is its own workflow, so its commit status
+# (ci/woodpecker/push/audit) is not a required PR context and cannot redden a PR; a
+# finding or an inconclusive audit turns the post-merge status on main red, on purpose.
+# scripts/test-gate-override-audit-notify.sh asserts this trigger block.
 #
-# THE FAILURE THIS DESIGN WORRIES ABOUT. A scheduled job that stops running emits
-# nothing, and nothing is byte-identical to "clean". Two things answer it: the issue
-# is updated on EVERY conclusive run including clean ones, so the timestamp is the
-# proof of life; and a red cron run is visible in the same UI as the overrides. What
-# cron cannot do is report its own absence -- Woodpecker cannot tell you that
-# Woodpecker did not fire. The follow-up (#279) makes `gates` fail when the last recorded
-# run goes stale, which turns every PR into the watchdog; its judge landed as
-# ops/ci/audit-staleness.py and is deliberately UNWIRED, because a freshness check with no
-# cron refreshing its timestamp would redden every PR in the repository the day it is
-# switched on. Until #280 registers this schedule and #279 wires the judge, "the cron
-# stopped" is detectable only by opening the tracking issue and reading its timestamp; that
-# is stated here rather than pretended otherwise.
-#
-# TRIGGER: CRON ONLY, DELIBERATELY. No pull_request, no push. This workflow writes to
-# the repo's issues with a real token; a PR-triggered workflow must never be able to
-# drive that token, because PR content is attacker-influenced and the issue body is
-# rendered to every watcher of the repo. scripts/test-gate-override-audit-notify.sh
-# asserts this file keeps the trigger block cron-only.
-#
-# OPERATOR SETUP -- NOT YET DONE, AND NOTHING HERE CAN DO IT
-#
-#  1. Create the Woodpecker secret, lowercased by the server:
-#         woodpecker-cli secret add --repository metabolomics-us/fiehnlab-slurm-cluster \
-#             --name gate_audit_token --value <fine-grained PAT>
-#     The token needs `contents: read` (clone), `issues: read/write` (the tracker) and
-#     `contents: write` (the heartbeat file) on THIS repo only. Not the classic PAT with
-#     repo-wide admin: this job runs on a timer with no human watching it, so its
-#     credentials should be the smallest that answer the question, and a scheduled job
-#     should never hold merge rights. `contents: write` sounds alarming next to that rule
-#     and is not the same thing: the heartbeat is pushed to the `audit-heartbeat` branch
-#     through the Contents API, and the `protect main` ruleset (include:[refs/heads/main],
-#     bypass OrganizationAdmin/RepositoryRole) still refuses this token a direct write to
-#     main. ops/ci/audit-heartbeat.py additionally refuses `--branch main` outright, so
-#     making main the target requires a deliberate code change plus a bypass grant, not a
-#     one-line flag edit.
-#  2. Register the schedule, which is the step nobody did and the reason this file has
-#     never run. The schedule is declared in ops/ci/scheduled-jobs.tsv; reconcile the
-#     server to it with
-#         WOODPECKER_TOKEN=... python3 ops/ci/woodpecker-cron-ensure.py --apply
-#     (read-only plan without --apply; it prints the diff against the server and never
-#     deletes an undeclared schedule). Underneath, that is
-#         POST /api/repos/{repo}/cron {"name":"gate-override-audit","schedule":"@daily"}
-#     The route is `/cron`, singular, and the field is `schedule` -- both read from the
-#     source of the version actually serving us (v3.20.1: server/router/api.go,
-#     server/model/cron.go), because `/crons` or `scheduler` returns 400 and a 400 at a
-#     terminal is how "the cron is broken again" starts. Permission needed is the server's
-#     MustPush on the repo, not necessarily admin: use the smallest account that has it.
-#     Until BOTH steps are done this file is inert: it exists, parses, and never runs. Do
-#     not treat its presence as coverage. `--check-triggers` runs in gates (via
-#     scripts/test-woodpecker-cron-ensure.sh), so the declaration cannot quietly point at a
-#     workflow that would ignore it.
+# OPERATOR SETUP
+#  * Woodpecker secret, lowercased by the server (events must include push):
+#        woodpecker-cli secret add --repository metabolomics-us/fiehnlab-slurm-cluster \
+#            --name gate_audit_token --value <fine-grained PAT>
+#    Token scope: `contents: read` and `issues: read/write` on THIS repo only; no merge
+#    rights. Until the secret exists the audit step fails closed (red status on main).
 #
 # Exec-host notes (image:, skip_clone, $$ for a literal shell variable, labels
 # replacing rather than adding to the server defaults) are in gates.yml.
 
 when:
-  - event: [cron]
+  - event: push
+    branch: main
 
 skip_clone: true
 
@@ -95,11 +58,9 @@ steps:
     commands:
       - 'set -eu'
       # The hive exec agent runs inside one fixed Apptainer image whose contents this
-      # repo has never enumerated. Printed every run so "python3 is not in there" is a
-      # line in a log rather than a mystery on a Sunday.
+      # repo has never enumerated; printed every run so a missing python3 is a log line.
       - 'echo "python: $(command -v python3 || echo MISSING) $(python3 -V 2>&1 || true)"'
-      - 'echo "gh    : $(command -v gh || echo "MISSING (not needed; notify.py speaks REST)")"'
-      - 'test -x ops/ci/gate-override-audit-notify.py || test -r ops/ci/gate-override-audit-notify.py'
+      - 'test -r ops/ci/gate-override-audit-notify.py'
 
   - name: audit
     image: bash
@@ -107,17 +68,8 @@ steps:
       - GATE_AUDIT_TOKEN
     commands:
       - 'set -eu'
-      # --since auto reads the window start from ops/ci/required-contexts.tsv, i.e. the
-      # date the earliest required check came into force (2026-09-23). Not a hardcoded
-      # date: 2026-11-10, when today's context name began, skips #187/#197/#200 entirely
-      # and reports a clean 39 PRs. The window is not a rolling lookback either -- after
-      # an outage the first run must still see what the missed runs would have. collect()
-      # refuses to audit a history it had to cut short, so a too-small --max is an error
-      # rather than a quieter audit.
-      # --heartbeat writes the proof-of-life timestamp to the audit-heartbeat branch, which
-      # is what #279 will read from `gates` (no secret in PR pipelines: the branch is
-      # fetchable with the clone credential this job already stages). A heartbeat that fails
-      # to be written exits 3 -- distinct from 1=findings and 2=inconclusive -- because the
-      # heartbeat is the only signal that the schedule fired, and swallowing its failure
-      # would recreate the silence this whole mechanism exists to remove.
-      - 'python3 ops/ci/gate-override-audit-notify.py --since auto --max 300 --triggered-by "cron ($CI_PIPELINE_SOURCE)" --heartbeat'
+      # --since auto reads the window start from ops/ci/required-contexts.tsv (the date
+      # the earliest required check came into force), not a hardcoded date and not a
+      # rolling lookback. collect() refuses to audit a history it had to cut short, so a
+      # too-small --max is an error rather than a quieter audit.
+      - 'python3 ops/ci/gate-override-audit-notify.py --since auto --max 300 --triggered-by "CI push to main ($CI_PIPELINE_SOURCE)"'

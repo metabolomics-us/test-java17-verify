@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gate-override-audit-notify.py -- run the gate-override audit on a schedule, publish it, fail loudly.
+"""gate-override-audit-notify.py -- run the gate-override audit after each merge to main, publish it, fail loudly.
 
 WHY THIS EXISTS. gate-override-audit.py answers "did anything land over a red gate" but
 only when someone runs it, and #240 asked who tells ops when the answer is yes. The
@@ -33,20 +33,18 @@ tracker: "could not look" must not become "all clear", and a clean sweep must no
 timestamp that proves the sweep happened.
 
 PROVENANCE IS PRINTED, NOT IMPLIED. The issue body states that this run was made by an
-agent on a schedule and that no human reviewed this output -- an acknowledgement that
+agent after a merge and that no human reviewed this output -- an acknowledgement that
 looks like a human's is how #187, #200 and #197 ended up unexamined for weeks.
 
 USAGE
     GATE_AUDIT_TOKEN=... ops/ci/gate-override-audit-notify.py \
         [--repo metabolomics-us/fiehnlab-slurm-cluster] --since 2026-11-10 \
-        [--acked ops/ci/gate-overrides-acked.tsv] [--dry-run] \
-        [--heartbeat-out FILE]
+        [--acked ops/ci/gate-overrides-acked.tsv] [--dry-run]
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -219,7 +217,7 @@ def findings_hash(report: dict[str, Any]) -> str:
     return hashlib.sha256("\n".join(keys).encode()).hexdigest()[:12]
 
 
-def body(report: dict[str, Any], repo: str, triggered_by: str = "schedule: CI cron") -> str:
+def body(report: dict[str, Any], repo: str, triggered_by: str = "CI push to main") -> str:
     verdict = report["verdict"]
     headline = {
         "clean": "No unacknowledged overrides. Every PR merged since the audit window was green",
@@ -287,7 +285,7 @@ def body(report: dict[str, Any], repo: str, triggered_by: str = "schedule: CI cr
         "",
         "---",
         f"_This issue is updated by every audit run, clean or not. If the timestamp above is "
-        f"stale relative to the schedule, the audit stopped running -- that is the failure this "
+        f"older than the last merge to main, the audit stopped running -- that is the failure this "
         f"issue exists to make visible, and it looks exactly like a quiet one._",
     ]
     return "\n".join(lines)
@@ -338,7 +336,7 @@ def ensure_label(gh: GitHub, repo: str) -> None:
     except RuntimeError:
         gh.call("POST", f"/repos/{repo}/labels",
                 {"name": LABEL, "color": "B60205", "description":
-                 "Merges that landed without a green required check; updated by the scheduled audit"})
+                 "Merges that landed without a green required check; updated by the post-merge audit"})
 
 
 def publish(gh: GitHub, repo: str, text: str, report: dict[str, Any], verdict: str, dry: bool) -> str:
@@ -366,80 +364,15 @@ def publish(gh: GitHub, repo: str, text: str, report: dict[str, Any], verdict: s
     if comment:
         summary = (f"Verdict `{verdict}`: {len(report['overrides'])} unacknowledged override(s), "
                    f"{len(report['no_ci'])} coverage gap(s), {len(report['acknowledged'])} "
-                   f"acknowledged. Body updated at `{report['ran_at']}` by the scheduled audit "
+                   f"acknowledged. Body updated at `{report['ran_at']}` by the post-merge audit "
                    f"(unattended, unreviewed).")
         if verdict == "inconclusive":
             summary = ("**Audit inconclusive** -- "
                        f"`{report.get('reason', 'no reason reported')}` -- so this is not an "
                        "all-clear, and it stays open on purpose: a closed tracker is "
-                       "indistinguishable from a cron that stopped running. " + summary)
+                       "indistinguishable from an audit that stopped running. " + summary)
         gh.call("POST", f"/repos/{repo}/issues/{number}/comments", {"body": summary})
     return f"updated #{number}" + (" and commented (finding set changed)" if comment else "")
-
-
-def load_heartbeat():
-    """Load ops/ci/audit-heartbeat.py as a module, or raise why not.
-
-    Loaded by path rather than imported: these two scripts ship together in ops/ci and run
-    on an agent whose interpreter has no installed package for this repo.
-    """
-    hb_path = AUDITOR.parent / "audit-heartbeat.py"
-    if not hb_path.is_file():
-        raise RuntimeError(f"heartbeat writer not found at {hb_path}")
-    spec = importlib.util.spec_from_file_location("audit_heartbeat", hb_path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load heartbeat writer from {hb_path}")
-    module = importlib.util.module_from_spec(spec)
-    # Registered before exec: @dataclass and some typing constructs resolve annotations
-    # through sys.modules, and a module missing from it raises at import time.
-    sys.modules["audit_heartbeat"] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def write_heartbeat(args: argparse.Namespace, report: dict[str, Any], verdict: str,
-                    outcome: str, hb) -> None:
-    """Push this run's timestamp to the heartbeat branch via ops/ci/audit-heartbeat.py.
-
-    Delegated rather than reimplemented: the writer owns the fail-closed rules (refuses to
-    rewind a newer timestamp, verifies the stored value by reading it back) and they are
-    tested there. This function supplies what only the notifier knows -- the verdict, the
-    provenance, and which tracker issue was written to.
-    """
-    # The tracker is found by label, so its number is only known from what publish did;
-    # `created #277` / `updated #277`. Recording the label instead of guessing a number
-    # keeps the heartbeat honest when the number is not in hand.
-    match = re.search(r"#(\d+)", outcome or "")
-    tracker = f"{args.repo}#{match.group(1)}" if match else f"{args.repo} label:{LABEL}"
-
-    if args.dry_run:
-        print(f"  heartbeat: dry-run, nothing written to {args.heartbeat_branch}")
-        return
-
-    branch = hb.guard_branch(args.heartbeat_branch)
-    body = hb.build_payload(
-        ran_at=report["ran_at"],
-        verdict=verdict,
-        status="ok",
-        triggered_by=args.triggered_by,
-        tracker=tracker,
-        branch=branch,
-    )
-    api = hb.GitHub(os.environ.get("API_BASE_URL", "https://api.github.com"), args.repo,
-                    args.token)
-    sha, existing = api.read("audit-heartbeat.json", branch)
-    if hb.would_rewind(existing, report["ran_at"]):
-        raise RuntimeError(
-            f"branch {branch} already records {existing!r}, newer than this run's "
-            f"{report['ran_at']!r}; refusing to rewind the heartbeat (runner clock skew)"
-        )
-    if existing:
-        body["sha"] = sha
-    api.write("audit-heartbeat.json", body)
-    _, stored = api.read("audit-heartbeat.json", branch)
-    if stored != report["ran_at"]:
-        raise RuntimeError(f"wrote {report['ran_at']!r} but the branch now reports {stored!r}")
-    print(f"  heartbeat: {args.repo}@{branch} ran_at={report['ran_at']} verdict={verdict}")
 
 
 def main() -> int:
@@ -454,37 +387,13 @@ def main() -> int:
     ap.add_argument("--token", default=os.environ.get("GATE_AUDIT_TOKEN", ""))
     ap.add_argument("--dry-run", action="store_true",
                     help="collect, audit, print the body; write nothing")
-    ap.add_argument("--triggered-by", default="schedule: CI cron",
+    ap.add_argument("--triggered-by", default="CI push to main",
                     help="who ran this, stated in the issue body. CI passes $CI_PIPELINE_SOURCE; "
                          "a manual run must say so -- provenance is stated, never implied")
-    ap.add_argument("--heartbeat-out", type=Path, default=None,
-                    help="write {ran_at, verdict, ...} for the freshness check in gates")
-    ap.add_argument("--heartbeat", action=argparse.BooleanOptionalAction, default=False,
-                    help="push the heartbeat to the audit-heartbeat branch after publishing; "
-                         "the branch, not main, because `protect main` would need a ruleset "
-                         "bypass on a timer-held credential -- see ops/ci/audit-heartbeat.py")
-    ap.add_argument("--heartbeat-branch", default="audit-heartbeat")
     args = ap.parse_args()
 
     if not AUDITOR.is_file():
         die(f"auditor not found at {AUDITOR}")
-    # Checked before any work, not at the end: publishing a tracker update and *then*
-    # discovering the heartbeat cannot be written would leave the run half-done in the one
-    # way that matters -- the issue looks refreshed while the freshness signal stays dead.
-    hb = None
-    if args.heartbeat:
-        if not args.dry_run and not args.token:
-            die("--heartbeat needs GATE_AUDIT_TOKEN (contents:write on this repo only); "
-                "nothing was collected and nothing was published. The heartbeat branch is "
-                "written only by a run that could also write it.")
-        try:
-            hb = load_heartbeat()
-            # Same guard the writer uses, run here so an unusable target is rejected before
-            # a tracker update goes out -- duplicating the reason string is how the two
-            # places would drift and one of them stops refusing main.
-            hb.guard_branch(args.heartbeat_branch)
-        except Exception as exc:  # noqa: BLE001 - a refused target is a refusal, not a crash
-            die(f"--heartbeat cannot be honoured: {exc}")
     if args.since == "auto":
         args.since = earliest_control(args.required)
     gh = GitHub(args.token)
@@ -500,30 +409,8 @@ def main() -> int:
     report["statuses_queried"] = statuses_read
     verdict = report["verdict"]
 
-    if args.heartbeat_out:
-        args.heartbeat_out.write_text(json.dumps(
-            {"ran_at": report["ran_at"], "verdict": verdict, "exit_code": code,
-             "collected": collected, "statuses_read": statuses_read,
-             "prs_audited": report["prs_audited"],
-             "api_failures": report["api_failures"], "overrides": len(report["overrides"]),
-             "no_ci": len(report["no_ci"]), "acknowledged": len(report["acknowledged"]),
-             "findings_hash": findings_hash(report)}, indent=2) + "\n")
-
     outcome = publish(gh, args.repo, body(report, args.repo, args.triggered_by), report, verdict, args.dry_run)
     print(f"audit {verdict}: {outcome}")
-    if args.heartbeat:
-        # A heartbeat that fails to be written must fail the pipeline. It is the only signal
-        # that the schedule fired, so swallowing its errors recreates the invisibility the
-        # heartbeat exists to remove. Code 3, not 1 or 2, because those already mean "the
-        # audit found findings" and "the audit could not see"; conflating them would make a
-        # broken heartbeat look like a verdict.
-        try:
-            write_heartbeat(args, report, verdict, outcome, hb)
-        except Exception as exc:  # noqa: BLE001 - any failure is an operational failure
-            print(f"HEARTBEAT FAILED ({type(exc).__name__}): {exc}", file=sys.stderr)
-            print("  the audit ran but the freshness signal was not written; gates will treat "
-                  "the last run as stale until this is fixed", file=sys.stderr)
-            return 3
     print(f"  collected={collected} prs_audited={report['prs_audited']} "
           f"api_failures={report['api_failures']} overrides={len(report['overrides'])} "
           f"no_ci={len(report['no_ci'])} acknowledged={len(report['acknowledged'])}")
