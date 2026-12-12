@@ -275,8 +275,11 @@ sed -e 's/^ID=.*/ID=other/' "$tmp/conf/selfrun.conf" > "$tmp/conf/idmismatch.con
 drun idmismatch "$SHA"; expect "conf whose ID is another service" 69
 sed -e 's/^ID=.*/ID=notoken/' -e "s|^TOKEN_FILE=.*|TOKEN_FILE=$tmp/no-such-token|" "$tmp/conf/selfrun.conf" > "$tmp/conf/notoken.conf"
 drun notoken "$SHA"; expect "token file missing (never deploy unverified)" 69
-sed -e 's/^ID=.*/ID=bothtoken/' -e "s|^TOKEN_COMMAND=.*|TOKEN_COMMAND=/usr/bin/false|" "$tmp/conf/selfrun.conf" > "$tmp/conf/bothtoken.conf"
-drun bothtoken "$SHA"; expect "conf with TOKEN_FILE and TOKEN_COMMAND" 69
+printf '#!/bin/sh\necho ghp_test_token_valid_format\n' > "$tmp/echo-token"; chmod 755 "$tmp/echo-token"
+sed -e 's/^ID=.*/ID=bothtoken/' -e "s|^TOKEN_COMMAND=.*|TOKEN_COMMAND=$tmp/echo-token|" "$tmp/conf/selfrun.conf" > "$tmp/conf/bothtoken.conf"
+out=$(DRY_RUN=1 CI_DEPLOY_CONF_DIR="$tmp/conf" bash "$RUN" bothtoken "$SHA" 2>&1 </dev/null); rc=$?
+expect "conf with TOKEN_FILE and TOKEN_COMMAND" 69
+if [ $rc -eq 69 ] && grep -q 'set TOKEN_FILE or TOKEN_COMMAND, not both' <<<"$out"; then ok "bothtoken refuses with the mutual-exclusion error"; else bad "bothtoken did not refuse with the mutual-exclusion error: $out"; fi
 sed -e 's/^ID=.*/ID=failcmd/' -e 's/^TOKEN_FILE=.*/TOKEN_FILE=/' -e "s|^TOKEN_COMMAND=.*|TOKEN_COMMAND=/usr/bin/false|" "$tmp/conf/selfrun.conf" > "$tmp/conf/failcmd.conf"
 drun failcmd "$SHA"; expect "token command that fails" 69
 printf '#!/bin/sh\necho "not a token; rm -rf"\n' > "$tmp/junkcmd"; chmod 755 "$tmp/junkcmd"
