@@ -234,6 +234,30 @@
       {{ woodpecker_runner_dir }}/clusters/whiteale-hive-failover.env
       >> {{ woodpecker_logs_dir }}/dispatch-failover.log 2>&1
 
+# A hand-made systemd timer (2026-12-07, never in git) ran the same failover
+# dispatch every 5 minutes beside the cron above. The dispatcher's lock made it
+# harmless, but it is untracked state and would outlive the cron's removal.
+- name: Stop the untracked wpci-hive-failover timer
+  ansible.builtin.systemd:
+    name: wpci-hive-failover.timer
+    state: stopped
+    enabled: false
+  failed_when: false
+
+- name: Remove the untracked wpci-hive-failover units
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}"
+    state: absent
+  loop:
+    - wpci-hive-failover.timer
+    - wpci-hive-failover.service
+  register: woodpecker_stray_failover_units
+
+- name: Reload systemd after removing the untracked failover units
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: woodpecker_stray_failover_units is changed
+
 - name: Say what this does and how long it should last
   ansible.builtin.debug:
     msg: >-

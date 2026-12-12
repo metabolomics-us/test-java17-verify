@@ -88,7 +88,8 @@ woodpecker_project_ci_defaults: {cpus: 4, memory_mib: 8192}
 # ceiling in 70 runs, so its real need is unknown: 12 GiB, re-measure.
 # Repositories not listed keep the default.
 woodpecker_project_ci_resources:
-  berlinguyinca/agar: {cpus: 4, memory_mib: 12288}           # peak >= 8.0 GiB (capped), 231 runs
+  # agar: 5 parallel workflows (owner 2026-12-11; at 3 its e2e runs queued 80 min behind each other).
+  berlinguyinca/agar: {cpus: 4, memory_mib: 12288, max_agents_per_project: 5}  # peak >= 8.0 GiB (capped), 231 runs
   berlinguyinca/inferweave-report-bench: {cpus: 2, memory_mib: 3072}  # peak 1.9 GiB, 9 runs
   InferWeave/inferweave: {cpus: 2, memory_mib: 7168}         # peak 4.6 GiB, 8 runs
   metabolomics-us/RTQC_v1: {cpus: 4, memory_mib: 8192}       # peak 5.2 GiB, 22 runs
