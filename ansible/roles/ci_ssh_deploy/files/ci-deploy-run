@@ -5,7 +5,8 @@
 # sudo as root, or directly when the service's RUN_AS is the login account).
 #
 # Loads /etc/ci-deploy/<id>.conf and, BEFORE anything is deployed, asks the
-# GitHub REST API (token from TOKEN_FILE, never in argv):
+# GitHub REST API (token from TOKEN_FILE, or printed by TOKEN_COMMAND for a
+# short-lived token such as a GitHub App installation token; never in argv):
 #   a) GET /repos/REPO, then GET /repos/REPO/compare/<sha>...<branch>, where
 #      <branch> is BRANCH from the conf or, when that is empty, the repo's
 #      default branch: status "identical" (sha is the branch head) or "ahead"
@@ -65,7 +66,7 @@ if [[ $conf_dir == /etc/ci-deploy ]] &&
     refuse 69 "$conf is not root-owned or is writable by others"
 fi
 
-unset ID REPO BRANCH CONTEXT RUN_AS COMMAND LOCK_WAIT TOKEN_FILE
+unset ID REPO BRANCH CONTEXT RUN_AS COMMAND LOCK_WAIT TOKEN_FILE TOKEN_COMMAND
 while read -r v; do unset "$v"; done < <(compgen -v ENV_ || true)
 # shellcheck source=/dev/null
 . "$conf"
@@ -77,16 +78,34 @@ while read -r v; do unset "$v"; done < <(compgen -v ENV_ || true)
 [[ ${RUN_AS:-} =~ ^[a-z_][a-z0-9_-]*$ ]] || refuse 69 "$conf: bad RUN_AS"
 [[ ${COMMAND:-} == /* ]] || refuse 69 "$conf: COMMAND is not an absolute path"
 [[ ${LOCK_WAIT:-} =~ ^[0-9]+$ ]] || refuse 69 "$conf: bad LOCK_WAIT"
-[[ ${TOKEN_FILE:-} == /* ]] || refuse 69 "$conf: TOKEN_FILE is not an absolute path"
+if [[ -n ${TOKEN_COMMAND:-} ]]; then
+    [[ -z ${TOKEN_FILE:-} ]] || refuse 69 "$conf: set TOKEN_FILE or TOKEN_COMMAND, not both"
+    [[ $TOKEN_COMMAND == /* ]] || refuse 69 "$conf: TOKEN_COMMAND is not an absolute path"
+else
+    [[ ${TOKEN_FILE:-} == /* ]] || refuse 69 "$conf: TOKEN_FILE is not an absolute path"
+fi
 
 say "request: deploy $REPO@$sha (service $id, required context '$CONTEXT')"
 
 # ---- verification ----
-[[ -r $TOKEN_FILE ]] || refuse 69 "GitHub token file $TOKEN_FILE is not readable by $me"
 token=
-IFS= read -r token <"$TOKEN_FILE" || true
-token=${token//[[:space:]]/}
-[[ $token =~ ^[A-Za-z0-9_.-]+$ ]] || refuse 69 "GitHub token file $TOKEN_FILE is empty or malformed"
+if [[ -n ${TOKEN_COMMAND:-} ]]; then
+    [[ -x $TOKEN_COMMAND ]] || refuse 69 "token command $TOKEN_COMMAND is not executable by $me"
+    # Like the conf: a command run with root's rights must be root's alone.
+    if [[ $dry == 0 ]] &&
+        [[ -z $(find "$TOKEN_COMMAND" -maxdepth 0 -user root ! -perm -0020 ! -perm -0002 2>/dev/null) ]]; then
+        refuse 69 "token command $TOKEN_COMMAND is not root-owned or is writable by others"
+    fi
+    # Its stdout is the token (never printed); its stderr explains a failure.
+    token=$("$TOKEN_COMMAND" </dev/null) || refuse 69 "token command $TOKEN_COMMAND failed"
+    token=${token//[[:space:]]/}
+    [[ $token =~ ^[A-Za-z0-9_.-]+$ ]] || refuse 69 "token command $TOKEN_COMMAND printed no usable token"
+else
+    [[ -r $TOKEN_FILE ]] || refuse 69 "GitHub token file $TOKEN_FILE is not readable by $me"
+    IFS= read -r token <"$TOKEN_FILE" || true
+    token=${token//[[:space:]]/}
+    [[ $token =~ ^[A-Za-z0-9_.-]+$ ]] || refuse 69 "GitHub token file $TOKEN_FILE is empty or malformed"
+fi
 
 # api <path>: sets code and body. The token reaches curl as a config file on
 # stdin (printf is a builtin), never as an argument.

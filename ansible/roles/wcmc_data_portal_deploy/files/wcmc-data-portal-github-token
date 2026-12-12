@@ -1,0 +1,99 @@
+#!/bin/bash
+# Managed by Ansible (wcmc_data_portal_deploy role); edits are overwritten.
+#
+# wcmc-data-portal-github-token      (as root)
+#
+# Prints a short-lived (1 h) GitHub App installation token on stdout and
+# nothing else. It is the GitHub credential for every deploy of
+# metabolomics-us/wcmc-data-portal: ci-deploy-run's branch and status checks
+# (ci_ssh_deploy TOKEN_COMMAND), the git fetch and the deploy- tag
+# (wcmc-data-portal-deploy). No long-lived token exists anywhere.
+#
+# GitHub's App authentication (docs.github.com, "Authenticating as a GitHub
+# App" / "...installation"):
+#  1. a JWT signed RS256 with the App's private key: header
+#     {"alg":"RS256","typ":"JWT"}, claims iat = now-60, exp = now+540 (at most
+#     10 minutes), iss = the App id. Signed with openssl, so no Python crypto
+#     library is needed;
+#  2. GET /repos/{owner}/{repo}/installation with that JWT: the installation
+#     that covers the repo;
+#  3. POST /app/installations/{id}/access_tokens with
+#     {"repositories": [<repo>], "permissions": {contents: write,
+#     statuses: read, metadata: read}}: the token is narrowed to this one
+#     repository and these permissions, whatever else the App may do.
+#
+# Values come from the deploy conf (GITHUB_APP_ID, GITHUB_APP_KEY_FILE, REPO).
+# Errors go to stderr and exit 69. WCMC_DEPLOY_CONF replaces the conf path
+# only with DRY_RUN=1 or NO_PUBLISH=1 (scripts/test-wcmc-data-portal-deploy.sh);
+# sudo's env_reset drops all three on the CI path.
+set -euo pipefail
+umask 077
+
+readonly API=https://api.github.com
+die() {
+    printf 'wcmc-data-portal-github-token: %s\n' "$*" >&2
+    exit 69
+}
+
+conf=/etc/wcmc-data-portal-deploy/deploy.conf
+if [[ ${DRY_RUN:-} == 1 || ${NO_PUBLISH:-} == 1 ]]; then
+    conf=${WCMC_DEPLOY_CONF:-$conf}
+else
+    export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    [[ -n $(find "$conf" -maxdepth 0 -user root ! -perm -0020 ! -perm -0002 2>/dev/null) ]] ||
+        die "$conf is missing, not root-owned or writable by others"
+fi
+[[ -f $conf ]] || die "no configuration at $conf"
+unset REPO GITHUB_APP_ID GITHUB_APP_KEY_FILE
+# shellcheck source=/dev/null
+. "$conf"
+[[ ${REPO:-} =~ ^([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$ ]] || die "$conf: bad REPO"
+repo_name=${BASH_REMATCH[2]}
+[[ ${GITHUB_APP_ID:-} =~ ^[0-9]+$ ]] || die "$conf: bad GITHUB_APP_ID"
+[[ ${GITHUB_APP_KEY_FILE:-} == /* ]] || die "$conf: GITHUB_APP_KEY_FILE is not an absolute path"
+[[ -r $GITHUB_APP_KEY_FILE ]] || die "the App key $GITHUB_APP_KEY_FILE is not readable"
+for t in curl openssl python3; do command -v "$t" >/dev/null || die "missing tool: $t"; done
+
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+now=$(date +%s)
+header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+claims=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' $((now - 60)) $((now + 540)) "$GITHUB_APP_ID" | b64url)
+sig=$(printf '%s.%s' "$header" "$claims" | openssl dgst -sha256 -sign "$GITHUB_APP_KEY_FILE" -binary | b64url) ||
+    die "could not sign the JWT with $GITHUB_APP_KEY_FILE"
+[[ -n $sig ]] || die "empty JWT signature"
+jwt="$header.$claims.$sig"
+
+# call <method> <path> [body]: sets code and body; the JWT reaches curl as a
+# config file on stdin, never as an argument.
+code=
+body=
+call() {
+    local out args=(-sS --max-time 30 --retry 2 -K - -X "$1"
+        -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28'
+        -A 'wcmc-data-portal-github-token (wcmc_data_portal_deploy role)' -w '\n%{http_code}')
+    [[ -z ${3-} ]] || args+=(-H 'Content-Type: application/json' --data-binary "$3")
+    out=$(printf 'header = "Authorization: Bearer %s"\n' "$jwt" | curl "${args[@]}" "$API$2") || return 1
+    code=${out##*$'\n'}
+    body=${out%$'\n'*}
+}
+field() {
+    printf '%s' "$body" | python3 -I -c '
+import json, sys
+v = json.load(sys.stdin).get(sys.argv[1])
+print("" if v is None else v)' "$1"
+}
+
+call GET "/repos/$REPO/installation" || die "GitHub API unreachable (GET /repos/$REPO/installation)"
+[[ $code == 200 ]] || die "GET /repos/$REPO/installation returned HTTP $code (App $GITHUB_APP_ID not installed there, or a wrong key?)"
+inst=$(field id)
+[[ $inst =~ ^[0-9]+$ ]] || die "no installation id in the response"
+
+req=$(python3 -I -c '
+import json, sys
+print(json.dumps({"repositories": [sys.argv[1]],
+                  "permissions": {"contents": "write", "statuses": "read", "metadata": "read"}}))' "$repo_name")
+call POST "/app/installations/$inst/access_tokens" "$req" || die "GitHub API unreachable (access_tokens)"
+[[ $code == 201 ]] || die "POST /app/installations/$inst/access_tokens returned HTTP $code (does the App grant contents:write and statuses:read?)"
+token=$(field token)
+[[ $token =~ ^[A-Za-z0-9_.-]+$ ]] || die "no token in the response"
+printf '%s\n' "$token"

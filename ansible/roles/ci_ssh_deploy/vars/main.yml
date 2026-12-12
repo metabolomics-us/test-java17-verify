@@ -15,7 +15,8 @@ ci_ssh_deploy_s:
   from: "{{ ci_ssh_deploy_svc.from | default(ci_ssh_deploy_from, true) }}"
   lock_wait: "{{ ci_ssh_deploy_svc.lock_wait_seconds | default(ci_ssh_deploy_lock_wait_seconds, true) }}"
   env: "{{ ci_ssh_deploy_svc.env | default({}, true) }}"
-  token_file: "{{ ci_ssh_deploy_svc.github_token_file }}"
+  token_file: "{{ ci_ssh_deploy_svc.github_token_file | default('', true) }}"
+  token_command: "{{ ci_ssh_deploy_svc.github_token_command | default('', true) }}"
 
 # sudo is used unless the command runs as the login account itself.
 ci_ssh_deploy_use_sudo: "{{ ci_ssh_deploy_s.run_as != ci_ssh_deploy_s.account }}"

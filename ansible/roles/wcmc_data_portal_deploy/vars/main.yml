@@ -8,7 +8,7 @@ wcmc_data_portal_deploy_ci_services:
     branch: "{{ wcmc_data_portal_deploy_branch }}"
     context: "{{ wcmc_data_portal_deploy_context }}"
     command: /usr/local/sbin/wcmc-data-portal-deploy
-    github_token_file: "{{ wcmc_data_portal_deploy_token_file }}"
+    github_token_command: "{{ wcmc_data_portal_deploy_token_command }}"
     pubkey: "{{ wcmc_data_portal_deploy_ci_pubkey }}"
     from: "{{ wcmc_data_portal_deploy_from }}"
     lock_wait_seconds: "{{ wcmc_data_portal_deploy_lock_wait_seconds }}"

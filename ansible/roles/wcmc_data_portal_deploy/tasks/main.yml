@@ -29,25 +29,46 @@
     group: root
     mode: "0644"
 
-- name: Deploy command
+- name: Deploy command and GitHub App token command
   ansible.builtin.copy:
-    src: wcmc-data-portal-deploy
-    dest: /usr/local/sbin/wcmc-data-portal-deploy
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
     owner: root
     group: root
     mode: "0755"
+  loop:
+    - { src: wcmc-data-portal-deploy, dest: /usr/local/sbin/wcmc-data-portal-deploy }
+    - { src: wcmc-data-portal-github-token, dest: "{{ wcmc_data_portal_deploy_token_command }}" }
 
 # Secrets: written only from real vault values. Missing ones are reported, not
 # invented; the deploy then fails loudly (exit 69) until they are applied.
-- name: GitHub token (root-only)
+# The herdr-engineering GitHub App key, copied on the head itself (remote_src):
+# it never reaches the controller or the vault (owner-approved 2026-12-11).
+- name: The GitHub App key exists on the head
+  ansible.builtin.stat:
+    path: "{{ wcmc_data_portal_deploy_github_app_key_src }}"
+    get_checksum: false
+  register: wcmc_data_portal_deploy_app_key_src
+  check_mode: false
+
+- name: Fail clearly when the GitHub App key is missing
+  ansible.builtin.assert:
+    that: wcmc_data_portal_deploy_app_key_src.stat.exists and wcmc_data_portal_deploy_app_key_src.stat.isreg
+    fail_msg: >-
+      {{ wcmc_data_portal_deploy_github_app_key_src }} (the herdr-engineering GitHub App
+      key, App {{ wcmc_data_portal_deploy_github_app_id }}) is missing on {{ inventory_hostname }};
+      wcmc-data-portal deploys cannot authenticate to GitHub without it.
+    quiet: true
+
+- name: GitHub App key for the deploy (root-only, copied on the head)
   ansible.builtin.copy:
-    content: "{{ wcmc_data_portal_deploy_github_token | trim }}\n"
-    dest: "{{ wcmc_data_portal_deploy_token_file }}"
+    src: "{{ wcmc_data_portal_deploy_github_app_key_src }}"
+    dest: "{{ wcmc_data_portal_deploy_github_app_key_file }}"
+    remote_src: true
     owner: root
     group: root
     mode: "0600"
   no_log: true
-  when: wcmc_data_portal_deploy_github_token is not match('^(|CHANGE.ME)$')
 
 - name: AWS credentials of the IAM deploy user (root-only)
   ansible.builtin.template:
@@ -69,9 +90,7 @@
       and this role is applied again (README.md, "Owner actions").
   vars:
     missing: >-
-      {{ ([] if wcmc_data_portal_deploy_github_token is not match('^(|CHANGE.ME)$')
-             else ['vault_wcmc_data_portal_deploy_github_token'])
-         + ([] if wcmc_data_portal_deploy_aws_access_key_id is not match('^(|CHANGE.ME)$')
+      {{ ([] if wcmc_data_portal_deploy_aws_access_key_id is not match('^(|CHANGE.ME)$')
              else ['vault_wcmc_data_portal_deploy_aws_access_key_id'])
          + ([] if wcmc_data_portal_deploy_aws_secret_access_key is not match('^(|CHANGE.ME)$')
              else ['vault_wcmc_data_portal_deploy_aws_secret_access_key']) }}
