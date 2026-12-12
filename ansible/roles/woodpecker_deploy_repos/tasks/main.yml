@@ -1,8 +1,19 @@
 ---
+# Validate and normalize the entries, and generate the keys the head owns, under
+# both tags: each half below needs the normalized list, and the woodpecker half
+# needs a generated key's private half for the secret value.
+- name: Validate and normalize the entries
+  ansible.builtin.import_tasks: validate.yml
+  tags: [woodpecker_deploy_repos, github_deploy_keys]
+
+- name: Keys the head generates for entries without a deploy role
+  ansible.builtin.import_tasks: generate_keys.yml
+  tags: [woodpecker_deploy_repos, github_deploy_keys]
+
 - name: Woodpecker repos and deploy secrets
   ansible.builtin.import_tasks: woodpecker.yml
   tags: [woodpecker_deploy_repos]
 
-- name: GitHub read-only deploy keys
+- name: GitHub deploy keys (read-only unless an entry says why not)
   ansible.builtin.import_tasks: github_keys.yml
   tags: [github_deploy_keys]

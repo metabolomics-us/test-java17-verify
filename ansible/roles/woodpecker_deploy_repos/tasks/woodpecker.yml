@@ -18,7 +18,7 @@
   check_mode: false
   changed_when: false
   no_log: true
-  loop: "{{ woodpecker_deploy_repos_list }}"
+  loop: "{{ woodpecker_deploy_repos_entries }}"
   loop_control: { label: "{{ item.repo }}" }
 
 - name: Activate repos that are not active
@@ -45,7 +45,7 @@
   check_mode: false
   changed_when: false
   no_log: true
-  loop: "{{ woodpecker_deploy_repos_list }}"
+  loop: "{{ woodpecker_deploy_repos_entries }}"
   loop_control: { label: "{{ item.repo }}" }
 
 - name: List each repo's secrets (Woodpecker never returns the values)
@@ -63,27 +63,40 @@
   loop: "{{ woodpecker_deploy_repos_repos.results }}"
   loop_control: { label: "{{ item.item.repo }}" }
 
+# The secret value comes from one of two places: a vault variable (value_var;
+# the forced-command deploy roles, whose CI key's private half only the vault
+# holds) or, for generate_key entries, the head's own generated private key.
+# In check mode a key that is not generated yet counts as available, so the
+# run shows "would create" instead of failing.
 - name: Build the per-repo state
   ansible.builtin.set_fact:
     woodpecker_deploy_repos_state: >-
       {{ woodpecker_deploy_repos_state | default([]) + [{
-        'id': item.item.id,
-        'repo': item.item.repo,
+        'id': e.id,
+        'repo': e.repo,
         'wp_id': (item.json.id | default(0)) if item.status == 200 else 0,
         'active': item.status == 200 and (item.json.active | default(false)),
-        'secret_name': item.item.id ~ '_deploy_ssh_key',
+        'secret_name': e.secret_name,
         'secret': (woodpecker_deploy_repos_secrets.results[idx].json | default([])
-                   | selectattr('name', 'eq', item.item.id ~ '_deploy_ssh_key') | list | first | default({})),
-        'events': item.item.events | default(['push']),
-        'value_var': item.item.value_var | default(''),
-        'have_value': (item.item.value_var | default('')) | length > 0
-                      and (lookup('vars', item.item.value_var, default='CHANGE-ME')) is not match('CHANGE.ME')
+                   | selectattr('name', 'eq', e.secret_name) | list | first | default({})),
+        'events': e.events,
+        'value_var': e.value_var,
+        'generate_key': e.generate_key,
+        'pub_sha': g.pub_sha | default(''),
+        'rotated': e.generate_key and g.stale | default(false),
+        'have_value': (g.readable | default(false) or g.pending | default(false))
+                      if e.generate_key
+                      else (e.value_var | length > 0
+                            and (lookup('vars', e.value_var, default='CHANGE-ME')) is not match('CHANGE.ME'))
       }] }}
+  vars:
+    e: "{{ item.item }}"
+    g: "{{ (woodpecker_deploy_repos_genstate | default({}))[item.item.id] | default({}) }}"
   loop: "{{ woodpecker_deploy_repos_repos.results }}"
   loop_control: { label: "{{ item.item.repo }}", index_var: idx }
   no_log: true
 
-- name: Create missing secrets that have a vault value
+- name: Create missing secrets that have a value
   ansible.builtin.uri:
     url: "{{ woodpecker_deploy_repos_api }}/repos/{{ item.wp_id }}/secrets"
     method: POST
@@ -92,17 +105,28 @@
     body_format: json
     body:
       name: "{{ item.secret_name }}"
-      value: "{{ lookup('vars', item.value_var) }}"
+      value: "{{ woodpecker_deploy_repos_secret_value }}"
       events: "{{ item.events }}"
       images: []
       note: Managed by ansible (woodpecker_deploy_repos)
     status_code: [200]
+  vars:
+    # The generated key's file ends in a newline; trimmed, so a step that writes
+    # it back with printf '%s\n' reproduces the file exactly.
+    woodpecker_deploy_repos_secret_value: >-
+      {{ ((woodpecker_deploy_repos_privkeys.results | default([]) | selectattr('item.id', 'eq', item.id)
+           | list | first | default({})).content | default('') | b64decode | trim)
+         if item.generate_key else lookup('vars', item.value_var) }}
   no_log: true
   when: item.wp_id | int > 0 and item.secret == {} and item.have_value
   loop: "{{ woodpecker_deploy_repos_state }}"
   loop_control: { label: "{{ item.repo }}" }
 
-- name: Overwrite secret values from the vault (only with woodpecker_deploy_repos_force_update)
+# Woodpecker never returns a secret's value, so an existing secret is rewritten
+# only on request (woodpecker_deploy_repos_force_update) or, for a generated
+# key, when its secret-synced marker does not match the current .pub (the
+# secret then holds a key GitHub no longer matches).
+- name: Overwrite existing secret values (force_update, or a generated key the secret does not hold)
   ansible.builtin.uri:
     url: "{{ woodpecker_deploy_repos_api }}/repos/{{ item.wp_id }}/secrets/{{ item.secret_name }}"
     method: PATCH
@@ -110,15 +134,41 @@
       Authorization: "Bearer {{ woodpecker_deploy_repos_token }}"
     body_format: json
     body:
-      value: "{{ lookup('vars', item.value_var) }}"
+      value: "{{ woodpecker_deploy_repos_secret_value }}"
       events: "{{ item.events }}"
       images: []
     status_code: [200]
+  vars:
+    # The generated key's file ends in a newline; trimmed, so a step that writes
+    # it back with printf '%s\n' reproduces the file exactly.
+    woodpecker_deploy_repos_secret_value: >-
+      {{ ((woodpecker_deploy_repos_privkeys.results | default([]) | selectattr('item.id', 'eq', item.id)
+           | list | first | default({})).content | default('') | b64decode | trim)
+         if item.generate_key else lookup('vars', item.value_var) }}
   no_log: true
   when:
-    - woodpecker_deploy_repos_force_update | bool
+    - woodpecker_deploy_repos_force_update | bool or item.rotated
     - item.secret != {}
     - item.have_value
+  loop: "{{ woodpecker_deploy_repos_state }}"
+  loop_control: { label: "{{ item.repo }}" }
+
+# Record which public key the secret now holds (see generate_keys.yml). Only
+# after the POST/PATCH above succeeded: a failure there stops the play first,
+# and the next run still sees a stale marker and retries.
+- name: Mark generated keys whose secret was just created or replaced
+  ansible.builtin.copy:
+    content: "{{ item.pub_sha }}\n"
+    dest: "{{ (woodpecker_deploy_repos_entries | selectattr('id', 'eq', item.id) | first).key_path }}.secret-synced"
+    owner: "{{ woodpecker_deploy_repos_key_owner }}"
+    group: "{{ woodpecker_deploy_repos_key_group }}"
+    mode: "0600"
+  when:
+    - item.generate_key
+    - item.pub_sha | length > 0
+    - item.wp_id | int > 0
+    - item.have_value
+    - item.secret == {} or item.rotated
   loop: "{{ woodpecker_deploy_repos_state }}"
   loop_control: { label: "{{ item.repo }}" }
 
@@ -131,13 +181,17 @@
            ~ ('' if item.secret.events | default([]) | sort == item.events | sort
                else ', differs from ' ~ (item.events | join(',')) ~ ': left as is unless force_update') ~ ')'
          if item.secret != {}
-         else ('MISSING (created from the vault)' if item.have_value else 'MISSING and no vault value: create it by hand') }}
+         else ('MISSING (created from ' ~ ('the head-generated key' if item.generate_key else 'the vault') ~ ')'
+               if item.have_value
+               else ('MISSING and the generated key is unreadable' if item.generate_key
+               else 'MISSING and no vault value: create it by hand')) }}
+      {{ '; secret did not hold the current generated key: value replaced' if item.rotated and item.secret != {} else '' }}
   loop: "{{ woodpecker_deploy_repos_state }}"
   loop_control: { label: "{{ item.repo }}" }
 
 - name: Fail when a secret is missing and cannot be created
   ansible.builtin.fail:
-    msg: "Woodpecker secret(s) missing with no vault value: {{ missing | join(', ') }}"
+    msg: "Woodpecker secret(s) missing with no value to create them from: {{ missing | join(', ') }}"
   vars:
     missing: >-
       {{ woodpecker_deploy_repos_state

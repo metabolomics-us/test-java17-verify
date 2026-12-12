@@ -1,9 +1,10 @@
 ---
-# Each deploy role generates a key pair on the head; its public half has to be a
-# READ-ONLY deploy key on the repo. Read the .pub on the head, then register it
-# from the controller with `gh` (GET compares by key material, POST only when
-# missing). Check mode only reports. Entries without a key_path have no deploy
-# key and are left out (woodpecker_deploy_repos_keyed).
+# Each deploy role (or generate_keys.yml, for generate_key entries) makes a key
+# pair on the head; its public half has to be a deploy key on the repo,
+# READ-ONLY unless the entry sets read_only: false with a write_reason. Read the
+# .pub on the head, then register it from the controller with `gh` (GET compares
+# by key material, POST only when missing). Check mode only reports. Entries with
+# no key (value_var only) are left out (woodpecker_deploy_repos_keyed).
 - name: Read the public deploy keys on the head
   ansible.builtin.slurp:
     src: "{{ item.key_path }}.pub"
@@ -29,7 +30,7 @@
     msg: >-
       gh is not installed or not authenticated on the controller
       (rc {{ woodpecker_deploy_repos_gh.rc }}); skipping GitHub deploy key registration.
-      Register each <key_path>.pub as a read-only deploy key by hand.
+      Register each <key_path>.pub as a deploy key by hand (read-only unless the entry says otherwise).
   run_once: true
   when: woodpecker_deploy_repos_gh.rc != 0
 
@@ -52,8 +53,13 @@
       {{ woodpecker_deploy_repos_gh_state | default([]) + [{
         'repo': item.repo,
         'title': item.key_title,
+        'read_only': item.read_only,
+        'write_reason': item.write_reason,
         'pub': pub,
         'listed': k.rc | default(1) == 0,
+        'stale_same_title': (k.stdout | default('[]') | from_json | selectattr('title', 'eq', item.key_title)
+                             | rejectattr('key', 'eq', pub.split()[:2] | join(' ')) | map(attribute='id') | list)
+                            if (k.rc | default(1) == 0 and pub | length > 0) else [],
         'match': (k.stdout | default('[]') | from_json | selectattr('key', 'eq', pub.split()[:2] | join(' ')) | list | first | default({}))
                  if (k.rc | default(1) == 0 and pub | length > 0) else {}
       }] }}
@@ -66,11 +72,11 @@
   run_once: true
   when: woodpecker_deploy_repos_gh.rc == 0
 
-- name: Register missing keys as read-only deploy keys
+- name: Register missing keys (read-only unless the entry has read_only false)
   ansible.builtin.command: >-
     gh api -X POST repos/{{ item.repo }}/keys
     -f title={{ item.title | quote }} -f key={{ (item.pub.split()[:2] | join(' ')) | quote }}
-    -F read_only=true
+    -F read_only={{ 'true' if item.read_only else 'false' }}
   delegate_to: localhost
   become: false
   run_once: true
@@ -86,17 +92,33 @@
       {{ item.repo }}:
       {{ 'public key not found on the head (role not applied yet?)' if item.pub | length == 0
          else ('could not list keys via gh' if not item.listed
-         else ('registered, READ-ONLY (' ~ item.match.title ~ ')' if item.match != {} and item.match.read_only
-         else ('registered but NOT read-only' if item.match != {}
-         else 'was missing: registered read-only' ))) }}
+         else ('was missing: registered ' ~ want if item.match == {}
+         else ('registered, ' ~ have ~ ' (' ~ item.match.title ~ ')'
+               ~ ('' if have == want else ': but this entry wants ' ~ want)))) }}
+      {{ ('; WARNING: older deploy key(s) with this title and other key material still registered (ids '
+          ~ item.stale_same_title | join(',') ~ '), e.g. from a regenerated key: delete them on GitHub')
+         if item.stale_same_title | default([]) | length > 0 else '' }}
+  vars:
+    want: "{{ 'READ-ONLY' if item.read_only else 'WRITE (' ~ item.write_reason ~ ')' }}"
+    have: "{{ 'READ-ONLY' if item.match.read_only | default(true) else 'WRITE' }}"
   run_once: true
   loop: "{{ woodpecker_deploy_repos_gh_state | default([]) }}"
   loop_control: { label: "{{ item.repo }}" }
 
-- name: A registered deploy key must be read-only
+# Every entry is read-only unless it says otherwise; a key with more access
+# than asked for is a failure, not a warning.
+- name: A registered deploy key must be read-only unless its entry asks for write
   ansible.builtin.fail:
     msg: "{{ item.repo }}: the deploy key is registered with write access; delete it on GitHub and re-run"
   run_once: true
-  when: item.match != {} and not item.match.read_only
+  when: item.read_only and item.match != {} and not item.match.read_only
+  loop: "{{ woodpecker_deploy_repos_gh_state | default([]) }}"
+  loop_control: { label: "{{ item.repo }}" }
+
+- name: A write entry's deploy key must not be registered read-only
+  ansible.builtin.fail:
+    msg: "{{ item.repo }}: the deploy key is registered READ-ONLY but the entry needs write; delete it on GitHub and re-run"
+  run_once: true
+  when: not item.read_only and item.match != {} and item.match.read_only
   loop: "{{ woodpecker_deploy_repos_gh_state | default([]) }}"
   loop_control: { label: "{{ item.repo }}" }

@@ -1,0 +1,114 @@
+---
+# Entries with generate_key: true have no <id>_deploy role, so the head makes the
+# key pair itself, under a root-only directory. The public half becomes the
+# GitHub deploy key (github_keys.yml); the private half becomes the Woodpecker
+# secret value (woodpecker.yml) and goes nowhere else: not git, not the vault,
+# not the log (no_log on every task that holds it).
+- name: Root-only directory for head-generated deploy keys
+  ansible.builtin.file:
+    path: "{{ woodpecker_deploy_repos_key_dir }}"
+    state: directory
+    owner: "{{ woodpecker_deploy_repos_key_owner }}"
+    group: "{{ woodpecker_deploy_repos_key_group }}"
+    mode: "0700"
+  when: generated | length > 0
+  vars:
+    generated: "{{ woodpecker_deploy_repos_entries | selectattr('generate_key') | list }}"
+
+- name: One directory per generated key
+  ansible.builtin.file:
+    path: "{{ item.key_path | dirname }}"
+    state: directory
+    owner: "{{ woodpecker_deploy_repos_key_owner }}"
+    group: "{{ woodpecker_deploy_repos_key_group }}"
+    mode: "0700"
+  loop: "{{ woodpecker_deploy_repos_entries | selectattr('generate_key') | list }}"
+  loop_control: { label: "{{ item.repo }}" }
+
+- name: Which generated keys exist already
+  ansible.builtin.stat:
+    path: "{{ item.key_path }}"
+  register: woodpecker_deploy_repos_keystat
+  check_mode: false
+  loop: "{{ woodpecker_deploy_repos_entries | selectattr('generate_key') | list }}"
+  loop_control: { label: "{{ item.repo }}" }
+
+# openssh_keypair keeps an existing valid pair, so this changes only on first
+# run (or after someone deletes the key). A new pair means the Woodpecker
+# secret, if it exists, holds a stale key: woodpecker.yml PATCHes it then.
+- name: Generate the ed25519 key pairs
+  community.crypto.openssh_keypair:
+    path: "{{ item.key_path }}"
+    type: ed25519
+    comment: "{{ item.key_title }}"
+    owner: "{{ woodpecker_deploy_repos_key_owner }}"
+    group: "{{ woodpecker_deploy_repos_key_group }}"
+    mode: "0600"
+  register: woodpecker_deploy_repos_keypairs
+  # In check mode a missing key's directory is not there either, and the module
+  # fails on that; the summary below reports such a key as pending instead.
+  when: not ansible_check_mode or woodpecker_deploy_repos_keystat.results[idx].stat.exists
+  loop: "{{ woodpecker_deploy_repos_entries | selectattr('generate_key') | list }}"
+  loop_control: { label: "{{ item.repo }}", index_var: idx }
+
+- name: Read the generated private keys (for the Woodpecker secret value only)
+  ansible.builtin.slurp:
+    src: "{{ item.key_path }}"
+  register: woodpecker_deploy_repos_privkeys
+  check_mode: false
+  failed_when: false
+  changed_when: false
+  no_log: true
+  loop: "{{ woodpecker_deploy_repos_entries | selectattr('generate_key') | list }}"
+  loop_control: { label: "{{ item.repo }}" }
+
+# Which public key the Woodpecker secret was last written from: woodpecker.yml
+# writes <key_path>.secret-synced (the .pub's SHA-256, not secret) after it
+# creates or replaces the secret. A marker that does not match the current
+# .pub means the secret holds an older key, however that happened (a key
+# regenerated under --tags github_deploy_keys, a run that failed before the
+# PATCH), so the next woodpecker run replaces it.
+- name: Read the generated public keys and their secret-synced markers
+  ansible.builtin.slurp:
+    src: "{{ item.0.key_path }}{{ item.1 }}"
+  register: woodpecker_deploy_repos_genmeta
+  check_mode: false
+  failed_when: false
+  changed_when: false
+  loop: "{{ woodpecker_deploy_repos_entries | selectattr('generate_key') | product(['.pub', '.secret-synced']) | list }}"
+  loop_control: { label: "{{ item.0.repo }}{{ item.1 }}" }
+
+# One record per generated key, keyed by entry id, for woodpecker.yml:
+#   pub_sha   SHA-256 of the .pub's type and key material ('' if no .pub yet)
+#   stale     the secret-synced marker does not match pub_sha
+#   readable  the private key was read (the secret value is available)
+#   pending   check mode, and the pair does not exist yet ("would create")
+- name: Summarize the generated keys
+  ansible.builtin.set_fact:
+    woodpecker_deploy_repos_genstate: >-
+      {{ woodpecker_deploy_repos_genstate | default({}) | combine({item.id: {
+        'pub_sha': pub_sha,
+        'synced': synced,
+        'stale': pub_sha | length > 0 and synced != pub_sha,
+        'readable': priv.content is defined,
+        'pending': ansible_check_mode and not ks.stat.exists | default(false)
+      }}) }}
+  vars:
+    meta: "{{ woodpecker_deploy_repos_genmeta.results | default([]) | selectattr('item.0.id', 'eq', item.id) | list }}"
+    pubtxt: >-
+      {{ (meta | selectattr('item.1', 'eq', '.pub') | list | first | default({})).content | default('')
+         | b64decode | trim }}
+    # Type and key material only, so a comment change is not a rotation.
+    pub_sha: "{{ (pubtxt.split()[:2] | join(' ')) | hash('sha256') if pubtxt | length > 0 else '' }}"
+    synced: >-
+      {{ (meta | selectattr('item.1', 'eq', '.secret-synced') | list | first | default({})).content | default('')
+         | b64decode | trim }}
+    ks: >-
+      {{ woodpecker_deploy_repos_keystat.results | default([])
+         | selectattr('item.id', 'eq', item.id) | list | first | default({}) }}
+    priv: >-
+      {{ woodpecker_deploy_repos_privkeys.results | default([])
+         | selectattr('item.id', 'eq', item.id) | list | first | default({}) }}
+  loop: "{{ woodpecker_deploy_repos_entries | selectattr('generate_key') | list }}"
+  loop_control: { label: "{{ item.repo }}" }
+  no_log: true

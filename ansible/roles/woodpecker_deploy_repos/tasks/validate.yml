@@ -1,0 +1,65 @@
+---
+# Fill in each entry's defaults once, so the task files below read one shape:
+#   read_only true, secret_name <id>_deploy_ssh_key, generate_key false,
+#   key_path <key_dir>/<id>/github_ed25519 for generated keys.
+# Then refuse entries that are ambiguous or ask for write access without saying why.
+- name: Start from an empty normalized list
+  ansible.builtin.set_fact:
+    woodpecker_deploy_repos_entries: []
+
+- name: Normalize the entries
+  ansible.builtin.set_fact:
+    woodpecker_deploy_repos_entries: >-
+      {{ woodpecker_deploy_repos_entries + [item | combine({
+        'read_only': item.read_only | default(true) | bool,
+        'write_reason': item.write_reason | default('') | string | trim,
+        'generate_key': gen,
+        'secret_name': item.secret_name | default(item.id | default('') ~ '_deploy_ssh_key'),
+        'events': item.events | default(['push']),
+        'value_var': item.value_var | default(''),
+        'key_path': item.key_path | default(
+            (woodpecker_deploy_repos_key_dir ~ '/' ~ item.id | default('') ~ '/github_ed25519') if gen else ''),
+        'key_title': item.key_title | default('whiteale ' ~ item.id | default('')
+            ~ (' (read-only)' if item.read_only | default(true) | bool else ' (write)'))
+      })] }}
+  vars:
+    gen: "{{ item.generate_key | default(false) | bool }}"
+  loop: "{{ woodpecker_deploy_repos_list }}"
+  loop_control: { label: "{{ item.repo | default(item.id | default('?')) }}" }
+
+- name: Each entry is complete and unambiguous
+  ansible.builtin.assert:
+    that:
+      - item.id | default('') | length > 0
+      - item.repo | default('') is match('^[^/]+/[^/]+$')
+      - item.github_id | default('') | string is match('^[0-9]+$')
+      - item.secret_name is match('^[A-Za-z0-9_]+$')
+      - item.events | length > 0
+      - item.key_path | length > 0 or item.value_var | length > 0
+      - not (item.generate_key and item.value_var | length > 0)
+      - item.read_only or item.write_reason | length > 0
+    fail_msg: >-
+      {{ item.repo | default(item.id | default('?')) }}:
+      {{ 'read_only: false needs a write_reason saying why this repo needs a WRITE deploy key'
+           if not item.read_only and item.write_reason | length == 0
+         else ('generate_key and value_var both set: the secret value would have two sources'
+           if item.generate_key and item.value_var | length > 0
+         else ('no key source: set key_path to the deploy role''s key, generate_key: true, or value_var'
+           if item.key_path | length == 0 and item.value_var | length == 0
+         else 'needs id, repo (owner/name), numeric github_id, a [A-Za-z0-9_] secret_name and events')) }}
+    quiet: true
+  loop: "{{ woodpecker_deploy_repos_entries }}"
+  loop_control: { label: "{{ item.repo | default(item.id | default('?')) }}" }
+
+- name: Entry ids, and secret names per repo, are unique
+  ansible.builtin.assert:
+    that:
+      - ids | unique | length == ids | length
+      - secrets | unique | length == secrets | length
+    fail_msg: "duplicate entry id or repo secret: ids {{ ids }}, secrets {{ secrets }}"
+    quiet: true
+  vars:
+    ids: "{{ woodpecker_deploy_repos_entries | map(attribute='id') | list }}"
+    secrets: >-
+      {{ woodpecker_deploy_repos_entries | map(attribute='repo')
+         | zip(woodpecker_deploy_repos_entries | map(attribute='secret_name')) | map('join', ':') | list }}

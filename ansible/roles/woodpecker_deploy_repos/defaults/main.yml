@@ -2,6 +2,8 @@
 # Bookkeeping for the forced-command deploy roles (<id>_deploy): the Woodpecker
 # side (repo ACTIVE, secret <id>_deploy_ssh_key present) and the GitHub side
 # (the read-only deploy key the head generated is registered on the repo).
+# Also, opt-in per entry, a deploy key the head generates itself for a repo with
+# no deploy role (generate_key), whose private half becomes the repo secret.
 # Woodpecker's API is reachable only on the head, so part A runs there; part B
 # runs on the controller through `gh`. Nothing here touches Woodpecker's server
 # config or agents. Tags: woodpecker_deploy_repos, github_deploy_keys.
@@ -14,20 +16,39 @@ woodpecker_deploy_repos_token: "{{ vault_woodpecker_admin_api_token | default(''
 # flag an existing secret's value is never touched.
 woodpecker_deploy_repos_force_update: false
 
-# The entries that have a GitHub deploy key (key_path), for tasks/github_keys.yml.
-woodpecker_deploy_repos_keyed: "{{ woodpecker_deploy_repos_list | selectattr('key_path', 'defined') | list }}"
+# The entries that have a GitHub deploy key, for tasks/github_keys.yml (read after
+# tasks/validate.yml has built woodpecker_deploy_repos_entries).
+woodpecker_deploy_repos_keyed: "{{ woodpecker_deploy_repos_entries | selectattr('key_path') | list }}"
+
+# Head-generated keys (generate_key entries) live in <key_dir>/<id>/github_ed25519,
+# root-only. The private half leaves the head only as the Woodpecker secret.
+woodpecker_deploy_repos_key_dir: /var/lib/woodpecker-deploy-repos
+woodpecker_deploy_repos_key_owner: root
+woodpecker_deploy_repos_key_group: root
 
 # Entries:
-#   id         deploy role prefix; the secret is <id>_deploy_ssh_key
-#   repo       owner/name (same on Woodpecker and GitHub)
-#   github_id  numeric GitHub repo id (forge_remote_id for activation)
-#   value_var  optional: name of the vault variable holding the private key
-#   events     optional: secret events, default [push]
-#   key_path   optional: the head's generated GitHub deploy key (private half;
-#              .pub beside it). Entries without one have no GitHub deploy key
-#              (wcmc_data_portal fetches with a token) and are skipped by the
-#              GitHub half (tasks/github_keys.yml).
-#   key_title  title for the GitHub deploy key when it has to be registered
+#   id            deploy role prefix (or a unique name); the secret is <id>_deploy_ssh_key
+#   repo          owner/name (same on Woodpecker and GitHub)
+#   github_id     numeric GitHub repo id (forge_remote_id for activation)
+#   value_var     optional: name of the vault variable holding the secret's value
+#   events        optional: secret events, default [push]
+#   key_path      the head's generated GitHub deploy key (private half; .pub beside it).
+#                 Optional with value_var: an entry with neither key_path nor
+#                 generate_key has no GitHub deploy key (wcmc_data_portal fetches
+#                 with a token) and is skipped by the GitHub half.
+#   key_title     title for the GitHub deploy key when it has to be registered
+# Opt-in:
+#   secret_name   override the secret name (default <id>_deploy_ssh_key)
+#   generate_key  true: no deploy role makes this key; the head generates an
+#                 ed25519 pair at <key_dir>/<id>/github_ed25519 (key_path may
+#                 override) and the secret value is its PRIVATE half. Not
+#                 together with value_var. <key_path>.secret-synced records
+#                 which .pub the secret was written from; a mismatch (new
+#                 pair) replaces the existing secret on the next run.
+#   read_only     default true. false registers a WRITE deploy key and is refused
+#                 unless write_reason says why; the run then fails if GitHub has
+#                 the key read-only (and, for every other entry, if it has write).
+#   write_reason  required with read_only: false
 woodpecker_deploy_repos_list:
   - id: studyinterface
     repo: metabolomics-us/studyinterface-mcp
@@ -70,9 +91,21 @@ woodpecker_deploy_repos_list:
     github_id: 1465120483
     value_var: vault_insight_deploy_ci_ssh_key
     # deploy.yml also runs on a 15-minute cron reconciler, which needs the key.
-    events: [cron, push]
+    events: [push]
     key_path: "{{ insight_state_dir | default('/var/lib/insight-deploy') }}/github_ed25519"
     key_title: whiteale insight-deploy (read-only)
+  # GitHub Pages publish for the lab board (.woodpecker.yml, publish step on push
+  # to main): the step pushes site/ to gh-pages over SSH with this key. No deploy
+  # role; the head generates the pair and the private half is the repo secret.
+  - id: wcmc_lab_board_pages
+    repo: metabolomics-us/wcmc-lab-board
+    github_id: 1484186989
+    generate_key: true
+    read_only: false
+    write_reason: CI publish step pushes the built site to the gh-pages branch
+    secret_name: wcmc_lab_board_pages_deploy_key
+    events: [push]
+    key_title: whiteale wcmc-lab-board gh-pages publish (write)
   # The host fetches with a GitHub token (roles/wcmc_data_portal_deploy), so no
   # deploy key: no key_path.
   - id: wcmc_data_portal
