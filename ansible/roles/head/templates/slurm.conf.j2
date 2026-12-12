@@ -61,8 +61,15 @@ SlurmdLogFile=/var/log/slurm/slurmd.log
 # runtime to every other node once its prepare service is active after a reboot.
 # kvm-node-[7,8,9] rebooted into the overlay on 2026-12-10; kvm-node-[4-6] were prepared live the same night
 # (wpci-docker-node-prepare, no reboot). All passed the role's readiness probe.
-NodeName=kvm-node-[1,3-8] Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=57000 TmpDisk=900000 Feature=g7,docker
-NodeName=kvm-node-9 Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=245000 TmpDisk=1800000 Feature=bigmem,docker
+#
+# Weight: Slurm fills the lowest-weight nodes that fit a job first. The 57 GB
+# nodes are weight 1 and kvm-node-9 (245 GB, the only node that fits a job over
+# ~55 GB) is weight 100, so small and medium jobs pack onto the small nodes and
+# node 9 stays free for big jobs as long as possible (owner request 2026-12-11).
+# Weight only orders placement: when the small nodes are full, jobs still go to
+# node 9 rather than wait.
+NodeName=kvm-node-[1,3-8] Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=57000 TmpDisk=900000 Feature=g7,docker Weight=1
+NodeName=kvm-node-9 Sockets=2 CoresPerSocket=6 ThreadsPerCore=2 RealMemory=245000 TmpDisk=1800000 Feature=bigmem,docker Weight=100
 
 # ---- Partitions (spec §5.4) ----
 # PriorityTier: `low` is strictly lowest. CI runs in `low` and must wait behind
