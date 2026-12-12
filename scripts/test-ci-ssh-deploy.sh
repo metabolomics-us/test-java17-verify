@@ -281,10 +281,14 @@ out=$(DRY_RUN=1 CI_DEPLOY_CONF_DIR="$tmp/conf" bash "$RUN" bothtoken "$SHA" 2>&1
 expect "conf with TOKEN_FILE and TOKEN_COMMAND" 69
 if [ $rc -eq 69 ] && grep -q 'set TOKEN_FILE or TOKEN_COMMAND, not both' <<<"$out"; then ok "bothtoken refuses with the mutual-exclusion error"; else bad "bothtoken did not refuse with the mutual-exclusion error: $out"; fi
 sed -e 's/^ID=.*/ID=failcmd/' -e 's/^TOKEN_FILE=.*/TOKEN_FILE=/' -e "s|^TOKEN_COMMAND=.*|TOKEN_COMMAND=/usr/bin/false|" "$tmp/conf/selfrun.conf" > "$tmp/conf/failcmd.conf"
-drun failcmd "$SHA"; expect "token command that fails" 69
+out=$(DRY_RUN=1 CI_DEPLOY_CONF_DIR="$tmp/conf" bash "$RUN" failcmd "$SHA" 2>&1 </dev/null); rc=$?
+expect "token command that fails" 69
+if [ $rc -eq 69 ] && grep -q 'token command .* failed' <<<"$out"; then ok "failcmd refuses with the token command error"; else bad "failcmd did not refuse with the token command error: $out"; fi
 printf '#!/bin/sh\necho "not a token; rm -rf"\n' > "$tmp/junkcmd"; chmod 755 "$tmp/junkcmd"
 sed -e 's/^ID=.*/ID=junkcmd/' -e 's/^TOKEN_FILE=.*/TOKEN_FILE=/' -e "s|^TOKEN_COMMAND=.*|TOKEN_COMMAND=$tmp/junkcmd|" "$tmp/conf/selfrun.conf" > "$tmp/conf/junkcmd.conf"
-drun junkcmd "$SHA"; expect "token command that prints no usable token" 69
+out=$(DRY_RUN=1 CI_DEPLOY_CONF_DIR="$tmp/conf" bash "$RUN" junkcmd "$SHA" 2>&1 </dev/null); rc=$?
+expect "token command that prints no usable token" 69
+if [ $rc -eq 69 ] && grep -q 'printed no usable token' <<<"$out"; then ok "junkcmd refuses with the no-usable-token error"; else bad "junkcmd did not refuse with the no-usable-token error: $out"; fi
 if [ ! -e /etc/ci-deploy/selfrun.conf ]; then
   out=$(CI_DEPLOY_CONF_DIR="$tmp/conf" bash "$RUN" selfrun "$SHA" 2>&1 </dev/null); rc=$?
   expect "CI_DEPLOY_CONF_DIR ignored without DRY_RUN" 64
