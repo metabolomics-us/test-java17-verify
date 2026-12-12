@@ -1,0 +1,24 @@
+steps:
+  check-java17:
+    image: bash
+    commands:
+      - echo "=== JAVA_HOME_17 verification ==="
+      - echo "JAVA_HOME_17=${JAVA_HOME_17:-NOT_SET}"
+      - echo "SDKMAN_DIR=${SDKMAN_DIR:-NOT_SET}"
+      - echo "BASH_ENV=${BASH_ENV:-NOT_SET}"
+      - |
+        if [ -n "${JAVA_HOME_17:-}" ]; then
+          echo "✓ JAVA_HOME_17 is exported"
+          ls -la "$JAVA_HOME_17/bin/java" 2>&1 | head -1
+          "$JAVA_HOME_17/bin/java" -version 2>&1 | head -1
+        else
+          echo "✗ JAVA_HOME_17 is NOT set"
+          exit 1
+        fi
+      - |
+        if [ -n "${SDKMAN_DIR:-}" ] && [ -d "$SDKMAN_DIR" ]; then
+          echo "✓ SDKMAN_DIR is set to $SDKMAN_DIR"
+          ls "$SDKMAN_DIR/candidates/java/" | grep "17\." || echo "No JDK 17 found"
+        else
+          echo "✗ SDKMAN_DIR is NOT set"
+        fi
