@@ -8,6 +8,7 @@ must prove cgroup containment before this agent registers with CI.
 """
 import json
 import hashlib
+import ipaddress
 import stat
 import os
 from pathlib import Path
@@ -149,6 +150,11 @@ def daemon_environment(base, runtime):
     env = {k: v for k, v in base.items() if k in ('PATH', 'HOME', 'LANG')}
     env.update(XDG_RUNTIME_DIR=str(runtime), DOCKER_HOST='unix://' + str(runtime / 'docker.sock'),
                DOCKERD_ROOTLESS_ROOTLESSKIT_NET='slirp4netns',
+               # The default "builtin" port driver makes Docker bind each
+               # published port only on the namespace's 127.0.0.1, which a step
+               # container cannot reach. The slirp4netns driver binds it on the
+               # namespace's own address (tap0), see published_port_rules().
+               DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER='slirp4netns',
                DOCKERD_ROOTLESS_ROOTLESSKIT_STATE_DIR=str(runtime / 'rootlesskit'),
                # Warewulf boots these nodes from rootfs, where pivot_root is
                # unavailable. Docker's supported RAM-disk mode keeps the same
@@ -182,6 +188,69 @@ def remap_socket(rootless_pid, socket, env):
                     'wpci-socket', str(socket)], env=env, check=True, timeout=15)
 
 
+def published_port_rules(child_ip):
+    """iptables rules that make published ports answer on every daemon address.
+
+    Step containers reach the daemon's published ports the way Testcontainers
+    and docker-compose tests do on a normal host: at their network's gateway
+    (Testcontainers' gateway_ip mode, used inside a container with a unix
+    socket), or at the default bridge's 172.17.0.1. In the rootless namespace
+    Docker listens and DNATs only on `child_ip` (tap0), so a connection to a
+    gateway was refused (lowcarbconsultant pipelines 848/849, 2026-12-11).
+    These rules run after Docker's own DOCKER chain and send any other
+    local destination to the same port on `child_ip`, where docker-proxy
+    forwards it to the container. The namespace belongs to this job alone.
+    """
+    address = ipaddress.ip_address(child_ip)
+    if address.version != 4 or not address.is_private or address.is_loopback:
+        raise ValueError('unexpected RootlessKit child address: ' + child_ip)
+    return [['-t', 'nat', '-A', 'PREROUTING', '-m', 'addrtype', '--dst-type', 'LOCAL',
+             '!', '-d', str(address) + '/32', '-p', proto, '-j', 'DNAT', '--to-destination', str(address)]
+            for proto in ('tcp', 'udp')]
+
+
+# allow-direct-routing (Docker >= 28) drops Docker's raw-table rule that
+# discards packets for a container's IP arriving from any interface but its
+# own bridge, so a step container can reach a container it started on another
+# network by its bridge IP (with cross_network_rule() for the filter table).
+# The only link out of this namespace is slirp4netns, which routes nothing
+# to container addresses.
+DAEMON_CONFIG = {'allow-direct-routing': True}
+
+
+def cross_network_rule():
+    """The filter rule that lets a step container reach containers on other networks.
+
+    Woodpecker puts steps on a per-workflow network (wp_..._default); a
+    container a step starts with plain `docker run` lands on the default
+    bridge. Docker isolates bridges from each other, so fetching
+    http://<that container's bridge IP>:<port> from the step timed out.
+    The namespace serves one workflow of one project, so that isolation
+    protects nothing here. DOCKER-USER runs before Docker's isolation chains
+    and Docker never rewrites it. Only bridge-to-bridge traffic is accepted:
+    nothing that enters or leaves through tap0, the namespace's only link out.
+    """
+    return ['-t', 'filter', '-I', 'DOCKER-USER', '!', '-i', 'tap0', '!', '-o', 'tap0', '-j', 'ACCEPT']
+
+
+def child_address(addresses):
+    """The single IPv4 address of tap0, from `ip -j -4 addr show dev tap0`."""
+    found = [a['local'] for link in json.loads(addresses) for a in link.get('addr_info', [])
+             if a.get('family') == 'inet']
+    if len(found) != 1:
+        raise ValueError('expected exactly one IPv4 address on the RootlessKit tap0 device')
+    return found[0]
+
+
+def route_step_traffic(rootless_pid, env):
+    enter = ['nsenter', '--target', str(rootless_pid), '--user', '--preserve-credentials', '--mount', '--net']
+    child_ip = child_address(subprocess.check_output(enter + ['ip', '-j', '-4', 'addr', 'show', 'dev', 'tap0'],
+                                                     env=env, text=True, timeout=15))
+    for rule in published_port_rules(child_ip) + [cross_network_rule()]:
+        subprocess.run(enter + ['iptables', '-w', '10'] + rule, env=env, check=True, timeout=30)
+    return child_ip
+
+
 def main():
     name = identity(os.environ)
     if os.getuid() == 0:
@@ -210,8 +279,8 @@ def main():
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, interrupted)
     daemon_env = daemon_environment(os.environ, runtime)
-    # An empty explicit daemon config avoids inherited user daemon settings.
-    (runtime / 'daemon.json').write_text('{}')
+    # An explicit daemon config avoids inherited user daemon settings.
+    (runtime / 'daemon.json').write_text(json.dumps(DAEMON_CONFIG))
     docker = ['docker', '--host=' + daemon_env['DOCKER_HOST']]
     try:
         daemon = subprocess.Popen(['dockerd-rootless.sh', '--config-file=' + str(runtime / 'daemon.json'),
@@ -235,6 +304,7 @@ def main():
             preload_images(docker, daemon_env, *bootstrap)
         rootless_pid = int((runtime / 'rootlesskit' / 'child_pid').read_text())
         remap_socket(rootless_pid, runtime / 'docker.sock', daemon_env)
+        route_step_traffic(rootless_pid, daemon_env)
         # RootlessKit does not create a PID namespace unless --pidns is set.
         # Our clean daemon environment does not permit that override, so the
         # daemon's State.Pid is a host PID, even though the container has PID 1.
