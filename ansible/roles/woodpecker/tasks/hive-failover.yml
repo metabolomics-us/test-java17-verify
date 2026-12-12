@@ -125,6 +125,28 @@
     key_file: "/home/{{ woodpecker_ci_user }}/.ssh/woodpecker-slurm_deploy"
     accept_newhostkey: true
 
+# Shared SDKMAN toolchain (woodpecker-slurm docs/ci-toolchain.md): agents bind
+# <WPCI_DATA>/sdkman read-only and export JAVA_HOME_17 etc. when it exists. It is
+# filled by a Slurm job inside ci.sif (curl/unzip/zip are not on the nodes, and
+# the head is no place for the downloads), so this role only checks for it and
+# prints the exact command when it is missing (as it does for ci.sif).
+- name: Note whether the shared SDKMAN toolchain is installed (failover)
+  ansible.builtin.stat:
+    path: "{{ woodpecker_runner_dir | dirname }}/sdkman/bin/sdkman-init.sh"
+  register: woodpecker_sdkman
+
+- name: Say how to install it when it is missing (failover)
+  ansible.builtin.debug:
+    msg: >-
+      No shared SDKMAN at {{ woodpecker_runner_dir | dirname }}/sdkman: pipelines get
+      no JAVA_HOME_17 and `sdk` fails. Install it once, as {{ woodpecker_ci_user }}
+      on the head (safe to re-run): sbatch --partition={{ woodpecker_ci_partition }}
+      --mem=4G --cpus-per-task=2 --time=00:30:00 --chdir=/ --wrap "apptainer exec
+      --no-home --bind {{ woodpecker_runner_dir | dirname }}
+      {{ woodpecker_runner_dir | dirname }}/images/ci.sif bash
+      {{ woodpecker_runner_dir }}/scripts/bootstrap-sdkman.sh"
+  when: not woodpecker_sdkman.stat.exists
+
 - name: The failover env file exists in the clone
   ansible.builtin.stat:
     path: "{{ woodpecker_runner_dir }}/clusters/whiteale-hive-failover.env"
