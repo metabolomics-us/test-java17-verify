@@ -133,13 +133,20 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password
 MaxAuthTries 4
-# Lab sources (ansible group_vars ssh_trusted_sources) are exempt from sshd's per-source penalties.
-PerSourcePenaltyExemptList 192.168.5.0/24,128.120.136.17/32,128.120.143.36/32
 # From the .5 cluster fabric: allow password auth for non-root; root stays key-only.
 Match Address 192.168.5.0/24
     PasswordAuthentication yes
     PermitRootLogin prohibit-password
 SSHEOF
+# Lab sources (ansible group_vars ssh_trusted_sources) are exempt from sshd's per-source penalties, but
+# only on OpenSSH >= 9.8, where PerSourcePenaltyExemptList exists: Rocky 9's stock 8.7p1 treats it as a
+# fatal 'Bad configuration option' and sshd would not start on first boot. Same gate as the common role.
+# Inserted before the Match block, since a global keyword after it would apply only inside the Match.
+sshd_ver=$(rpm -q --qf '%{VERSION}' openssh-server 2>/dev/null | sed 's/p.*//')
+if [ -n "$sshd_ver" ] && [ "$(printf '%s\n' 9.8 "$sshd_ver" | sort -V | head -1)" = 9.8 ]; then
+  sed -i '/^# From the .5 cluster fabric/i # Lab sources (group_vars ssh_trusted_sources) are exempt from sshd'"'"'s per-source penalties\nPerSourcePenaltyExemptList 192.168.5.0/24,128.120.136.17/32,128.120.143.36/32' \
+    /etc/ssh/sshd_config.d/99-hardening.conf
+fi
 chmod 600 /etc/ssh/sshd_config.d/99-hardening.conf
 
 # admin has no password by design (see the header note). Lock it explicitly rather
@@ -156,6 +163,8 @@ if dnf -y install epel-release && dnf -y install fail2ban; then
 [sshd]
 enabled  = true
 backend  = systemd
+# Never ban the lab's own sources (ansible group_vars ssh_trusted_sources).
+ignoreip = 127.0.0.1/8 ::1 192.168.5.0/24 128.120.136.17/32 128.120.143.36/32
 maxretry = 4
 findtime = 10m
 bantime  = 1h
