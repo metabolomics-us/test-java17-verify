@@ -112,3 +112,9 @@ woodpecker_deploy_repos_list:
     repo: metabolomics-us/wcmc-data-portal
     github_id: 1457177134
     value_var: vault_wcmc_data_portal_deploy_ci_ssh_key
+  - id: airtable
+    repo: metabolomics-us/airtable-mcp
+    github_id: 1492858001
+    value_var: vault_airtable_deploy_ci_ssh_key
+    key_path: "{{ airtable_deploy_dir | default('/var/lib/airtable-deploy') }}/github_ed25519"
+    key_title: whiteale airtable-deploy (read-only)

@@ -65,3 +65,10 @@ feb61e7c10a5c3783bfebd8a00f6a4b1b6545c953131d328e67e74fdc8019c66
 # 1 fingerprint(s): scripts/test-ci-cache.sh:246 at 2d6a7c5 (replaced by a
 # runtime-generated value in the next commit; the old commit stays in history)
 5981488206d8a20b5a8447def7f8b628c497f85521e65685c5068e92cb7d1846
+
+# Airtable base ID (apphEWYaBGRfF7j4X) -- a public resource identifier, not a
+# credential. The base ID appears in every Airtable API URL and is visible to
+# anyone with read access to the base. The secret is the PAT (vaulted).
+# 1 fingerprint(s), 1 finding(s), 1 site(s):
+#   ansible/roles/airtable_deploy/defaults/main.yml:43
+7b00431c85e55cccfeeede1bdb0b53ef3fb8ddc1c456f5d7f02e3d759b1b795e
