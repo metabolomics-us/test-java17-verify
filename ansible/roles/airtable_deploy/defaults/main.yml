@@ -1,0 +1,49 @@
+---
+# airtable.mcp.metabolomics.us: the read-only Airtable MCP server on the head.
+# Code reaches it from metabolomics-us/airtable-mcp by the studyinterface/minix/masswiki
+# pattern: a push to main runs a Woodpecker step that asks, over a forced-command key,
+# for "deploy <sha>"; the head re-checks the SHA against GitHub and runs the repo's
+# deploy/whiteale/deploy.sh. nginx's vhost is in roles/nginx.
+# Runbook: docs/runbooks/mcp-airtable.md
+airtable_deploy_user: airtable-deploy
+airtable_deploy_repo: git@github.com:metabolomics-us/airtable-mcp.git
+airtable_deploy_dir: /var/lib/airtable-deploy
+airtable_deploy_log_dir: /var/log/airtable-deploy
+# Where the CI agents connect from: the studyinterface_deploy_from ranges.
+airtable_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
+# Public half of the key held by the Woodpecker secret airtable_deploy_ci_ssh_key
+# (events: push only) on metabolomics-us/airtable-mcp. While empty the deploy account
+# gets NO authorized key, so nothing can reach the forced command.
+# Populated after the first ansible run generates the key pair on the head.
+airtable_deploy_ci_pubkey: ""
+
+# The service runs from a Python 3.12 venv (the MCP SDK needs >= 3.10; the head's
+# python3 is 3.9). deploy/whiteale/deploy.sh builds the venv with this interpreter.
+airtable_mcp_python: /usr/bin/python3.12
+# Loopback port the service listens on; the nginx upstream in
+# roles/nginx/files/conf.d/airtable-mcp.conf must match.
+airtable_mcp_port: 8086
+airtable_mcp_hostname: airtable.mcp.metabolomics.us
+airtable_mcp_allowed_groups: mcp-airtable,Administrators
+
+# Runtime configuration (/etc/airtable-mcp/env). The Airtable PAT is vaulted; it is
+# referenced with a default so a converge before the vault entry exists renders an empty
+# token (the service then refuses to start: its config fails closed) instead of aborting
+# the play. Never put a real value here.
+airtable_mcp_env:
+  AIRTABLE_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
+  # Same Cognito pool and client-id allowlist as studyinterface/minix/masswiki.
+  AIRTABLE_MCP_OIDC_CLIENT_IDS: "{{ mcp_cognito_client_ids }}"
+  AIRTABLE_MCP_OIDC_JWKS_URI: "{{ mcp_cognito_issuer }}/.well-known/jwks.json"
+  AIRTABLE_MCP_ALLOWED_GROUPS: "{{ airtable_mcp_allowed_groups }}"
+  AIRTABLE_MCP_PUBLIC_URL: "https://{{ airtable_mcp_hostname }}/mcp"
+  AIRTABLE_MCP_ALLOWED_HOSTS: "{{ airtable_mcp_hostname }},localhost:*,127.0.0.1:*"
+  AIRTABLE_MCP_PORT: "{{ airtable_mcp_port }}"
+  # Airtable API config.
+  AIRTABLE_BASE_ID: apphEWYaBGRfF7j4X
+  AIRTABLE_TOKEN: "{{ vault_airtable_pat | default('') }}"
+  # Rate limiting (A13): 5 calls/s, burst 10, 429 Retry-After.
+  AIRTABLE_RATE_RPS: "5"
+  AIRTABLE_RATE_BURST: "10"
+  # Polling interval for at_changes (A11): 1 minute.
+  AIRTABLE_POLL_INTERVAL: "60"

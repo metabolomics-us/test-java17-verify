@@ -1,0 +1,19 @@
+[Unit]
+Description=Airtable MCP (read-only)
+After=network.target
+
+[Service]
+# venv/bin/python, not the console script: deploy.sh builds the venv in a staging
+# directory and moves it into place, and a venv's python symlink survives the move
+# while generated script shebangs would not.
+ExecStart=/opt/airtable-mcp/venv/bin/python -m airtable_mcp --host 127.0.0.1
+WorkingDirectory=/opt/airtable-mcp
+EnvironmentFile=/etc/airtable-mcp/env
+Restart=always
+RestartSec=5
+User=root
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
