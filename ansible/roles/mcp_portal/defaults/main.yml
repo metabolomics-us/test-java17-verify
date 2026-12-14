@@ -28,6 +28,7 @@ mcp_portal_probes:
   - { id: inferweave, url: "https://inferweave.mcp.metabolomics.us/healthz" }
   - { id: masswiki, url: "https://masswiki.mcp.metabolomics.us/healthz" }
   - { id: denoise, url: "https://denoise.mcp.metabolomics.us/healthz" }
+  - { id: specdenoise, url: "https://specdenoise.mcp.metabolomics.us/healthz" }
   - { id: cts-lite, url: "https://cts-lite.mcp.metabolomics.us/healthz" }
   - { id: gcbinbase, url: "https://gcbinbase.mcp.metabolomics.us/healthz" }
   - { id: minix, url: "https://minix.mcp.metabolomics.us/healthz" }

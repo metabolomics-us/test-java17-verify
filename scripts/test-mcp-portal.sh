@@ -116,7 +116,7 @@ PY
 grep -q "OnUnitActiveSec={{ mcp_portal_status_interval }}" "$ROLE/tasks/main.yml" \
   && grep -q '^mcp_portal_status_interval: 60s' "$ROLE/defaults/main.yml" \
   && ok "timer runs every 60 s" || bad "timer interval is not 60 s"
-for id in lcb flasheic masswiki denoise cts-lite gcbinbase minix mona; do
+for id in lcb flasheic masswiki denoise specdenoise cts-lite gcbinbase minix mona; do
   grep -q "id: $id," "$ROLE/defaults/main.yml" && ok "probe list has $id" || bad "probe list lacks $id"
 done
 

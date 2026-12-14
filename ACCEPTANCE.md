@@ -53,3 +53,13 @@ comes from that tool's own docs/source, cited in the role.
 ## Out of scope
 - Caching for the hive cluster's own agents (different network); later, if wanted.
 - Removing gose's Nexus 2 itself (owner decides once the port is verified).
+
+## SpecDenoise portal health probe
+
+Target is the existing MCP portal timer on Whiteale `kvm-node-12`. Use the existing Ansible role and public SpecDenoise MCP health endpoint.
+
+| ID | Criterion | Verification |
+|---|---|---|
+| SD1 | The portal probe list includes SpecDenoise and preserves the existing probes | Run `scripts/test-mcp-portal.sh` and review the Ansible dry run |
+| SD2 | The production timer publishes SpecDenoise as healthy | Check the endpoint, run the existing status unit, and check the generated `status.json` |
+| SD3 | Configuration and tests pass before rollout | Check Ansible syntax, run the MCP portal test suite, and wait for green Woodpecker CI |
