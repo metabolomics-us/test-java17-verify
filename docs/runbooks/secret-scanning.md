@@ -657,7 +657,7 @@ required control.
 ### Provenance is stated in the body, not implied
 
 Every body says who triggered the run (`--triggered-by`, which CI passes as
-`CI push to main ($CI_PIPELINE_SOURCE)`) and that **no human reviewed the output**. The notifier never
+`Woodpecker push to main`) and that **no human reviewed the output**. The notifier never
 writes `ops/ci/gate-overrides-acked.tsv`, and a test asserts no code path writes the
 ack ledger: an agent that acks its own findings closes the one loop nobody is supposed
 to close. The two first runs above were manual and say so in the issue.

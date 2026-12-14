@@ -35,20 +35,22 @@ done
 
 # 2. The unit cases: verdicts, never-close, re-ping only on change, provenance.
 unit_out=$(python3 ops/ci/test-gate-override-audit-notify.py 2>&1)
-if echo "$unit_out" | grep -q "^OK$"; then
+if grep -q "^OK$" <<<"$unit_out"; then
   ok "unit cases pass (verdict, never-close, never-close-on-inconclusive, provenance)"
 else
   bad "unit cases failed -- full output, not a tail:"
   echo "$unit_out"
 fi
 
-# 3. Fail closed with no token. This is the single most important case: the job runs
-#    on a schedule, and a Woodpecker secret that got renamed must not read as "clean".
-out=$(env -u GATE_AUDIT_TOKEN python3 ops/ci/gate-override-audit-notify.py --since 2026-11-10 2>&1); rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "GATE_AUDIT_TOKEN"; then
-  ok "no token exits $rc and names the missing secret"
+# 3. Run the workflow command under strict mode without the credential. The
+#    notifier must name the missing credential. A shell expansion error here
+#    would exit before the notifier could report anything.
+audit_command=$(sed -n "s/^ *- '\(python3 ops\/ci\/gate-override-audit-notify.py .*\)'$/\1/p" .woodpecker/audit.yml)
+out=$(env -u GATE_AUDIT_TOKEN -u CI_PIPELINE_SOURCE bash -eu -c "$audit_command" 2>&1); rc=$?
+if [ "$rc" -eq 2 ] && grep -Fq 'no token in $GATE_AUDIT_TOKEN' <<<"$out"; then
+  ok "workflow reaches the notifier and fails closed when the credential is missing"
 else
-  bad "no-token run exited $rc without naming the secret: $(echo "$out" | tail -2)"
+  bad "workflow exited $rc before reporting the missing credential: $(echo "$out" | tail -2)"
 fi
 
 # 4. An unbounded audit lies about coverage, so --since is required by the parser.

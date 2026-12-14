@@ -72,4 +72,4 @@ steps:
       # the earliest required check came into force), not a hardcoded date and not a
       # rolling lookback. collect() refuses to audit a history it had to cut short, so a
       # too-small --max is an error rather than a quieter audit.
-      - 'python3 ops/ci/gate-override-audit-notify.py --since auto --max 300 --triggered-by "CI push to main ($CI_PIPELINE_SOURCE)"'
+      - 'python3 ops/ci/gate-override-audit-notify.py --since auto --max 300 --triggered-by "Woodpecker push to main"'

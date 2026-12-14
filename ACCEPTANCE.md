@@ -63,3 +63,12 @@ Target is the existing MCP portal timer on Whiteale `kvm-node-12`. Use the exist
 | SD1 | The portal probe list includes SpecDenoise and preserves the existing probes | Run `scripts/test-mcp-portal.sh` and review the Ansible dry run |
 | SD2 | The production timer publishes SpecDenoise as healthy | Check the endpoint, run the existing status unit, and check the generated `status.json` |
 | SD3 | Configuration and tests pass before rollout | Check Ansible syntax, run the MCP portal test suite, and wait for green Woodpecker CI |
+
+## Post-merge audit startup
+
+| ID | Criterion | Verification |
+|---|---|---|
+| AU1 | The push-to-main workflow can reach the notifier with Woodpecker's supported environment | Run the workflow command without an audit credential and verify it reaches the notifier's explicit failure |
+| AU2 | Audit credential is available exclusively to push events | Check Woodpecker secret metadata without reading the credential |
+| AU3 | The audit runs and publishes genuine findings without recording acknowledgements | Review the post-merge build and tracking issue |
+| AU4 | The targeted tests and Woodpecker PR checks pass | Run both audit test scripts and check CI |
