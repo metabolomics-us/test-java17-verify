@@ -64,8 +64,9 @@ steps:
 
   - name: audit
     image: bash
-    secrets:
-      - GATE_AUDIT_TOKEN
+    environment:
+      GATE_AUDIT_TOKEN:
+        from_secret: gate_audit_token
     commands:
       - 'set -eu'
       # --since auto reads the window start from ops/ci/required-contexts.tsv (the date

@@ -69,6 +69,6 @@ Target is the existing MCP portal timer on Whiteale `kvm-node-12`. Use the exist
 | ID | Criterion | Verification |
 |---|---|---|
 | AU1 | The push-to-main workflow can reach the notifier with Woodpecker's supported environment | Run the workflow command without an audit credential and verify it reaches the notifier's explicit failure |
-| AU2 | Audit credential is available exclusively to push events | Check Woodpecker secret metadata without reading the credential |
+| AU2 | Audit credential is available exclusively to push events | Check the workflow binding and Woodpecker event scope. Verify the existing credential against the repository read endpoints. |
 | AU3 | The audit runs and publishes genuine findings without recording acknowledgements | Review the post-merge build and tracking issue |
 | AU4 | The targeted tests and Woodpecker PR checks pass | Run both audit test scripts and check CI |

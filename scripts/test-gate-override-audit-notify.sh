@@ -70,12 +70,16 @@ ev = re.findall(r'event:\s*\[?([^\]\n]+)', block)
 branches = re.findall(r'branch:\s*(\S+)', block)
 ok = (ev == ['push'] and branches == ['main'] and 'pull_request' not in block
       and 'cron' not in block and 'manual' not in block)
-sys.exit(0 if ok else 1)
+audit = text.split('  - name: audit\n', 1)[1]
+binding = ('    environment:\n'
+           '      GATE_AUDIT_TOKEN:\n'
+           '        from_secret: gate_audit_token\n')
+sys.exit(0 if ok and binding in audit and '    secrets:' not in audit else 1)
 PY
 then
-  ok "audit.yml triggers on push to main only: a PR cannot drive the publisher"
+  ok "audit.yml binds the repository credential on pushes to main only"
 else
-  bad "audit.yml trigger block is wrong: a PR must not be able to publish to the tracker"
+  bad "audit.yml has an invalid credential binding or trigger"
 fi
 
 # 6. The publisher must never write the acknowledgement file. Acking is a human act;
