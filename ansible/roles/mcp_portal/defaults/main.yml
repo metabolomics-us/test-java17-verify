@@ -23,6 +23,7 @@ mcp_portal_probe_timeout: 4
 # an internal port in what status.json says: only `id` is written out.
 mcp_portal_probes:
   - { id: lcb, url: "https://lcb.mcp.metabolomics.us/healthz" }
+  - { id: peakaboo, url: "http://127.0.0.1:8100/healthz" }
   - { id: flasheic, url: "http://127.0.0.1:8181/healthz" }
   - { id: masswiki, url: "https://masswiki.mcp.metabolomics.us/healthz" }
   - { id: denoise, url: "https://denoise.mcp.metabolomics.us/healthz" }

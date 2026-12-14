@@ -45,6 +45,7 @@ nginx_prereq_certs:
   - lcb.mcp.metabolomics.us
   - cts-lite.mcp.metabolomics.us
   - gcbinbase.mcp.metabolomics.us
+  - peakaboo.mcp.metabolomics.us
   - minix.mcp.metabolomics.us
   - studyinterface.mcp.metabolomics.us
   - mona.mcp.metabolomics.us
