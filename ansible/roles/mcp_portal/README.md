@@ -72,3 +72,17 @@ curl -s -o /dev/null -w '%{http_code}\n' https://mcp.metabolomics.us/   # portal
 ```
 
 Tests: `scripts/test-mcp-portal.sh`.
+
+## MCP administration proxy
+
+The administration proxy is disabled by default. After the Cognito-authorized
+`go-settings` routes have been deployed to dev, set
+`mcp_portal_admin_api_host=dev-api.metabolomics.us` on the corresponding
+portal deployment. The API stage must set `MCP_ACCESS_CLIENT_ID` to the
+OAuth client used by that portal and `MCP_ACCESS_GROUPS` to the approved
+catalog groups. Empty configuration leaves membership changes disabled.
+
+The proxy forwards the access token from its internal oauth2-proxy subrequest.
+The POST routes require the portal Origin and the `X-MCP-CSRF` header.
+The API still checks the user's identity and administrator permissions
+against the current directory projection.

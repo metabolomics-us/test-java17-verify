@@ -7,3 +7,14 @@
     name: oauth2-proxy-mcp-portal
     state: restarted
     daemon_reload: true
+
+- name: Validate MCP portal nginx configuration
+  ansible.builtin.command: nginx -t
+  changed_when: false
+  listen: Validate and reload MCP portal nginx
+
+- name: Reload MCP portal nginx
+  ansible.builtin.systemd:
+    name: nginx
+    state: reloaded
+  listen: Validate and reload MCP portal nginx

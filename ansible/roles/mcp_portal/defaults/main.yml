@@ -67,6 +67,9 @@ mcp_portal_oauth2_cookie_secret: "{{ vault_mcp_portal_oauth2_cookie_secret | def
 # masswiki-student).
 mcp_portal_oauth2_allowed_groups: []
 
+# Opt in after the selected go-settings stage has the Cognito-authorized routes.
+# Empty leaves the proxy disabled. The explicit host is validated by the role.
+mcp_portal_admin_api_host: ""
 # ---- Publish the site (tag mcp_portal_publish; never part of a default converge) ----
 # Builds wcmc-mcp on the controller and rsyncs site/dist to the docroot. Pin the
 # ref to a commit or tag for a reproducible release; `main` publishes the tip.

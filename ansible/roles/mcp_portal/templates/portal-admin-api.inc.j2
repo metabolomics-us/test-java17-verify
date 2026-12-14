@@ -1,0 +1,36 @@
+# {{ ansible_managed }}
+{% macro upstream() %}
+    auth_request /oauth2/auth;
+    auth_request_set $mcp_portal_token $upstream_http_x_auth_request_access_token;
+    proxy_pass_request_headers off;
+    proxy_set_header Host {{ mcp_portal_admin_api_host }};
+    proxy_set_header Authorization "Bearer $mcp_portal_token";
+    proxy_set_header Content-Type $http_content_type;
+    proxy_set_header Idempotency-Key $http_idempotency_key;
+    proxy_ssl_server_name on;
+    proxy_ssl_verify on;
+    proxy_ssl_trusted_certificate /etc/pki/tls/certs/ca-bundle.crt;
+    proxy_hide_header Cache-Control;
+    proxy_hide_header Set-Cookie;
+    proxy_cache off;
+    add_header Cache-Control "no-store" always;
+    rewrite ^/admin/api/(.*)$ /settings/mcp-access/$1 break;
+    proxy_pass https://{{ mcp_portal_admin_api_host }};
+{% endmacro %}
+
+{% if mcp_portal_admin_api_host %}
+location ~ ^/admin/api/(groups|users)$ {
+    if ($request_method != GET) { return 405; }
+{{ upstream() }}
+}
+location ~ ^/admin/api/changes(/preview)?$ {
+    if ($request_method != POST) { return 405; }
+    if ($http_origin != "https://mcp.metabolomics.us") { return 403; }
+    if ($http_x_mcp_csrf != "1") { return 403; }
+    client_max_body_size 8k;
+{{ upstream() }}
+}
+{% endif %}
+location /admin/api/ {
+    return 404;
+}

@@ -124,6 +124,30 @@
     quiet: true
   when: mcp_portal_oauth2_proxy and not ansible_check_mode
 
+- name: Validate the MCP portal administration upstream
+  ansible.builtin.assert:
+    that:
+      - mcp_portal_admin_api_host in ['', 'dev-api.metabolomics.us', 'api.metabolomics.us']
+      - not mcp_portal_admin_api_host or mcp_portal_oauth2_proxy | bool
+    quiet: true
+
+- name: MCP nginx include directory
+  ansible.builtin.file:
+    path: /etc/nginx/mcp
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: MCP portal administration routing
+  ansible.builtin.template:
+    src: portal-admin-api.inc.j2
+    dest: /etc/nginx/mcp/portal-admin-api.inc
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Validate and reload MCP portal nginx
+
 # Shared with the grafana and woodpecker proxies; same mode, whoever runs first wins.
 - name: oauth2-proxy config directory
   ansible.builtin.file:

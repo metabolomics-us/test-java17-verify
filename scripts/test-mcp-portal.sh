@@ -79,6 +79,12 @@ for name in ("/", "= /status.json"):
     check("auth_request /oauth2/auth;" in locs[name] and "error_page 401 = /oauth2/sign_in;" in locs[name],
           f"{name} (portal) is gated by oauth2-proxy")
 check("auth_request" not in srv.split("location", 1)[0], "no server-level auth_request (would gate everything)")
+check("internal;" in locs["= /oauth2/auth"], "direct requests cannot read oauth2-proxy token headers")
+for endpoint in ("= /oauth2/callback", "/oauth2/"):
+    check("proxy_hide_header X-Auth-Request-Access-Token;" in locs[endpoint],
+          f"{endpoint} never exposes the access token")
+check("include /etc/nginx/mcp/portal-admin-api*.inc;" in srv, "MCP admin routing stays in a separate include")
+
 for name in ("= /oauth2/auth", "= /oauth2/callback", "/oauth2/"):
     check("proxy_pass http://127.0.0.1:4183;" in locs[name], f"{name} reaches oauth2-proxy-mcp-portal")
 # oauth2-proxy treats X-Auth-Request-Redirect as the destination to send the
