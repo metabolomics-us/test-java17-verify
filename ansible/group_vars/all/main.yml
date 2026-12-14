@@ -363,6 +363,7 @@ mcp_cognito_groups:
   - { name: Administrators, description: "Lab administrators" }
   - { name: mcp-peakaboo, description: "Access to Peakaboo peak qualification MCP" }
   - { name: mcp-peakaboo-write, description: "Submit Peakaboo MCP assessment feedback" }
+  - { name: mcp-inferweave, description: "Read-only InferWeave gateway monitoring" }
   - { name: mcp-gcbinbase, description: "Access to the GC BinBase MCP server" }
   - { name: mcp-minix, description: "Access to the MiniX MCP server" }
   - { name: mcp-studyinterface, description: "Access to the Study Interface MCP server" }
@@ -388,6 +389,7 @@ mcp_dns_hosts:
   - flasheic.mcp.metabolomics.us
   - gcbinbase.mcp.metabolomics.us
   - peakaboo.mcp.metabolomics.us
+  - inferweave.mcp.metabolomics.us
   - lcb.mcp.metabolomics.us
   - masswiki.mcp.metabolomics.us
   - minix.mcp.metabolomics.us

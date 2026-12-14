@@ -118,6 +118,7 @@ certbot_webroot_lineages:
   - gcbinbase.mcp.metabolomics.us
   - peakaboo.mcp.metabolomics.us
   - grafana.metabolomics.us
+  - inferweave.mcp.metabolomics.us
   - lcb.mcp.metabolomics.us
   - masswiki.mcp.metabolomics.us
   - mcp.metabolomics.us
