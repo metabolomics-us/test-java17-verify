@@ -405,6 +405,14 @@ mcp_dns_hosts:
   - studyinterface.mcp.metabolomics.us
   - airtable.mcp.metabolomics.us
   - slurm.mcp.metabolomics.us
+  # Part B (wcmc-mcp federation contract §4): each server's Auth0-direct host, same backend.
+  - slurm.auth.mcp.metabolomics.us
+  - studyinterface.auth.mcp.metabolomics.us
+  - minix.auth.mcp.metabolomics.us
+  - gcbinbase.auth.mcp.metabolomics.us
+  - masswiki.auth.mcp.metabolomics.us
+  - inferweave.auth.mcp.metabolomics.us
+  - peakaboo.auth.mcp.metabolomics.us
 
 # ---- venus Postgres (BinBase + MiniX databases) ----
 # venus runs PostgreSQL 9.1, whose TLS handshake is broken for modern clients,
