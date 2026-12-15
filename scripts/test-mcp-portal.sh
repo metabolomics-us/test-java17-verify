@@ -68,13 +68,15 @@ check("= /status.json" in locs and "no-store" in locs["= /status.json"], "status
 check("proxy_pass" not in locs.get("= /status.json", ""), "status.json is static")
 check(set(locs) == {"= /healthz", "= /nginx-healthz", "= /metrics", "= /mcp", "/mcp/",
                     "/.well-known/", "/", "= /status.json", "= /404.html",
-                    "= /oauth2/auth", "= /oauth2/callback", "/oauth2/"},
+                    "= /oauth2/auth", "= /oauth2/callback", "/oauth2/", "= /federation-catalog.json"},
       "no unexpected location blocks: " + ", ".join(sorted(locs)))
 # Cognito login: ONLY the human portal pages are gated. Every backend/MCP route must
 # stay ungated, or browser-less MCP clients (OAuth bearer tokens) get a login redirect.
 for name in ("= /healthz", "= /nginx-healthz", "= /metrics", "= /mcp", "/mcp/", "/.well-known/",
-             "= /404.html", "= /oauth2/auth", "= /oauth2/callback", "/oauth2/"):
+             "= /404.html", "= /oauth2/auth", "= /oauth2/callback", "/oauth2/", "= /federation-catalog.json"):
     check("auth_request" not in locs[name], f"{name} stays ungated (no auth_request)")
+check("proxy_pass" not in locs["= /federation-catalog.json"] and "try_files $uri =404;" in locs["= /federation-catalog.json"],
+      "federation-catalog.json is a static file, never proxied")
 for name in ("/", "= /status.json"):
     check("auth_request /oauth2/auth;" in locs[name] and "error_page 401 = /oauth2/sign_in;" in locs[name],
           f"{name} (portal) is gated by oauth2-proxy")
