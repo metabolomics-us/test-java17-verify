@@ -33,7 +33,7 @@ def check(cond, msg):
     if not cond: rc = 1
 
 ungated = ("= /healthz", "^~ /.well-known/oauth-protected-resource", "= /.well-known/slurm-mcp-seal-key.json",
-           "= /mcp", "/mcp/")
+           "= /tools/slurm-mcp-seal.py", "= /mcp", "/mcp/")
 check(set(locs) == set(ungated) | {"= /oauth2/auth", "= /oauth2/callback", "/oauth2/", "/"},
       "no unexpected location blocks: " + ", ".join(sorted(locs)))
 for name in ungated:
