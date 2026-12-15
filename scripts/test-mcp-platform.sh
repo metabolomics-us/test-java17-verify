@@ -32,6 +32,12 @@ for h in $hosts; do
   grep -qE "^  - $h\$" "$GV" && ok "dns $h" || bad "$h is in the certbot lineages but missing from mcp_dns_hosts"
 done
 
+echo "gated vhost certs are issued"
+NG=$R/nginx/defaults/main.yml
+for c in $(sed -n '/^nginx_prereq_certs:/,/^[a-z]/p' "$NG" | grep -oE '^  - [a-z0-9.-]+\.mcp\.metabolomics\.us$' | sed 's/^  - //'); do
+  grep -qE "^  - name: $c\$" "$R/certbot/defaults/main.yml" && ok "cert $c issued" || bad "$c is in nginx_prereq_certs but no certbot lineage issues it"
+done
+
 echo "task gates"
 T=$R/mcp_portal/tasks
 for pair in publish:mcp_portal_publish cognito_groups:mcp_cognito_groups dns:mcp_dns; do
