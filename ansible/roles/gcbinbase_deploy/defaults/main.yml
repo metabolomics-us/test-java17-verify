@@ -46,6 +46,11 @@ gcbinbase_db_columns: binbasebt,mdn35,rtx5,rtx5recal,spme,tbs,volatile,volatile2
 gcbinbase_mcp_env:
   # Gateway federation (wcmc-mcp docs/specs/2026-12-15-federation-contract.md): empty = off.
   GCBINBASE_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
+  # Part B Auth0 direct on gcbinbase.auth.mcp.metabolomics.us (contract §4); Muse registers clients
+  # dynamically, so admission is the Auth0 API client grant + the group rule, not an azp list.
+  GCBINBASE_MCP_AUTH0_ISSUER: "{{ mcp_auth0_issuer }}"
+  GCBINBASE_MCP_AUTH0_AUDIENCE: "https://gcbinbase.auth.mcp.metabolomics.us/mcp"
+  GCBINBASE_MCP_AUTH0_ALLOW_DYNAMIC_CLIENTS: "true"
   GCBINBASE_DB_HOST: "{{ gcbinbase_db_host }}"
   GCBINBASE_DB_PORT: "{{ gcbinbase_db_port }}"
   GCBINBASE_DB_NAME: "{{ gcbinbase_db_name }}"

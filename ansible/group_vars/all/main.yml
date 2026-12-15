@@ -386,6 +386,8 @@ mcp_cognito_groups:
 # every server. On since 2026-12-15: the gateway publishes its key (go-assistant-mcp main-74983ea,
 # KMS alias/mcp-federation, signer IAM user mcp-federation-signer).
 mcp_federation_jwks_url: https://mcp.metabolomics.us/.well-known/federation-jwks.json
+# Part B: the Auth0 tenant the servers accept on their <id> auth hosts (trailing slash = exact iss).
+mcp_auth0_issuer: https://dev-hd3cgl5jywt75dvo.us.auth0.com/
 
 mcp_dns_zone_id: Z2ANBWTR462YC8 # metabolomics.us.
 mcp_dns_target_ip: 128.120.143.172

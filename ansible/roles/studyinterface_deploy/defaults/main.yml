@@ -39,13 +39,18 @@ studyinterface_mcp_allowed_groups: mcp-studyinterface,Administrators
 studyinterface_mcp_env:
   # Gateway federation (wcmc-mcp docs/specs/2026-12-15-federation-contract.md): empty = off.
   STUDYINTERFACE_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
+  # Part B Auth0 direct on studyinterface.auth.mcp.metabolomics.us (contract §4); Muse registers clients
+  # dynamically, so admission is the Auth0 API client grant + the group rule, not an azp list.
+  STUDYINTERFACE_MCP_AUTH0_ISSUER: "{{ mcp_auth0_issuer }}"
+  STUDYINTERFACE_MCP_AUTH0_AUDIENCE: "https://studyinterface.auth.mcp.metabolomics.us/mcp"
+  STUDYINTERFACE_MCP_AUTH0_ALLOW_DYNAMIC_CLIENTS: "true"
   STUDYINTERFACE_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
   # Same Cognito pool and client-id allowlist as minix/masswiki (group_vars/all/main.yml).
   STUDYINTERFACE_MCP_OIDC_CLIENT_IDS: "{{ mcp_cognito_client_ids }}"
   STUDYINTERFACE_MCP_OIDC_JWKS_URI: "{{ mcp_cognito_issuer }}/.well-known/jwks.json"
   STUDYINTERFACE_MCP_ALLOWED_GROUPS: "{{ studyinterface_mcp_allowed_groups }}"
   STUDYINTERFACE_MCP_PUBLIC_URL: "https://{{ studyinterface_mcp_hostname }}/mcp"
-  STUDYINTERFACE_MCP_ALLOWED_HOSTS: "{{ studyinterface_mcp_hostname }},localhost:*,127.0.0.1:*"
+  STUDYINTERFACE_MCP_ALLOWED_HOSTS: "{{ studyinterface_mcp_hostname }},studyinterface.auth.mcp.metabolomics.us,localhost:*,127.0.0.1:*"
   STUDYINTERFACE_MCP_PORT: "{{ studyinterface_mcp_port }}"
   # Production upstreams (studyinterface ECS service Study-interface, Route53 study.metabolomics.us).
   STUDYINTERFACE_BASE_URL: https://study.metabolomics.us
