@@ -57,7 +57,7 @@ def check(cond, msg):
     if not cond: rc = 1
 
 check("root /srv/mcp-portal;" in srv, "static root is /srv/mcp-portal")
-for name in ("= /mcp", "/mcp/", "/.well-known/", "= /healthz"):
+for name in ("= /mcp", "/mcp/", "/.well-known/", "= /healthz", "= /federation/directory"):
     check(name in locs and "proxy_pass http://mcp_backend;" in locs[name], f"{name} proxies to mcp_backend")
 check("= /metrics" in locs and "return 404" in locs["= /metrics"], "/metrics stays 404")
 check("= /nginx-healthz" in locs, "/nginx-healthz stays nginx-only")
@@ -68,12 +68,14 @@ check("= /status.json" in locs and "no-store" in locs["= /status.json"], "status
 check("proxy_pass" not in locs.get("= /status.json", ""), "status.json is static")
 check(set(locs) == {"= /healthz", "= /nginx-healthz", "= /metrics", "= /mcp", "/mcp/",
                     "/.well-known/", "/", "= /status.json", "= /404.html",
-                    "= /oauth2/auth", "= /oauth2/callback", "/oauth2/", "= /federation-catalog.json"},
+                    "= /oauth2/auth", "= /oauth2/callback", "/oauth2/", "= /federation-catalog.json",
+                    "= /federation/directory"},
       "no unexpected location blocks: " + ", ".join(sorted(locs)))
 # Cognito login: ONLY the human portal pages are gated. Every backend/MCP route must
 # stay ungated, or browser-less MCP clients (OAuth bearer tokens) get a login redirect.
 for name in ("= /healthz", "= /nginx-healthz", "= /metrics", "= /mcp", "/mcp/", "/.well-known/",
-             "= /404.html", "= /oauth2/auth", "= /oauth2/callback", "/oauth2/", "= /federation-catalog.json"):
+             "= /404.html", "= /oauth2/auth", "= /oauth2/callback", "/oauth2/", "= /federation-catalog.json",
+             "= /federation/directory"):
     check("auth_request" not in locs[name], f"{name} stays ungated (no auth_request)")
 check("proxy_pass" not in locs["= /federation-catalog.json"] and "try_files $uri =404;" in locs["= /federation-catalog.json"],
       "federation-catalog.json is a static file, never proxied")
