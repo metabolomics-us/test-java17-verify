@@ -369,6 +369,7 @@ mcp_cognito_groups:
   - { name: mcp-studyinterface, description: "Access to the Study Interface MCP server" }
   - { name: mcp-airtable, description: "Access to the Airtable MCP server" }
   - { name: mcp-slurm, description: "Access to the Slurm MCP server and website (slurm.mcp.metabolomics.us)" }
+  - { name: mcp-masswiki, description: "Access to the MassWiki MCP server (read-only tools)" }
   - { name: mcp-read, description: "MassWiki MCP: read" }
   - { name: mcp-write, description: "MassWiki MCP: write" }
   - { name: mcp-execute, description: "MassWiki MCP: execute" }

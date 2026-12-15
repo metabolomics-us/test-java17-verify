@@ -36,7 +36,7 @@ masswiki_mcp_env:
   MASSWIKI_MCP_PORT: "8081"
   MASSWIKI_MCP_PATH: /mcp
   MASSWIKI_MCP_ALLOWED_HOSTS: masswiki.mcp.metabolomics.us,localhost,127.0.0.1
-  MASSWIKI_MCP_ALLOWED_GROUPS: mcp-read,mcp-write,mcp-execute,Administrators,masswiki-admin,masswiki-lab,masswiki-community,masswiki-student
+  MASSWIKI_MCP_ALLOWED_GROUPS: mcp-masswiki,Administrators,mcp-read,mcp-write,mcp-execute,masswiki-admin,masswiki-lab,masswiki-community,masswiki-student
   PORT: "8081"
   MASSWIKI_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
   # Shared with gcbinbase/minix: group_vars/all/main.yml (mcp_cognito_client_ids).
