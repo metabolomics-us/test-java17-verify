@@ -42,6 +42,8 @@ minix_mcp_allowed_groups: mcp-minix,Administrators
 # an empty password (the service then fails to authenticate) instead of
 # aborting the play. Never put a real value here.
 minix_mcp_env:
+  # Gateway federation (wcmc-mcp docs/specs/2026-12-15-federation-contract.md): empty = off.
+  MINIX_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
   MINIX_DB_HOST: "{{ minix_db_host }}"
   MINIX_DB_PORT: "{{ minix_db_port }}"
   MINIX_DB_NAME: "{{ minix_db_name }}"

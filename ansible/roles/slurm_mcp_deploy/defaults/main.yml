@@ -45,6 +45,8 @@ slurm_mcp_aws_secret_access_key: "{{ vault_slurm_mcp_aws_secret_access_key | def
 # Runtime configuration (/etc/slurm-mcp/env). No secret in it: the AWS key is a separate file named
 # by path, the seal key is KMS-wrapped (created by deploy.sh on the first install).
 slurm_mcp_env:
+  # Gateway federation (wcmc-mcp docs/specs/2026-12-15-federation-contract.md): empty = off.
+  SLURM_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
   SLURM_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
   # Same Cognito pool and agent client-id allowlist as minix/masswiki/studyinterface.
   SLURM_MCP_OIDC_CLIENT_IDS: "{{ mcp_cognito_client_ids }}"

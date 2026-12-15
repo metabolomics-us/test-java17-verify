@@ -37,6 +37,8 @@ studyinterface_mcp_allowed_groups: mcp-studyinterface,Administrators
 # token (the service then refuses to start: its config fails closed) instead of aborting
 # the play. Never put a real value here.
 studyinterface_mcp_env:
+  # Gateway federation (wcmc-mcp docs/specs/2026-12-15-federation-contract.md): empty = off.
+  STUDYINTERFACE_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
   STUDYINTERFACE_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
   # Same Cognito pool and client-id allowlist as minix/masswiki (group_vars/all/main.yml).
   STUDYINTERFACE_MCP_OIDC_CLIENT_IDS: "{{ mcp_cognito_client_ids }}"

@@ -44,6 +44,8 @@ gcbinbase_db_columns: binbasebt,mdn35,rtx5,rtx5recal,spme,tbs,volatile,volatile2
 # an empty password (the service then fails to authenticate) instead of
 # aborting the play. Never put a real value here.
 gcbinbase_mcp_env:
+  # Gateway federation (wcmc-mcp docs/specs/2026-12-15-federation-contract.md): empty = off.
+  GCBINBASE_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
   GCBINBASE_DB_HOST: "{{ gcbinbase_db_host }}"
   GCBINBASE_DB_PORT: "{{ gcbinbase_db_port }}"
   GCBINBASE_DB_NAME: "{{ gcbinbase_db_name }}"

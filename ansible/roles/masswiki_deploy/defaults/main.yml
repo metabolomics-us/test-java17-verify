@@ -25,6 +25,8 @@ masswiki_deploy_ci_pubkey: >-
 
 # Runtime configuration (/etc/masswiki-mcp/env). The DB password is vaulted.
 masswiki_mcp_env:
+  # Gateway federation (wcmc-mcp docs/specs/2026-12-15-federation-contract.md): empty = off.
+  MASSWIKI_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
   MASSWIKI_DB_HOST: masswiki.czbqhgrlaqbf.us-west-2.rds.amazonaws.com
   MASSWIKI_DB_PORT: "5432"
   MASSWIKI_DB_NAME: MassWiki

@@ -380,6 +380,12 @@ mcp_cognito_groups:
 # Route53: <id>.mcp.metabolomics.us -> whiteale (the nginx/MCP host). Every
 # *.mcp.metabolomics.us name in the certbot lineages must be here (checked by
 # scripts/test-mcp-platform.sh).
+# Gateway federation: every authenticated MCP server accepts the gateway's ES256 on-behalf-of
+# assertions when this is set (wcmc-mcp docs/specs/2026-12-15-federation-contract.md). Empty = off on
+# every server. Set to https://mcp.metabolomics.us/.well-known/federation-jwks.json once the gateway
+# publishes its key (go-assistant-mcp, KMS alias/mcp-federation).
+mcp_federation_jwks_url: ""
+
 mcp_dns_zone_id: Z2ANBWTR462YC8 # metabolomics.us.
 mcp_dns_target_ip: 128.120.143.172
 mcp_dns_ttl: 300
