@@ -103,6 +103,9 @@
     - { role: minix_deploy, tags: [minix_deploy, ci] }
     - { role: studyinterface_deploy, tags: [studyinterface_deploy, ci] }
     - { role: airtable_deploy, tags: [airtable_deploy, ci] }
+    # slurm.mcp.metabolomics.us: Slurm MCP server + credential website, its oauth2-proxy, the
+    # KMS credentials file. See docs/runbooks/mcp-slurm.md.
+    - { role: slurm_mcp_deploy, tags: [slurm_mcp_deploy, ci] }
     # insight.metabolomics.us (internal only): the insight-service container under
     # Docker compose in /opt/insight, and the deploy/rollback wrapper. After nginx,
     # which owns the vhost, and after docker. Rollouts are `insight-deploy`, not a

@@ -1,0 +1,265 @@
+---
+- name: Deploy account (reachable only through its forced command)
+  ansible.builtin.user:
+    name: "{{ slurm_mcp_deploy_user }}"
+    system: true
+    shell: /bin/bash
+    home: "/var/lib/{{ slurm_mcp_deploy_user }}-home"
+    create_home: true
+    password: "!"
+
+# Warewulf's /etc/profile.d/ssh_setup.sh runs on this account's first ssh
+# session (RHEL's /etc/bashrc sources profile.d even for `bash -c`), mints a
+# ~/.ssh/cluster key and appends it to authorized_keys UNRESTRICTED -- a
+# second way in that skips the forced command. The script does nothing when
+# ~/.ssh/config exists, so one is laid down, root-owned so the account
+# cannot remove it.
+- name: ~/.ssh for the deploy account
+  ansible.builtin.file:
+    path: "/var/lib/{{ slurm_mcp_deploy_user }}-home/.ssh"
+    state: directory
+    owner: "{{ slurm_mcp_deploy_user }}"
+    group: "{{ slurm_mcp_deploy_user }}"
+    mode: "0700"
+
+- name: Keep Warewulf's ssh_setup.sh from minting a key here
+  ansible.builtin.copy:
+    dest: "/var/lib/{{ slurm_mcp_deploy_user }}-home/.ssh/config"
+    content: |
+      # Managed by Ansible (slurm_mcp_deploy role). Its existence is what stops
+      # /etc/profile.d/ssh_setup.sh adding an unrestricted key for this account.
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Remove a key ssh_setup.sh already minted
+  ansible.builtin.file:
+    path: "/var/lib/{{ slurm_mcp_deploy_user }}-home/.ssh/{{ item }}"
+    state: absent
+  loop: [cluster, cluster.pub]
+
+- name: Only the CI key, only from the fabric, only the one command
+  ansible.posix.authorized_key:
+    user: "{{ slurm_mcp_deploy_user }}"
+    exclusive: true
+    key: >-
+      restrict,from="{{ slurm_mcp_deploy_from }}",command="/usr/local/bin/slurm-mcp-deploy-request"
+      {{ slurm_mcp_deploy_ci_pubkey }}
+  when: slurm_mcp_deploy_ci_pubkey | length > 0
+
+- name: Say the CI deploy key is still missing
+  ansible.builtin.debug:
+    msg: >-
+      slurm_mcp_deploy_ci_pubkey is empty: the deploy account has no authorized
+      key and CI cannot deploy yet (docs/runbooks/mcp-slurm.md).
+  when: slurm_mcp_deploy_ci_pubkey | length == 0
+
+- name: State and log directories (root only)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ slurm_mcp_deploy_dir }}"
+    - "{{ slurm_mcp_deploy_log_dir }}"
+
+# Generated here and never leaves the host. Registered on the GitHub repo
+# as a READ-ONLY deploy key; see the README note in the wrapper.
+- name: GitHub deploy key (read-only on metabolomics-us/slurm-mcp)
+  community.crypto.openssh_keypair:
+    path: "{{ slurm_mcp_deploy_dir }}/github_ed25519"
+    type: ed25519
+    comment: "whiteale slurm-mcp-deploy (read-only)"
+    owner: root
+    group: root
+    mode: "0600"
+  register: slurm_mcp_deploy_github_key
+
+- name: Pin github.com's host key
+  ansible.builtin.copy:
+    src: github_known_hosts
+    dest: "{{ slurm_mcp_deploy_dir }}/github_known_hosts"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Wrappers
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - { src: slurm-mcp-deploy-request.j2, dest: /usr/local/bin/slurm-mcp-deploy-request }
+    - { src: slurm-mcp-deploy.j2, dest: /usr/local/sbin/slurm-mcp-deploy }
+    - { src: slurm-mcp-deploy-run.j2, dest: /usr/local/sbin/slurm-mcp-deploy-run }
+
+# validate: a malformed drop-in disables sudo for everyone on the head.
+- name: The one privileged command the deploy account may run
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/slurm-mcp-deploy
+    content: |
+      # Managed by Ansible (slurm_mcp_deploy role); edits are overwritten.
+      {{ slurm_mcp_deploy_user }} ALL=(root) NOPASSWD: /usr/local/sbin/slurm-mcp-deploy
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "visudo -cf %s"
+
+- name: Say which public key to register on GitHub
+  ansible.builtin.debug:
+    msg: >-
+      Read-only deploy key for metabolomics-us/slurm-mcp:
+      {{ slurm_mcp_deploy_github_key.public_key }}
+  when: slurm_mcp_deploy_github_key.changed
+
+# ---- the service itself ----
+- name: Python 3.12 for the venv deploy.sh builds is present
+  ansible.builtin.stat:
+    path: "{{ slurm_mcp_python }}"
+  register: slurm_mcp_python_stat
+
+- name: Refuse to converge without the interpreter
+  ansible.builtin.assert:
+    that: [slurm_mcp_python_stat.stat.exists]
+    fail_msg: "{{ slurm_mcp_python }} is missing (dnf install python3.12); the MCP SDK needs Python >= 3.10."
+    quiet: true
+
+# MemorySwapMax= in the unit (no swapping of decrypted keys) only works on the unified cgroup v2
+# hierarchy; whiteale is cgroup2fs (checked 2026-12-15). Fail loudly if that ever changes.
+- name: The head runs cgroup v2
+  ansible.builtin.command: stat -fc %T /sys/fs/cgroup
+  register: slurm_mcp_cgroup_fs
+  changed_when: false
+  check_mode: false
+  failed_when: slurm_mcp_cgroup_fs.stdout != 'cgroup2fs'
+
+- name: Is a deployed tree in place?
+  ansible.builtin.stat:
+    path: /opt/slurm-mcp/venv/bin/python
+  register: slurm_mcp_tree
+
+- name: Service user (no login; owns the credential database and the KMS credentials)
+  ansible.builtin.user:
+    name: "{{ slurm_mcp_service_user }}"
+    system: true
+    shell: /sbin/nologin
+    home: "{{ slurm_mcp_state_dir }}"
+    create_home: false
+    password: "!"
+
+- name: State directory (KMS-encrypted credential database)
+  ansible.builtin.file:
+    path: "{{ slurm_mcp_state_dir }}"
+    state: directory
+    owner: "{{ slurm_mcp_service_user }}"
+    group: "{{ slurm_mcp_service_user }}"
+    mode: "0700"
+
+- name: Runtime config directory
+  ansible.builtin.file:
+    path: "{{ slurm_mcp_etc_dir }}"
+    state: directory
+    owner: root
+    group: "{{ slurm_mcp_service_user }}"
+    mode: "0750"
+
+- name: Refuse to converge without the vaulted secrets
+  ansible.builtin.assert:
+    that:
+      - slurm_mcp_aws_access_key_id | length > 0
+      - slurm_mcp_aws_secret_access_key | length > 0
+      - slurm_mcp_web_client_secret | length > 0
+      - slurm_mcp_oauth2_cookie_secret | length > 0
+    fail_msg: >-
+      Set vault_slurm_mcp_aws_access_key_id / vault_slurm_mcp_aws_secret_access_key (IAM user
+      slurm-mcp-kms), vault_slurm_mcp_oidc_client_secret (Cognito client mcp-slurm-web) and
+      vault_slurm_mcp_oauth2_cookie_secret. See docs/runbooks/mcp-slurm.md.
+    quiet: true
+
+- name: AWS credentials of IAM user slurm-mcp-kms (service user only)
+  ansible.builtin.template:
+    src: aws-credentials.j2
+    dest: "{{ slurm_mcp_etc_dir }}/aws-credentials"
+    owner: "{{ slurm_mcp_service_user }}"
+    group: "{{ slurm_mcp_service_user }}"
+    mode: "0400"
+  no_log: true
+  diff: false
+  notify: Restart slurm-mcp
+
+- name: Runtime env
+  ansible.builtin.template:
+    src: slurm-mcp.env.j2
+    dest: "{{ slurm_mcp_etc_dir }}/env"
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart slurm-mcp
+
+- name: Service unit
+  ansible.builtin.template:
+    src: slurm-mcp.service.j2
+    dest: /etc/systemd/system/slurm-mcp.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart slurm-mcp
+
+# Before the first deploy there is no /opt/slurm-mcp yet; the unit is enabled but the deploy
+# starts it (deploy.sh --install also creates the KMS-wrapped seal key).
+- name: Service enabled
+  ansible.builtin.systemd:
+    name: slurm-mcp.service
+    enabled: true
+    daemon_reload: true
+
+# ---- oauth2-proxy for the website (the mcp_portal pattern, its own Cognito client) ----
+- name: Look for the oauth2-proxy binary
+  ansible.builtin.stat:
+    path: /usr/local/bin/oauth2-proxy
+  register: slurm_mcp_oauth2_bin
+
+- name: Refuse to start the website proxy without the binary
+  ansible.builtin.assert:
+    that: [slurm_mcp_oauth2_bin.stat.exists]
+    fail_msg: /usr/local/bin/oauth2-proxy is missing; run the oauth2_proxy role first (site.yml tag oauth2_proxy).
+    quiet: true
+
+- name: The oauth2-proxy config directory
+  ansible.builtin.file:
+    path: /etc/oauth2-proxy
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The oauth2-proxy environment for slurm.mcp
+  ansible.builtin.template:
+    src: oauth2-proxy-slurm-mcp.env.j2
+    dest: /etc/oauth2-proxy/slurm-mcp.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+  notify: Restart oauth2-proxy-slurm-mcp
+
+- name: The oauth2-proxy unit for slurm.mcp
+  ansible.builtin.copy:
+    src: oauth2-proxy-slurm-mcp.service
+    dest: /etc/systemd/system/oauth2-proxy-slurm-mcp.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart oauth2-proxy-slurm-mcp
+
+- name: The oauth2-proxy for slurm.mcp is enabled and running
+  ansible.builtin.systemd:
+    name: oauth2-proxy-slurm-mcp.service
+    enabled: true
+    state: started
+    daemon_reload: true

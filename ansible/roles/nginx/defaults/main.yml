@@ -48,6 +48,7 @@ nginx_prereq_certs:
   - peakaboo.mcp.metabolomics.us
   - minix.mcp.metabolomics.us
   - studyinterface.mcp.metabolomics.us
+  - slurm.mcp.metabolomics.us
   - mona.mcp.metabolomics.us
   - specdenoise.metabolomics.us
   # roles/ci_cache: the lab Maven repos (HTTP-01, certbot_webroot_certs). Same

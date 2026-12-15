@@ -1,0 +1,64 @@
+---
+# slurm.mcp.metabolomics.us: the Slurm MCP server and its credential website on the head
+# (metabolomics-us/slurm-mcp). Code reaches it by the studyinterface pattern: a push to main
+# runs a Woodpecker step that asks, over a forced-command key, for "deploy <sha>"; the head
+# re-checks the SHA against GitHub and runs the repo's deploy/whiteale/deploy.sh. nginx's vhost
+# is roles/nginx/files/conf.d/slurm-mcp.conf. Runbook: docs/runbooks/mcp-slurm.md
+slurm_mcp_deploy_user: slurm-mcp-deploy
+slurm_mcp_deploy_repo: git@github.com:metabolomics-us/slurm-mcp.git
+slurm_mcp_deploy_dir: /var/lib/slurm-mcp-deploy
+slurm_mcp_deploy_log_dir: /var/log/slurm-mcp-deploy
+# Same CI source list as studyinterface_deploy_from (see the comment there).
+slurm_mcp_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
+# Public half of the key held by the Woodpecker secret slurm_mcp_deploy_ssh_key (events: push
+# only) on metabolomics-us/slurm-mcp; the private half is vault_slurm_mcp_deploy_ci_ssh_key.
+slurm_mcp_deploy_ci_pubkey: >-
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ9IOXpOBRUImZt+xg5styQrTWo8IZ8UBr2Q7Q2RNLq1
+  woodpecker slurm-mcp deploy (push to main only)
+
+# The service runs from a Python 3.12 venv (the MCP SDK needs >= 3.10; the head's python3 is 3.9),
+# as its own unprivileged user. It holds users' KMS-encrypted SSH keys in its state directory.
+slurm_mcp_python: /usr/bin/python3.12
+slurm_mcp_service_user: slurm-mcp
+slurm_mcp_state_dir: /var/lib/slurm-mcp
+slurm_mcp_etc_dir: /etc/slurm-mcp
+# Loopback ports; nginx's slurm-mcp.conf must match both.
+slurm_mcp_port: 8087
+slurm_mcp_oauth2_listen: "127.0.0.1:4184"
+slurm_mcp_hostname: slurm.mcp.metabolomics.us
+slurm_mcp_allowed_groups: mcp-slurm,Administrators
+
+# The website's own Cognito app client (created 2026-12-15 in the lab pool, confidential, code
+# flow, callback https://slurm.mcp.metabolomics.us/oauth2/callback). Its tokens are accepted ONLY
+# by the website, never at /mcp (SLURM_MCP_WEB_CLIENT_IDS vs SLURM_MCP_OIDC_CLIENT_IDS).
+slurm_mcp_web_client_id: 7vg12ad7drr4c1rmgjeoc9or9p
+slurm_mcp_web_client_secret: "{{ vault_slurm_mcp_oidc_client_secret | default('') }}"
+slurm_mcp_oauth2_cookie_secret: "{{ vault_slurm_mcp_oauth2_cookie_secret | default('') }}"
+
+# KMS envelope encryption of stored keys (alias/slurm-mcp, us-west-2). IAM user slurm-mcp-kms may
+# only GenerateDataKey/Decrypt on that key with encryption context service=slurm-mcp (created
+# 2026-12-15). Its access key is vaulted and written to a file only the service user can read.
+slurm_mcp_kms_key_id: alias/slurm-mcp
+slurm_mcp_aws_access_key_id: "{{ vault_slurm_mcp_aws_access_key_id | default('') }}"
+slurm_mcp_aws_secret_access_key: "{{ vault_slurm_mcp_aws_secret_access_key | default('') }}"
+
+# Runtime configuration (/etc/slurm-mcp/env). No secret in it: the AWS key is a separate file named
+# by path, the seal key is KMS-wrapped (created by deploy.sh on the first install).
+slurm_mcp_env:
+  SLURM_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
+  # Same Cognito pool and agent client-id allowlist as minix/masswiki/studyinterface.
+  SLURM_MCP_OIDC_CLIENT_IDS: "{{ mcp_cognito_client_ids }}"
+  SLURM_MCP_OIDC_JWKS_URI: "{{ mcp_cognito_issuer }}/.well-known/jwks.json"
+  SLURM_MCP_WEB_CLIENT_IDS: "{{ slurm_mcp_web_client_id }}"
+  SLURM_MCP_ALLOWED_GROUPS: "{{ slurm_mcp_allowed_groups }}"
+  SLURM_MCP_ADMIN_GROUPS: Administrators
+  SLURM_MCP_PUBLIC_BASE_URL: "https://{{ slurm_mcp_hostname }}"
+  SLURM_MCP_ALLOWED_HOSTS: "{{ slurm_mcp_hostname }},localhost:*,127.0.0.1:*"
+  SLURM_MCP_PORT: "{{ slurm_mcp_port }}"
+  SLURM_MCP_KMS_KEY_ID: "{{ slurm_mcp_kms_key_id }}"
+  SLURM_MCP_AWS_REGION: us-west-2
+  AWS_SHARED_CREDENTIALS_FILE: "{{ slurm_mcp_etc_dir }}/aws-credentials"
+  AWS_CONFIG_FILE: /dev/null
+  SLURM_MCP_SEAL_KEY_FILE: "{{ slurm_mcp_etc_dir }}/seal-key.json"
+  SLURM_MCP_DB_PATH: "{{ slurm_mcp_state_dir }}/credentials.db"
+  SLURM_MCP_PROFILES_DIR: /opt/slurm-mcp/profiles

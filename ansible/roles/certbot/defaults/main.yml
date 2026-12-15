@@ -92,6 +92,8 @@ certbot_webroot_certs:
     domains: [studyinterface.mcp.metabolomics.us]
   - name: airtable.mcp.metabolomics.us
     domains: [airtable.mcp.metabolomics.us]
+  - name: slurm.mcp.metabolomics.us
+    domains: [slurm.mcp.metabolomics.us]
   # mona-mcp and specdenoise were issued by hand on 2026-12-09 (webroot); listed
   # so a rebuilt head issues them before nginx ships their vhosts.
   - name: mona.mcp.metabolomics.us
@@ -125,6 +127,7 @@ certbot_webroot_lineages:
   - minix.mcp.metabolomics.us
   - studyinterface.mcp.metabolomics.us
   - airtable.mcp.metabolomics.us
+  - slurm.mcp.metabolomics.us
   - mona.mcp.metabolomics.us
   - specdenoise.metabolomics.us
   - maven.metabolomics.us

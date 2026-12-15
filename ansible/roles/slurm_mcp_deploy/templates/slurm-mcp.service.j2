@@ -1,0 +1,37 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Slurm MCP server and credential website (slurm.mcp.metabolomics.us)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/slurm-mcp/venv/bin/python
+
+[Service]
+# venv/bin/python, not the console script: deploy.sh moves the staged tree into place, and the
+# venv's python symlink survives the move while script shebangs would not.
+ExecStart=/opt/slurm-mcp/venv/bin/python -m slurm_mcp --host 127.0.0.1
+WorkingDirectory=/opt/slurm-mcp
+EnvironmentFile={{ slurm_mcp_etc_dir }}/env
+User={{ slurm_mcp_service_user }}
+Group={{ slurm_mcp_service_user }}
+Restart=always
+RestartSec=5
+# Decrypted SSH keys live only in this process's memory: no core dumps, no swap (spec §4.6).
+LimitCORE=0
+MemorySwapMax=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths={{ slurm_mcp_state_dir }}
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

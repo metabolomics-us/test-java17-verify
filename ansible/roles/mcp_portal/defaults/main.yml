@@ -34,6 +34,7 @@ mcp_portal_probes:
   - { id: minix, url: "https://minix.mcp.metabolomics.us/healthz" }
   - { id: studyinterface, url: "https://studyinterface.mcp.metabolomics.us/healthz" }
   - { id: airtable, url: "https://airtable.mcp.metabolomics.us/healthz" }
+  - { id: slurm, url: "https://slurm.mcp.metabolomics.us/healthz" }
   - { id: mona, url: "https://mona.mcp.metabolomics.us/healthz" }
 
 # ---- Cognito login for the portal pages (not for the MCP endpoints) ----
@@ -43,7 +44,8 @@ mcp_portal_probes:
 # bearer tokens, not a browser session, and a login wall there breaks every one.
 # Same pattern as grafana.metabolomics.us (roles/monitoring/tasks/oauth2_proxy_grafana.yml).
 mcp_portal_oauth2_proxy: true
-# 4180 grafana, 4181 ci, 4182 peakaboo. The vhost proxies to this port, so change both.
+# 4180 grafana, 4181 ci, 4182 peakaboo, 4183 this portal, 4184 slurm.mcp (roles/slurm_mcp_deploy).
+# The vhost proxies to this port, so change both.
 mcp_portal_oauth2_listen: "127.0.0.1:4183"
 mcp_portal_oauth2_redirect_url: "https://mcp.metabolomics.us/oauth2/callback"
 mcp_portal_oidc_issuer: "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0PCp"

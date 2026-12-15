@@ -56,6 +56,12 @@ woodpecker_deploy_repos_list:
     value_var: vault_studyinterface_deploy_ci_ssh_key
     key_path: "{{ studyinterface_deploy_dir | default('/var/lib/studyinterface-deploy') }}/github_ed25519"
     key_title: whiteale studyinterface-deploy (read-only)
+  - id: slurm_mcp
+    repo: metabolomics-us/slurm-mcp
+    github_id: 1498108402
+    value_var: vault_slurm_mcp_deploy_ci_ssh_key
+    key_path: "{{ slurm_mcp_deploy_dir | default('/var/lib/slurm-mcp-deploy') }}/github_ed25519"
+    key_title: whiteale slurm-mcp-deploy (read-only)
   - id: gcbinbase
     repo: metabolomics-us/gcbinbase-mcp
     github_id: 1490230420

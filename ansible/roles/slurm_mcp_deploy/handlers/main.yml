@@ -1,0 +1,14 @@
+---
+- name: Restart slurm-mcp
+  ansible.builtin.systemd:
+    name: slurm-mcp.service
+    state: restarted
+    daemon_reload: true
+  # Not before the first deploy has put a tree in place (the deploy starts it then).
+  when: slurm_mcp_tree.stat.exists | default(false)
+
+- name: Restart oauth2-proxy-slurm-mcp
+  ansible.builtin.systemd:
+    name: oauth2-proxy-slurm-mcp.service
+    state: restarted
+    daemon_reload: true

@@ -368,6 +368,7 @@ mcp_cognito_groups:
   - { name: mcp-minix, description: "Access to the MiniX MCP server" }
   - { name: mcp-studyinterface, description: "Access to the Study Interface MCP server" }
   - { name: mcp-airtable, description: "Access to the Airtable MCP server" }
+  - { name: mcp-slurm, description: "Access to the Slurm MCP server and website (slurm.mcp.metabolomics.us)" }
   - { name: mcp-read, description: "MassWiki MCP: read" }
   - { name: mcp-write, description: "MassWiki MCP: write" }
   - { name: mcp-execute, description: "MassWiki MCP: execute" }
@@ -396,6 +397,7 @@ mcp_dns_hosts:
   - mona.mcp.metabolomics.us
   - studyinterface.mcp.metabolomics.us
   - airtable.mcp.metabolomics.us
+  - slurm.mcp.metabolomics.us
 
 # ---- venus Postgres (BinBase + MiniX databases) ----
 # venus runs PostgreSQL 9.1, whose TLS handshake is broken for modern clients,
