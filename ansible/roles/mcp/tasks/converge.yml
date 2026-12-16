@@ -81,7 +81,7 @@
     argv:
       - awk
       - -v
-      - "req={{ mcp_required_env_keys | join(' ') }}"
+      - "req={{ mcp_effective_required_env_keys | join(' ') }}"
       - |
         BEGIN { n = split(req, r, " ") }
         $0 == "" || substr($0, 1, 1) == "#" { next }

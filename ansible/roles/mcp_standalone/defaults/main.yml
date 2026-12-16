@@ -3,3 +3,31 @@
 mcp_standalone_binary_file: ""
 mcp_standalone_env_file: ""
 mcp_standalone_manifest_file: ""
+
+# ---- guarded job scheduling (/mcp-write: job_schedule_plan / job_schedule_apply) ----
+# OFF by default. The server only serves the route when MCP_WRITE_ENABLED=1; with this
+# false the role installs a write.env that pins MCP_WRITE_ENABLED=0 (so a stale line in
+# the private env file cannot switch it on). Access additionally needs the Cognito group
+# mcp-lcb-execute and a database grant; neither is managed by this role.
+mcp_write_enabled: false
+mcp_write_resource_uri: https://mcp.metabolomics.us/mcp-write
+mcp_write_scope: mcp/write
+# Comma-separated Cognito app client ids allowed on /mcp-write. No default: never invent
+# an allowlist (mcp_cognito_client_ids in group_vars/all/main.yml is the read one).
+mcp_write_oauth_client_ids: ""
+mcp_write_schedule_queue_name: StasisScheduleQueue-prod_FARGATE
+# Writer database (a dedicated least-privilege role, not the read-only query role).
+mcp_write_database_host: ""
+mcp_write_database_port: 5432
+mcp_write_database_name: ""
+mcp_write_database_user: ""
+mcp_write_aws_region: "{{ mcp_aws_region | default('us-west-2') }}"
+# Key NAMES that must exist with a value in mcp_standalone_env_file when write is on.
+# whiteale is an on-prem KVM guest (no EC2 instance profile) and the unit has
+# ProtectHome=true and no home directory, so ~/.aws is not an option: the SQS
+# credentials are an IAM user's key pair kept in the private env file, scoped to
+# sqs:SendMessage + sqs:GetQueueUrl on the one queue.
+mcp_write_required_secret_keys:
+  - MCP_WRITE_DATABASE_PASSWORD
+  - AWS_ACCESS_KEY_ID
+  - AWS_SECRET_ACCESS_KEY

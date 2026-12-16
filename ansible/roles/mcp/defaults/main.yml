@@ -54,6 +54,29 @@ mcp_required_env_keys:
   # spec-compliant client connecting to another host refuses to log in.
   - MCP_RESOURCE_HOSTS
 
+# Guarded job scheduling (/mcp-write). OFF by default. The job reads ONLY mcp_env_file,
+# so with this on the same names the standalone role sets (roles/mcp_standalone) must
+# be in that file, and the server is told to enable it by MCP_WRITE_ENABLED=1 there.
+# Required names then include the writer DB credentials and the SQS credentials
+# (AWS_*: an IAM key pair scoped to the one queue; the job nodes have no instance profile).
+mcp_write_enabled: false
+mcp_write_required_env_keys:
+  - MCP_WRITE_ENABLED
+  - MCP_WRITE_RESOURCE_URI
+  - MCP_WRITE_OAUTH_CLIENT_IDS
+  - MCP_WRITE_SCOPE
+  - SCHEDULE_QUEUE_NAME
+  - MCP_WRITE_DATABASE_HOST
+  - MCP_WRITE_DATABASE_PORT
+  - MCP_WRITE_DATABASE_NAME
+  - MCP_WRITE_DATABASE_USER
+  - MCP_WRITE_DATABASE_PASSWORD
+  - AWS_REGION
+  - AWS_ACCESS_KEY_ID
+  - AWS_SECRET_ACCESS_KEY
+# What the job and the converge check actually require.
+mcp_effective_required_env_keys: "{{ mcp_required_env_keys + (mcp_write_required_env_keys if mcp_write_enabled | bool else []) }}"
+
 # ---- the image ---------------------------------------------------------------
 # "build": clone mcp_source_repo fresh, check out mcp_source_commit, assert it is
 # reachable from origin/main, build the SIF from templates/mcp.def.j2.

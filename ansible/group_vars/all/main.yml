@@ -373,6 +373,7 @@ mcp_cognito_groups:
   - { name: mcp-read, description: "MassWiki MCP: read" }
   - { name: mcp-write, description: "MassWiki MCP: write" }
   - { name: mcp-execute, description: "MassWiki MCP: execute" }
+  - { name: mcp-lcb-execute, description: "LC-BinBase MCP: schedule processing jobs (execute)" }
   - { name: masswiki-admin, description: "MassWiki administrators" }
   - { name: masswiki-lab, description: "MassWiki lab members" }
   - { name: masswiki-community, description: "MassWiki community members" }

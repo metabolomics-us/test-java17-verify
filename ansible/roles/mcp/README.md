@@ -25,3 +25,7 @@ principal database (`LCB_DATABASE_HOST/PORT/DATABASE/USER/PASSWORD`, read by
 `MCP_READER_DATABASE_*` set for the least-privilege `mcp_reader` role behind
 the `sql_select` tier. The reader keys stay required even while `sql_select` is
 switched off, so a deployment never starts half-configured.
+
+## Guarded job scheduling (`/mcp-write`)
+
+`mcp_write_enabled: false` by default. When true, `mcp_write_required_env_keys` (`MCP_WRITE_*`, `SCHEDULE_QUEUE_NAME`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) are added to the names the converge check and the job require in `mcp_env_file`, and `MCP_WRITE_ENABLED=1` must be set there. See `roles/mcp_standalone/README.md`.

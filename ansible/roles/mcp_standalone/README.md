@@ -46,3 +46,24 @@ private environment. Ansible validates the file with the gateway binary
 before replacing it, retains a backup, and restarts the gateway when the file
 changes. Use the same gateway binary for subsequent manifest-only releases.
 Roll back by rerunning the playbook with the previous manifest release.
+
+### Guarded job scheduling (`/mcp-write`), off by default
+
+`mcp_write_enabled: false` is the default. The role then installs
+`/etc/mcp-standalone/write.env` containing only `MCP_WRITE_ENABLED=0`; the unit
+loads it after the private env file, so a stale line there cannot enable the route.
+
+To enable, set in group/host vars (non-secret): `mcp_write_enabled: true`,
+`mcp_write_oauth_client_ids`, `mcp_write_database_{host,name,user}` (and `_port`),
+optionally `mcp_write_schedule_queue_name` (default
+`StasisScheduleQueue-prod_FARGATE`). Put the secrets in the private
+`mcp_standalone_env_file`, never in the repo: `MCP_WRITE_DATABASE_PASSWORD`,
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (an IAM user limited to
+`sqs:SendMessage` and `sqs:GetQueueUrl` on that one queue; whiteale is on-prem, so
+there is no instance profile, and the unit has `ProtectHome=true`, so `~/.aws` is not
+read). The play fails before changing anything if a setting is empty or a secret key
+name is absent or empty (names only are checked, values are never printed).
+Access still needs the Cognito group `mcp-lcb-execute` (created with
+`--tags mcp_cognito_groups`) and a database grant. The Cognito resource server
+scope `mcp/write` and the app-client allowed scopes are NOT managed here.
+Tests: `scripts/test-mcp-standalone-write.sh`.

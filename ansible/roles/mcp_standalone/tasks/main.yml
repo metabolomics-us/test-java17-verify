@@ -6,6 +6,34 @@
       - mcp_standalone_env_file | length > 0
     fail_msg: Supply mcp_standalone_binary_file and mcp_standalone_env_file; auth defaults are forbidden.
 
+- name: Read which key NAMES the private env file defines (never values)
+  ansible.builtin.set_fact:
+    mcp_standalone_env_key_names: "{{ lookup('ansible.builtin.file', mcp_standalone_env_file) | regex_findall('(?m)^([A-Za-z_][A-Za-z0-9_]*)=.') }}"
+  no_log: true
+  when: mcp_write_enabled | bool
+
+- name: Refuse to enable guarded job scheduling with missing settings
+  ansible.builtin.assert:
+    that:
+      - mcp_write_resource_uri | length > 0
+      - mcp_write_oauth_client_ids | length > 0
+      - mcp_write_scope | length > 0
+      - mcp_write_schedule_queue_name | length > 0
+      - mcp_write_database_host | length > 0
+      - mcp_write_database_port | string | length > 0
+      - mcp_write_database_name | length > 0
+      - mcp_write_database_user | length > 0
+      - mcp_write_aws_region | length > 0
+      - mcp_write_required_secret_keys | difference(mcp_standalone_env_key_names) | length == 0
+    fail_msg: >-
+      mcp_write_enabled needs mcp_write_resource_uri, mcp_write_oauth_client_ids,
+      mcp_write_scope, mcp_write_schedule_queue_name, mcp_write_database_{host,port,name,user}
+      and mcp_write_aws_region to be set, and these keys (names only) in the private env file
+      {{ mcp_standalone_env_file }}: {{ mcp_write_required_secret_keys | join(', ') }}.
+      Missing from it: {{ mcp_write_required_secret_keys | difference(mcp_standalone_env_key_names | default([])) | sort | join(', ') or 'none' }}.
+    quiet: true
+  when: mcp_write_enabled | bool
+
 - name: Create dedicated MCP service account
   ansible.builtin.user:
     name: mcp-standalone
@@ -56,6 +84,15 @@
   no_log: true
   register: mcp_environment
 
+- name: Install guarded job-scheduling settings (non-secret; pins the switch off when disabled)
+  ansible.builtin.template:
+    src: write.env.j2
+    dest: /etc/mcp-standalone/write.env
+    owner: root
+    group: root
+    mode: '0600'
+  register: mcp_write_environment
+
 - name: Install isolated MCP unit
   ansible.builtin.copy:
     src: mcp-standalone.service
@@ -70,7 +107,9 @@
     name: mcp-standalone.service
     daemon_reload: "{{ mcp_unit.changed }}"
     enabled: true
-    state: "{{ 'restarted' if mcp_binary.changed or mcp_environment.changed or mcp_directory.changed or mcp_unit.changed else 'started' }}"
+    state: >-
+      {{ 'restarted' if mcp_binary.changed or mcp_environment.changed or mcp_write_environment.changed
+         or mcp_directory.changed or mcp_unit.changed else 'started' }}
 
 - name: Require actual MCP JSON health before changing public routing
   ansible.builtin.uri:

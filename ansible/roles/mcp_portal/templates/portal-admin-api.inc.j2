@@ -30,6 +30,30 @@ location ~ ^/admin/api/changes(/preview)?$ {
     client_max_body_size 8k;
 {{ upstream() }}
 }
+# Job-schedule policy. The generic rewrite above already maps these to the fixed
+# backend contract: GET/POST /settings/mcp-access/job-schedule and
+# POST /settings/mcp-access/job-schedule/preview.
+# GET reads the policy (no CSRF needed, like groups/users); POST needs the portal
+# Origin and X-MCP-CSRF. nginx has no AND for `if`, so the flag string below is
+# "P" (a POST) plus "O" (bad Origin) and "C" (bad CSRF header): any value starting
+# with P and longer than one character is a POST that failed a check.
+location = /admin/api/job-schedule {
+    set $mcp_js_deny "";
+    if ($request_method = POST) { set $mcp_js_deny "P"; }
+    if ($http_origin != "https://mcp.metabolomics.us") { set $mcp_js_deny "${mcp_js_deny}O"; }
+    if ($http_x_mcp_csrf != "1") { set $mcp_js_deny "${mcp_js_deny}C"; }
+    if ($mcp_js_deny ~ ^P.) { return 403; }
+    if ($request_method !~ ^(GET|POST)$) { return 405; }
+    client_max_body_size 8k;
+{{ upstream() }}
+}
+location = /admin/api/job-schedule/preview {
+    if ($request_method != POST) { return 405; }
+    if ($http_origin != "https://mcp.metabolomics.us") { return 403; }
+    if ($http_x_mcp_csrf != "1") { return 403; }
+    client_max_body_size 8k;
+{{ upstream() }}
+}
 {% endif %}
 location /admin/api/ {
     return 404;

@@ -57,7 +57,8 @@ def check(cond, msg):
     if not cond: rc = 1
 
 check("root /srv/mcp-portal;" in srv, "static root is /srv/mcp-portal")
-for name in ("= /mcp", "/mcp/", "/.well-known/", "= /healthz", "= /federation/directory"):
+for name in ("= /mcp", "/mcp/", "= /mcp-write", "/mcp-write/", "= /.well-known/oauth-protected-resource/mcp-write",
+             "/.well-known/", "= /healthz", "= /federation/directory"):
     check(name in locs and "proxy_pass http://mcp_backend;" in locs[name], f"{name} proxies to mcp_backend")
 check("= /metrics" in locs and "return 404" in locs["= /metrics"], "/metrics stays 404")
 check("= /nginx-healthz" in locs, "/nginx-healthz stays nginx-only")
@@ -68,12 +69,14 @@ check("= /status.json" in locs and "no-store" in locs["= /status.json"], "status
 check("proxy_pass" not in locs.get("= /status.json", ""), "status.json is static")
 check(set(locs) == {"= /healthz", "= /nginx-healthz", "= /metrics", "= /mcp", "/mcp/",
                     "/.well-known/", "/", "= /status.json", "= /404.html",
+                    "= /mcp-write", "/mcp-write/", "= /.well-known/oauth-protected-resource/mcp-write",
                     "= /oauth2/auth", "= /oauth2/callback", "/oauth2/", "= /federation-catalog.json",
                     "= /federation/directory"},
       "no unexpected location blocks: " + ", ".join(sorted(locs)))
 # Cognito login: ONLY the human portal pages are gated. Every backend/MCP route must
 # stay ungated, or browser-less MCP clients (OAuth bearer tokens) get a login redirect.
 for name in ("= /healthz", "= /nginx-healthz", "= /metrics", "= /mcp", "/mcp/", "/.well-known/",
+             "= /mcp-write", "/mcp-write/", "= /.well-known/oauth-protected-resource/mcp-write",
              "= /404.html", "= /oauth2/auth", "= /oauth2/callback", "/oauth2/", "= /federation-catalog.json",
              "= /federation/directory"):
     check("auth_request" not in locs[name], f"{name} stays ungated (no auth_request)")
@@ -101,7 +104,7 @@ for name in ("= /oauth2/auth", "= /oauth2/callback", "/oauth2/"):
     check("X-Auth-Request-Redirect" not in locs[name],
           f"{name} does not echo the request URI back as the redirect target (sign-out would loop)")
 # SSE: the MCP locations keep buffering off and the long read timeout.
-for name in ("= /mcp", "/mcp/"):
+for name in ("= /mcp", "/mcp/", "= /mcp-write", "/mcp-write/"):
     check("proxy_buffering off;" in locs[name] and "proxy_read_timeout    3600s;" in locs[name],
           f"{name} keeps streaming settings")
 sys.exit(rc)
@@ -129,6 +132,56 @@ grep -q "OnUnitActiveSec={{ mcp_portal_status_interval }}" "$ROLE/tasks/main.yml
 for id in lcb flasheic masswiki denoise specdenoise cts-lite gcbinbase minix mona; do
   grep -q "id: $id," "$ROLE/defaults/main.yml" && ok "probe list has $id" || bad "probe list lacks $id"
 done
+
+echo "admin API proxy template (rendered with the real macro)"
+python3 - "$ROLE/templates/portal-admin-api.inc.j2" <<'PY' || fail=1
+import re, sys
+from jinja2 import Environment
+tpl = open(sys.argv[1]).read()
+rc = 0
+def check(cond, msg):
+    global rc
+    print(("  ok: " if cond else "  FAIL: ") + msg)
+    if not cond: rc = 1
+def render(host):
+    return Environment().from_string(tpl).render(mcp_portal_admin_api_host=host, ansible_managed="x")
+def blocks(text):
+    out = {}
+    for m in re.finditer(r"^location (= |~ )?(\S+) \{", text, re.M):
+        depth, j = 1, m.end()
+        while depth:
+            depth += (text[j] == "{") - (text[j] == "}")
+            j += 1
+        out[((m.group(1) or "").strip() + " " + m.group(2)).strip()] = text[m.end():j - 1]
+    return out
+off = blocks(render(""))
+check(set(off) == {"/admin/api/"} and "return 404" in off["/admin/api/"], "host unset: every /admin/api/ path is a 404, nothing proxied")
+on = blocks(render("dev-api.metabolomics.us"))
+for name in ("= /admin/api/job-schedule", "= /admin/api/job-schedule/preview"):
+    b = on.get(name, "")
+    check(bool(b), f"{name} exists")
+    check("rewrite ^/admin/api/(.*)$ /settings/mcp-access/$1 break;" in b, f"{name} maps to /settings/mcp-access/job-schedule[/preview]")
+    check("auth_request /oauth2/auth;" in b, f"{name} is gated by oauth2-proxy")
+    check("client_max_body_size 8k;" in b, f"{name} has a small body limit")
+    check("https://mcp.metabolomics.us" in b and "$http_x_mcp_csrf" in b, f"{name} checks Origin and X-MCP-CSRF")
+pre = on["= /admin/api/job-schedule/preview"]
+check("$request_method != POST) { return 405; }" in pre, "preview is POST only")
+js = on["= /admin/api/job-schedule"]
+check("$request_method !~ ^(GET|POST)$) { return 405; }" in js, "job-schedule allows GET and POST only")
+# Truth table of the flag-string idiom (P = POST, O = bad Origin, C = bad CSRF).
+def denied(method, origin_ok, csrf_ok):
+    flag = "P" if method == "POST" else ""
+    if not origin_ok: flag += "O"
+    if not csrf_ok: flag += "C"
+    return re.search(r"^P.", flag) is not None
+check("set $mcp_js_deny \"P\"" in js and "${mcp_js_deny}O" in js and "${mcp_js_deny}C" in js and "~ ^P.) { return 403; }" in js,
+      "job-schedule POST guard uses the flag-string idiom")
+check(not denied("GET", False, False), "GET needs no Origin or CSRF header")
+check(not denied("POST", True, True), "POST with Origin and CSRF passes")
+check(denied("POST", False, True) and denied("POST", True, False) and denied("POST", False, False), "POST missing Origin or CSRF is refused")
+check("~ ^/admin/api/(groups|users)$" in on and "~ ^/admin/api/changes(/preview)?$" in on, "groups/users/changes routes unchanged")
+sys.exit(rc)
+PY
 
 echo "status generator (real HTTP on loopback)"
 tmp="$(mktemp -d)"
