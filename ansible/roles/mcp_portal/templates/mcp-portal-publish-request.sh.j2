@@ -1,0 +1,9 @@
+#!/bin/bash
+# {{ ansible_managed }}
+set -euo pipefail
+if [[ ${SSH_ORIGINAL_COMMAND:-} != publish ]]; then
+    echo "Expected the static portal publish command" >&2
+    exit 64
+fi
+exec /usr/bin/sudo -n -u {{ mcp_portal_user | quote }} /usr/local/bin/mcp-portal-publish.py \
+    {{ mcp_portal_root | quote }} {{ mcp_portal_publish_ci_state | quote }}

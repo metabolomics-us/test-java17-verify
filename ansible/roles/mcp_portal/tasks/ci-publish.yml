@@ -1,0 +1,86 @@
+---
+- name: Validate the publication identity configuration
+  ansible.builtin.assert:
+    that:
+      - mcp_portal_publish_ci_public_key is match('^ssh-ed25519 [A-Za-z0-9+/=]+$')
+      - mcp_portal_publish_ci_from is match('^[0-9./,]+$')
+      - mcp_portal_publish_ci_user != mcp_portal_user
+      - mcp_portal_publish_ci_user != 'root'
+
+- name: Create a dedicated SSH account for portal publication
+  ansible.builtin.user:
+    name: "{{ mcp_portal_publish_ci_user }}"
+    system: true
+    shell: /bin/bash
+    home: /nonexistent
+    create_home: false
+    password_lock: true
+
+- name: Create the publication state directory
+  ansible.builtin.file:
+    path: "{{ mcp_portal_publish_ci_state }}"
+    state: directory
+    owner: "{{ mcp_portal_user }}"
+    group: "{{ mcp_portal_user }}"
+    mode: "0700"
+
+- name: Install the static artifact publisher
+  ansible.builtin.copy:
+    src: mcp-portal-publish.py
+    dest: /usr/local/bin/mcp-portal-publish.py
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the fixed SSH publication command
+  ansible.builtin.template:
+    src: mcp-portal-publish-request.sh.j2
+    dest: /usr/local/bin/mcp-portal-publish-request
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Grant the publisher access to one command as the portal user
+  ansible.builtin.template:
+    src: mcp-portal-publish-sudoers.j2
+    dest: /etc/sudoers.d/mcp-portal-publish
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Ensure the deploy key directory is root-owned
+  ansible.builtin.file:
+    path: /etc/ssh/authorized_keys.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Authorize the portal key only from the CI network
+  ansible.builtin.template:
+    src: mcp-portal-publish-authorized-key.j2
+    dest: "/etc/ssh/authorized_keys.d/{{ mcp_portal_publish_ci_user }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Restrict the publisher account to its forced SSH command
+  ansible.builtin.template:
+    src: sshd-mcp-portal-publish.conf.j2
+    dest: /etc/ssh/sshd_config.d/50-mcp-portal-publish.conf
+    owner: root
+    group: root
+    mode: "0600"
+    validate: /usr/sbin/sshd -t -f %s
+  register: mcp_portal_publish_sshd
+
+- name: Verify the complete SSH configuration before reloading
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+
+- name: Reload SSH for the publication receiver
+  ansible.builtin.systemd:
+    name: sshd
+    state: reloaded
+  when: mcp_portal_publish_sshd.changed

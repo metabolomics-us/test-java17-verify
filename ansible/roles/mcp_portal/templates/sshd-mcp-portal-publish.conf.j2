@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+Match User {{ mcp_portal_publish_ci_user }}
+    AuthorizedKeysFile /etc/ssh/authorized_keys.d/{{ mcp_portal_publish_ci_user }}
+    AuthenticationMethods publickey
+    DisableForwarding yes
+    PermitTTY no
+    PermitUserRC no
+    ForceCommand /usr/local/bin/mcp-portal-publish-request
+Match all

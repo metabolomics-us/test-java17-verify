@@ -1,0 +1,2 @@
+# {{ ansible_managed }}
+{{ mcp_portal_publish_ci_user }} ALL=({{ mcp_portal_user }}) NOPASSWD: /usr/local/bin/mcp-portal-publish.py {{ mcp_portal_root }} {{ mcp_portal_publish_ci_state }}

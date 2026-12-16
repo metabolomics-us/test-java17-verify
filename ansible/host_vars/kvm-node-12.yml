@@ -19,3 +19,6 @@
 # changes. Writing the key does require the Docker restart the role refuses to
 # do for you.
 docker_networks_bip: "172.17.0.1/16"
+
+# Public half of the dedicated, push-only wcmc-mcp deployment identity.
+mcp_portal_publish_ci_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIADO1ZCJuphMll8Gxwc65SWIu3zhxl8wUce3JlT/YUWR"

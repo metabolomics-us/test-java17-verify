@@ -86,3 +86,10 @@ mcp_portal_publish_rsync_candidates:
   - /opt/homebrew/bin/rsync
   - /usr/local/bin/rsync
   - rsync
+
+# A separate SSH key for the push-only Woodpecker publication step.
+# The receiver stays disabled until its public key is configured.
+mcp_portal_publish_ci_public_key: ""
+mcp_portal_publish_ci_user: mcp-portal-publish
+mcp_portal_publish_ci_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
+mcp_portal_publish_ci_state: /var/lib/mcp-portal-publish

@@ -86,3 +86,26 @@ The proxy forwards the access token from its internal oauth2-proxy subrequest.
 The POST routes require the portal Origin and the `X-MCP-CSRF` header.
 The API still checks the user's identity and administrator permissions
 against the current directory projection.
+
+## Publish from Woodpecker
+
+The optional receiver accepts a static artifact produced by the checked
+`wcmc-mcp` main-branch build. It needs no GitHub credential on the web host.
+It accepts only the SSH command `publish`. The receiver runs as the portal
+file owner and validates the complete artifact before syncing it. It preserves
+the live `status.json` and records the last successful pipeline in
+`/var/lib/mcp-portal-publish/release.json`.
+
+Set `mcp_portal_publish_ci_public_key` to the dedicated deployment key's
+`ssh-ed25519 <public-key>` value without a comment. Limit its private half
+to push events in the `mcp_portal_publish_ssh_key` Woodpecker secret on
+`metabolomics-us/wcmc-mcp`. Converge the receiver before merging the portal
+publication step.
+
+```sh
+ansible-playbook site.yml -l kvm-node-12 --tags mcp_portal_ci_publish --check
+ansible-playbook site.yml -l kvm-node-12 --tags mcp_portal_ci_publish
+```
+
+To pause CI publication for a manual rollback, remove the dedicated CI secret
+or revoke the configured SSH key before using the manual publish procedure.

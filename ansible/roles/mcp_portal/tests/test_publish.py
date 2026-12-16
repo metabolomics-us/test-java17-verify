@@ -1,0 +1,65 @@
+import importlib.util
+import io
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location(
+    "publish", Path(__file__).resolve().parents[1] / "files/mcp-portal-publish.py"
+)
+publish = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(publish)
+
+
+def bundle(number=3, extra=None):
+    data = io.BytesIO()
+    data.write(f"{'a' * 40} {number}\n".encode())
+    with tarfile.open(fileobj=data, mode="w") as archive:
+        for path in sorted(publish.REQUIRED):
+            entry = tarfile.TarInfo(path)
+            entry.size = 3
+            archive.addfile(entry, io.BytesIO(b"new"))
+        if extra:
+            archive.addfile(extra)
+    data.seek(0)
+    return data
+
+
+class PublisherTest(unittest.TestCase):
+    def setUp(self):
+        self.workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(self.workspace.cleanup)
+        root = Path(self.workspace.name)
+        self.web = root / "site"
+        self.state = root / "state"
+        self.web.mkdir()
+        self.state.mkdir()
+        (self.web / "index.html").write_text("old")
+        (self.web / "status.json").write_text("live")
+
+    def test_publishes_verified_bundle_and_rejects_older_revisions(self):
+        publish.publish(bundle(), self.web, self.state)
+        self.assertEqual((self.web / "index.html").read_text(), "new")
+        self.assertEqual((self.web / "status.json").read_text(), "live")
+        replay = bundle()
+        publish.publish(replay, self.web, self.state)
+        self.assertEqual(replay.read(), b"")
+        with self.assertRaisesRegex(ValueError, "older"):
+            publish.publish(bundle(2), self.web, self.state)
+
+    def test_rejects_unsafe_members_before_replacing_site(self):
+        for entry in (tarfile.TarInfo("../outside"), tarfile.TarInfo("status.json")):
+            with self.subTest(path=entry.name), self.assertRaises(ValueError):
+                publish.publish(bundle(extra=entry), self.web, self.state)
+        link = tarfile.TarInfo("link.js")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "/etc/passwd"
+        with self.assertRaises(ValueError):
+            publish.publish(bundle(extra=link), self.web, self.state)
+        self.assertEqual((self.web / "index.html").read_text(), "old")
+        self.assertEqual((self.web / "status.json").read_text(), "live")
+
+
+if __name__ == "__main__":
+    unittest.main()

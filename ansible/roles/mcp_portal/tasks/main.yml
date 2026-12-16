@@ -205,3 +205,8 @@
 - name: Ensure the Route53 A records exist
   ansible.builtin.import_tasks: dns.yml
   tags: [mcp_dns]
+
+- name: Configure the portal's restricted CI publication receiver
+  ansible.builtin.import_tasks: ci-publish.yml
+  tags: [mcp_portal_ci_publish]
+  when: mcp_portal_publish_ci_public_key | length > 0
