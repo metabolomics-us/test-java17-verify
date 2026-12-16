@@ -34,6 +34,18 @@
     backup: true
   register: mcp_binary
 
+- name: Install reviewed MCP directory manifest
+  ansible.builtin.copy:
+    src: "{{ mcp_standalone_manifest_file }}"
+    dest: /etc/mcp-standalone/directory.yaml
+    owner: root
+    group: mcp-standalone
+    mode: '0640'
+    backup: true
+    validate: /opt/mcp-standalone/mcp-standalone --validate-directory-manifest %s
+  register: mcp_directory
+  when: mcp_standalone_manifest_file | length > 0
+
 - name: Install existing production authentication and database settings
   ansible.builtin.copy:
     src: "{{ mcp_standalone_env_file }}"
@@ -58,7 +70,7 @@
     name: mcp-standalone.service
     daemon_reload: "{{ mcp_unit.changed }}"
     enabled: true
-    state: "{{ 'restarted' if mcp_binary.changed or mcp_environment.changed or mcp_unit.changed else 'started' }}"
+    state: "{{ 'restarted' if mcp_binary.changed or mcp_environment.changed or mcp_directory.changed or mcp_unit.changed else 'started' }}"
 
 - name: Require actual MCP JSON health before changing public routing
   ansible.builtin.uri:

@@ -34,3 +34,15 @@ Verification: local JSON `/healthz`, loopback Prometheus `/metrics`, public OAut
 metadata, anonymous/invalid-token MCP 401, public metrics 404, and unchanged
 mirror response on 8080. No production token is required for negative auth
 checks; the source auth/server tests cover successful authenticated requests.
+
+
+### Directory manifest releases
+
+For a gateway binary with directory validation support, pass
+`mcp_standalone_manifest_file` pointing to the same reviewed `manifest.yaml`
+release used to build the portal. Set
+`MCP_DIRECTORY_MANIFEST=/etc/mcp-standalone/directory.yaml` in the supplied
+private environment. Ansible validates the file with the gateway binary
+before replacing it, retains a backup, and restarts the gateway when the file
+changes. Use the same gateway binary for subsequent manifest-only releases.
+Roll back by rerunning the playbook with the previous manifest release.

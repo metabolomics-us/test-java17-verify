@@ -4,7 +4,7 @@
   "tags": ["mcp", "librechat", "go-assistant-mcp"],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "15s",
   "time": { "from": "now-6h", "to": "now" },
   "templating": { "list": [] },
@@ -98,6 +98,87 @@
         { "expr": "sum(mcp_tool_errors_total)", "legendFormat": "errors", "refId": "A" }
       ],
       "fieldConfig": { "defaults": { "unit": "none", "color": { "mode": "thresholds" }, "thresholds": { "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] } } }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "LibreChat MCP attempts by outcome",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 28
+      },
+      "targets": [
+        {
+          "expr": "sum by (server, method, outcome) (rate(librechat_mcp_client_attempts_total[$__rate_interval]))",
+          "legendFormat": "{{server}} {{method}} {{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "LibreChat MCP failure ratio",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 28
+      },
+      "targets": [
+        {
+          "expr": "(sum by (server, method) (rate(librechat_mcp_client_attempts_total{outcome!~\"ok|cancelled\"}[$__rate_interval])) or on (server, method) 0 * sum by (server, method) (rate(librechat_mcp_client_attempts_total{outcome!=\"cancelled\"}[$__rate_interval]))) / (sum by (server, method) (rate(librechat_mcp_client_attempts_total{outcome!=\"cancelled\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{server}} {{method}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "LibreChat MCP latency p95",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 28
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (server, method, le) (rate(librechat_mcp_client_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "{{server}} {{method}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      }
     }
   ]
 }

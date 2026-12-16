@@ -2,3 +2,4 @@
 # Private inputs are supplied by the operator; never commit runtime credentials.
 mcp_standalone_binary_file: ""
 mcp_standalone_env_file: ""
+mcp_standalone_manifest_file: ""

@@ -20,6 +20,17 @@
     state: directory
     mode: "0755"
 
+- name: Install the LibreChat metrics scrape credential
+  ansible.builtin.copy:
+    content: "{{ vault_librechat_metrics_secret }}"
+    dest: /etc/prometheus/librechat-metrics-token
+    owner: root
+    group: prometheus
+    mode: "0640"
+  when: vault_librechat_metrics_secret | default('') | length > 0
+  no_log: true
+  notify: Restart prometheus
+
 - name: InferWeave GPU recording rules
   ansible.builtin.copy:
     src: iw-gpu-recording-rules.yml
