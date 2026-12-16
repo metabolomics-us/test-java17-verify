@@ -26,6 +26,37 @@ def bundle(number=3, extra=None):
     return data
 
 
+# The exact non-doc file list `npm run build` produces in metabolomics-us/wcmc-mcp
+# main since #53 (admin job-schedule page). Publication of that build was
+# rejected on 2026-12-16 because two of these were not allowed.
+PORTAL_BUILD_FILES = (
+    "404.html", "access-admin.js", "access-catalog.json", "actions.js",
+    "admin/index.html", "admin/job-schedule/index.html", "changelog.html",
+    "connect.html", "favicon.svg", "federation-catalog.json", "index.html",
+    "job-schedule.js", "navigation.js", "setup.html", "status.html", "status.js",
+    "style.css",
+)
+
+
+class PortalBuildTest(unittest.TestCase):
+    def test_accepts_the_current_portal_build_with_its_directories(self):
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode="w") as archive:
+            for directory in ("admin", "admin/job-schedule"):
+                entry = tarfile.TarInfo(f"./{directory}")
+                entry.type = tarfile.DIRTYPE
+                archive.addfile(entry)
+            for path in PORTAL_BUILD_FILES:
+                entry = tarfile.TarInfo(f"./{path}")
+                entry.size = 3
+                archive.addfile(entry, io.BytesIO(b"new"))
+        data.seek(0)
+        with tempfile.TemporaryDirectory() as target:
+            publish.stage(data, Path(target))
+            self.assertTrue((Path(target) / "admin/job-schedule/index.html").is_file())
+            self.assertTrue((Path(target) / "job-schedule.js").is_file())
+
+
 class PublisherTest(unittest.TestCase):
     def setUp(self):
         self.workspace = tempfile.TemporaryDirectory()
