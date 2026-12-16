@@ -137,8 +137,10 @@
   ansible.builtin.slurp:
     path: "/var/lib/grafana/dashboards/Infrastructure/grafana-{{ item }}.json"
   loop: [1860, 4323]
+  loop_control:
+    index_var: dashboard_index
   register: dash_content
-  when: dash_stat.results[index].stat.exists | default(false)
+  when: dash_stat.results[dashboard_index].stat.exists | default(false)
   failed_when: false
 
 - name: Point fetched dashboards at the provisioned datasource
@@ -147,9 +149,11 @@
     regexp: '\$\{DS_PROMETHEUS\}'
     replace: 'prometheus'
   loop: [1860, 4323]
+  loop_control:
+    index_var: dashboard_index
   when:
-    - dash_stat.results[loop.index0].stat.exists | default(false)
-    - dash_content.results[loop.index0].content | default('') | b64decode | search('\$\{DS_PROMETHEUS\}')
+    - dash_stat.results[dashboard_index].stat.exists | default(false)
+    - "'${DS_PROMETHEUS}' in (dash_content.results[dashboard_index].content | default('') | b64decode)"
   failed_when: false
   notify: Restart grafana
 
