@@ -38,7 +38,8 @@ on = tpl.render(ansible_managed="x", **{**d, "mcp_write_enabled": True, "mcp_wri
                 "mcp_write_database_host": "h", "mcp_write_aws_region": "us-west-2", "mcp_write_database_name": "n", "mcp_write_database_user": "u"})
 for want in ("MCP_WRITE_ENABLED=1", "MCP_WRITE_RESOURCE_URI=https://mcp.metabolomics.us/mcp-write",
              "MCP_WRITE_SCOPE=mcp/write", "SCHEDULE_QUEUE_NAME=StasisScheduleQueue-prod_FARGATE",
-             "MCP_WRITE_OAUTH_CLIENT_IDS=cid1,cid2", "MCP_WRITE_DATABASE_HOST=h", "AWS_REGION=us-west-2"):
+             "MCP_WRITE_OAUTH_CLIENT_IDS=cid1,cid2", "MCP_WRITE_DATABASE_HOST=h", "AWS_REGION=us-west-2",
+             "MCP_WRITE_DATABASE_DATABASE=n", "MCP_WRITE_DATABASE_USER=u"):
     check(want in on, f"enabled: {want}")
 for secret in d["mcp_write_required_secret_keys"]:
     check(secret + "=" not in on, f"enabled: {secret} is never written by the role")
