@@ -40,10 +40,9 @@ airtable_mcp_allowed_groups: mcp-airtable,Administrators
 airtable_mcp_env_mode: "0600"
 airtable_mcp_env:
   AIRTABLE_PAT: "{{ vault_airtable_pat }}"
-  # The shared Cognito client-id allowlist plus the Meta Review client, as live on the head.
-  # group_vars/all/main.yml says that client is for minix and studyinterface only; airtable
-  # accepting it is drift from that policy, kept here so a converge does not change it.
-  # Decide whether Meta Review should call airtable; if not, drop it here and converge.
+  # The shared Cognito client-id allowlist plus the Meta Review client: Meta Review
+  # (meta-mcp review.py) resolves MiniX ids through at_find_study_by_minix with the
+  # signed-in user's own token, so airtable must accept that client.
   AIRTABLE_MCP_OIDC_CLIENT_IDS: "{{ mcp_cognito_client_ids }},{{ mcp_meta_review_client_id }}"
   AIRTABLE_MCP_ALLOWED_GROUPS: "{{ airtable_mcp_allowed_groups }}"
   AIRTABLE_MCP_PUBLIC_URL: "https://{{ airtable_mcp_hostname }}/mcp"

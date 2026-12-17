@@ -103,6 +103,28 @@
       register its public half (ssh-keygen -y -f) read-only on metabolomics-us/airtable-mcp.
   when: airtable_deploy_github_key.changed
 
+# ---- leftovers of the first, stub deploy (2026-12-13); nothing references them ----
+- name: The stub deploy command and its generic alias
+  ansible.builtin.stat:
+    path: /usr/local/bin/deploy
+  register: airtable_stub_alias
+
+- name: Remove the stub alias only while it still points at the stub
+  ansible.builtin.file:
+    path: /usr/local/bin/deploy
+    state: absent
+  when:
+    - airtable_stub_alias.stat.islnk | default(false)
+    - airtable_stub_alias.stat.lnk_target == '/usr/local/bin/deploy-airtable'
+
+- name: Remove the stub deploy script and the superseded deploy dir (old key pair)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /usr/local/bin/deploy-airtable
+    - /var/lib/airtable-deploy
+
 # ---- the service itself ----
 - name: Service group
   ansible.builtin.group:
@@ -116,7 +138,8 @@
     uid: 954
     group: "{{ airtable_mcp_user }}"
     system: true
-    shell: /bin/bash
+    # Never logged into: systemd runs the service and the deploy runs as root.
+    shell: /sbin/nologin
     home: /opt/airtable-mcp
     create_home: false
     password: "!"
