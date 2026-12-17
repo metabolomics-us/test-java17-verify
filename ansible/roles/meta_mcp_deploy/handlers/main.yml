@@ -1,0 +1,14 @@
+---
+- name: Restart meta-mcp
+  ansible.builtin.systemd:
+    name: meta-mcp.service
+    state: restarted
+    daemon_reload: true
+  # Not before the first deploy has put a release in place (the deploy starts it then).
+  when: meta_mcp_current.stat.exists | default(false)
+
+- name: Restart oauth2-proxy-meta
+  ansible.builtin.systemd:
+    name: oauth2-proxy-meta.service
+    state: restarted
+    daemon_reload: true

@@ -1,0 +1,14 @@
+host: 127.0.0.1
+port: 8310
+max_peaks: 2000
+max_batch: 50
+max_pending: 4
+max_body_bytes: 524288
+rate_per_minute: 300
+rate_burst: 20
+trusted_proxy: true
+cors_origins:
+  - "https://specdenoise.metabolomics.us"
+  - "http://127.0.0.1:8310"
+  - "http://localhost:8310"
+max_formula_candidates: 200000

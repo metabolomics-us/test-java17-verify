@@ -46,8 +46,8 @@ mcp_portal_probes:
 # Same pattern as grafana.metabolomics.us (roles/monitoring/tasks/oauth2_proxy_grafana.yml).
 mcp_portal_oauth2_proxy: true
 # 4180 grafana, 4181 ci, 4182 peakaboo, 4183 this portal, 4184 slurm.mcp (roles/slurm_mcp_deploy),
-# 4194 oauth2-proxy-meta (Meta Review sign-in) and 8099 meta-mcp.service: both hand-made on the head, no role
-# yet (conf.d/meta-mcp.conf proxies to them).
+# 4194 oauth2-proxy-meta (Meta Review sign-in) and 8099 meta-mcp.service (both roles/meta_mcp_deploy;
+# conf.d/meta-mcp.conf proxies to them).
 # The vhost proxies to this port, so change both.
 mcp_portal_oauth2_listen: "127.0.0.1:4183"
 mcp_portal_oauth2_redirect_url: "https://mcp.metabolomics.us/oauth2/callback"

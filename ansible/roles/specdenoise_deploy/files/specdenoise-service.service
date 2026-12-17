@@ -1,0 +1,23 @@
+[Unit]
+Description=SpecDenoise spectral denoising service (REST API and web page)
+After=network.target
+
+[Service]
+Type=simple
+User=specdenoise
+Group=specdenoise
+WorkingDirectory=/opt/specdenoise-service/app
+CacheDirectory=specdenoise
+Environment=NUMBA_CACHE_DIR=/var/cache/specdenoise/numba
+Environment=SPECDENOISE_CACHE=/var/cache/specdenoise/hoffman
+ExecStart=/opt/specdenoise-service/venv/bin/python -B -m specdenoise_service --config /etc/specdenoise-service/config.yaml
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target

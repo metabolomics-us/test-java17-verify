@@ -1,0 +1,20 @@
+[Unit]
+Description=Meta MCP metadata normalization
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=meta-mcp
+Group=meta-mcp
+WorkingDirectory=/opt/meta-mcp/current
+EnvironmentFile=/etc/meta-mcp/env
+ExecStart=/opt/meta-mcp/current/.venv/bin/python /opt/meta-mcp/current/server.py
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/meta-mcp
+
+[Install]
+WantedBy=multi-user.target

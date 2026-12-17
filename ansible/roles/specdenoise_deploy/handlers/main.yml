@@ -1,0 +1,14 @@
+---
+- name: Restart specdenoise-service
+  ansible.builtin.systemd:
+    name: specdenoise-service.service
+    state: restarted
+    daemon_reload: true
+  when: specdenoise_app.stat.exists | default(false)
+
+- name: Restart specdenoise-mcp
+  ansible.builtin.systemd:
+    name: specdenoise-mcp.service
+    state: restarted
+    daemon_reload: true
+  when: specdenoise_app.stat.exists | default(false)

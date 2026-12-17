@@ -1,0 +1,6 @@
+#!/bin/bash
+set -euo pipefail
+if [[ ! ${SSH_ORIGINAL_COMMAND:-} =~ ^deploy\ ([a-f0-9]{40})$ ]]; then
+  exit 64
+fi
+exec sudo -n /usr/local/sbin/meta-deploy "${BASH_REMATCH[1]}"

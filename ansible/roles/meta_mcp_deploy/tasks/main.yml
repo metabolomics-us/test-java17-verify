@@ -1,0 +1,228 @@
+---
+- name: Interpreters the deploy wrapper uses
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: [/usr/bin/python3.12, /usr/bin/npm, /usr/local/bin/oauth2-proxy]
+  register: meta_mcp_bins
+
+- name: Refuse to go on without them
+  ansible.builtin.assert:
+    that: [item.stat.exists]
+    fail_msg: "{{ item.item }} is missing (python3.12 and npm: head packages; oauth2-proxy: the oauth2_proxy role)."
+    quiet: true
+  loop: "{{ meta_mcp_bins.results }}"
+  loop_control: { label: "{{ item.item }}" }
+
+# ---- accounts ----
+- name: Service group
+  ansible.builtin.group:
+    name: "{{ meta_mcp_user }}"
+    system: true
+
+- name: Service account (nologin, owns only its sqlite database)
+  ansible.builtin.user:
+    name: "{{ meta_mcp_user }}"
+    group: "{{ meta_mcp_user }}"
+    system: true
+    shell: /sbin/nologin
+    home: "{{ meta_mcp_data_dir }}"
+    create_home: false
+
+- name: Deploy account (reachable only through its forced command)
+  ansible.builtin.user:
+    name: "{{ meta_deploy_user }}"
+    system: true
+    shell: /bin/bash
+    home: "{{ meta_deploy_home }}"
+    create_home: false
+    password: "!"
+
+# ---- directories ----
+- name: Database directory (meta-mcp's only writable path)
+  ansible.builtin.file:
+    path: "{{ meta_mcp_data_dir }}"
+    state: directory
+    owner: "{{ meta_mcp_user }}"
+    group: "{{ meta_mcp_user }}"
+    mode: "0750"
+
+- name: Release root
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ meta_mcp_opt_dir }}"
+    - "{{ meta_mcp_opt_dir }}/releases"
+
+- name: The ontology databases the service requires
+  ansible.builtin.stat:
+    path: "{{ meta_mcp_opt_dir }}/ontology/{{ item }}"
+  loop: [ontology.sqlite3, cell-taxonomy.sqlite3]
+  register: meta_mcp_ontology
+
+- name: Say when the ontology is missing (built by hand, not by this role)
+  ansible.builtin.debug:
+    msg: >-
+      {{ meta_mcp_opt_dir }}/ontology/{{ item.item }} is missing: META_ONTOLOGY_REQUIRED=1 makes
+      meta-mcp refuse to start. Rebuild it as docs/runbooks/mcp-meta.md says.
+  loop: "{{ meta_mcp_ontology.results }}"
+  loop_control: { label: "{{ item.item }}" }
+  when: not item.stat.exists
+
+- name: Config directory (root only)
+  ansible.builtin.file:
+    path: "{{ meta_mcp_etc_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Deploy account home and .ssh, root-owned so the account cannot add keys
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ meta_deploy_home }}"
+    - "{{ meta_deploy_home }}/.ssh"
+
+- name: Only the CI key, only from the fabric, only the one command
+  ansible.builtin.copy:
+    dest: "{{ meta_deploy_home }}/.ssh/authorized_keys"
+    content: |
+      restrict,from="{{ meta_deploy_from }}",command="/usr/local/sbin/meta-deploy-request" {{ meta_deploy_ci_pubkey | trim }}
+    owner: root
+    group: root
+    mode: "0644"
+
+# ---- GitHub read access (private repo) ----
+- name: GitHub read-only deploy key (from the vault)
+  ansible.builtin.copy:
+    content: "{{ vault_meta_github_read_key }}"
+    dest: "{{ meta_mcp_etc_dir }}/github-read"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Pin github.com's host key
+  ansible.builtin.copy:
+    src: github_known_hosts
+    dest: "{{ meta_mcp_etc_dir }}/github_known_hosts"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Bare mirror the wrapper fetches main into (origin = the private repo)
+  ansible.builtin.shell:  # noqa command-instead-of-module
+    cmd: >-
+      git init --bare {{ meta_deploy_home }}/source.git &&
+      git --git-dir={{ meta_deploy_home }}/source.git remote add origin {{ meta_deploy_repo }}
+    creates: "{{ meta_deploy_home }}/source.git/HEAD"
+
+# ---- the deploy wrappers (copied byte for byte from the head) ----
+- name: Deploy wrappers
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/local/sbin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [meta-deploy, meta-deploy-request]
+
+# validate: a malformed drop-in disables sudo for everyone on the head.
+- name: The one privileged command the deploy account may run
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/meta-deploy
+    content: |
+      {{ meta_deploy_user }} ALL=(root) NOPASSWD: /usr/local/sbin/meta-deploy *
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "visudo -cf %s"
+
+# ---- the service ----
+- name: Service unit
+  ansible.builtin.copy:
+    src: meta-mcp.service
+    dest: /etc/systemd/system/meta-mcp.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart meta-mcp
+
+- name: Is a release in place
+  ansible.builtin.stat:
+    path: "{{ meta_mcp_opt_dir }}/current"
+  register: meta_mcp_current
+
+- name: The revision the head already runs (the deploy wrapper owns it)
+  ansible.builtin.slurp:
+    src: "{{ meta_mcp_etc_dir }}/env"
+  register: meta_mcp_env_live
+  failed_when: false
+  no_log: true
+
+- name: Keep that revision in the rendered env
+  ansible.builtin.set_fact:
+    meta_mcp_revision: >-
+      {{ (meta_mcp_env_live.content | default('') | b64decode | regex_findall('(?m)^META_REVISION=([0-9a-f]{40})$') | first) | default('', true) }}
+  no_log: true
+
+- name: Runtime env (InferWeave key from the vault)
+  ansible.builtin.template:
+    src: meta-mcp.env.j2
+    dest: "{{ meta_mcp_etc_dir }}/env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+  notify: Restart meta-mcp
+
+- name: Service enabled (the first deploy starts it)
+  ansible.builtin.systemd:
+    name: meta-mcp.service
+    enabled: true
+    daemon_reload: true
+
+# ---- Meta Review's oauth2-proxy ----
+- name: The oauth2-proxy config directory
+  ansible.builtin.file:
+    path: /etc/oauth2-proxy
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The oauth2-proxy environment for meta.mcp
+  ansible.builtin.template:
+    src: oauth2-proxy-meta.env.j2
+    dest: /etc/oauth2-proxy/meta.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+  notify: Restart oauth2-proxy-meta
+
+- name: The oauth2-proxy unit for meta.mcp
+  ansible.builtin.copy:
+    src: oauth2-proxy-meta.service
+    dest: /etc/systemd/system/oauth2-proxy-meta.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart oauth2-proxy-meta
+
+- name: The oauth2-proxy for meta.mcp is enabled and running
+  ansible.builtin.systemd:
+    name: oauth2-proxy-meta.service
+    enabled: true
+    state: started
+    daemon_reload: true

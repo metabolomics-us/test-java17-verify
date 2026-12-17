@@ -1,0 +1,72 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+[[ ${1:-} =~ ^[a-f0-9]{40}$ && $# == 1 ]] || exit 64
+sha=$1
+IFS= read -r model_key
+[[ $model_key =~ ^sk-iw-[a-f0-9]{64}$ ]] || exit 65
+exec 9>/run/lock/meta-deploy.lock
+flock 9
+export GIT_SSH_COMMAND='ssh -F /dev/null -i /etc/meta-mcp/github-read -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/meta-mcp/github_known_hosts -o BatchMode=yes -o ConnectTimeout=8'
+git_dir=/var/lib/meta-deploy/source.git
+git --git-dir="$git_dir" fetch --quiet origin +refs/heads/main:refs/heads/main
+test "$(git --git-dir="$git_dir" rev-parse refs/heads/main)" = "$sha"
+base=/opt/meta-mcp
+release="$base/releases/$sha"
+if [[ ! -f "$release/.built" ]]; then
+    install -d -m 0755 "$release"
+    git --git-dir="$git_dir" archive "$sha" | tar xf - -C "$release"
+    (
+        umask 022
+        cd "$release"
+        /usr/bin/python3.12 -m venv .venv
+        .venv/bin/python -m pip install --disable-pip-version-check --quiet --require-hashes -r requirements.lock
+        .venv/bin/python -m py_compile server.py cognito.py federation.py review.py
+        cd web
+        /usr/bin/npm ci --ignore-scripts --no-audit --no-fund
+        /usr/bin/npm run build
+    )
+    chmod -R a+rX "$release/web/dist"
+    chmod 0755 "$release"
+    touch "$release/.built"
+fi
+previous=$(readlink -f "$base/current")
+config=/etc/meta-mcp/env
+nginx=/etc/nginx/conf.d/meta-mcp.conf
+env_backup=$(mktemp /etc/meta-mcp/.env-backup.XXXXXX)
+nginx_backup=$(mktemp /etc/meta-mcp/.nginx-backup.XXXXXX)
+cp "$config" "$env_backup"
+cp "$nginx" "$nginx_backup"
+activated=0
+rollback() {
+    unset model_key
+    if [[ "$activated" == 1 ]]; then
+        install -m 0600 "$env_backup" "$config"
+        install -m 0644 "$nginx_backup" "$nginx"
+        ln -sfn "$previous" "$base/current"
+        systemctl restart meta-mcp
+        nginx -t >/dev/null 2>&1 && systemctl reload nginx
+    fi
+    rm -- "$env_backup" "$nginx_backup"
+}
+trap rollback EXIT
+next=$(mktemp /etc/meta-mcp/.env-next.XXXXXX)
+grep -Ev '^(META_REVISION|META_INFERWEAVE_API_KEY)=' "$config" > "$next"
+printf 'META_REVISION=%s\nMETA_INFERWEAVE_API_KEY=%s\n' "$sha" "$model_key" >> "$next"
+unset model_key
+activated=1
+mv "$next" "$config"
+ln -sfn "$release" "$base/current"
+systemctl restart meta-mcp
+ready=0
+for attempt in {1..20}; do
+    health=$(curl -fsS --max-time 2 http://127.0.0.1:8099/healthz 2>/dev/null || true)
+    if [[ "$health" == *"$sha"* ]]; then ready=1; break; fi
+    sleep 1
+done
+test "$ready" = 1
+install -m 0644 "$release/deploy/whiteale/meta-mcp.conf" "$nginx"
+nginx -t >/dev/null 2>&1
+systemctl reload nginx
+activated=0
+printf 'Meta deployed at %s\n' "$sha"

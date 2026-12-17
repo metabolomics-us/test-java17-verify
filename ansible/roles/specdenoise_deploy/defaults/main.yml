@@ -1,0 +1,15 @@
+---
+# specdenoise.metabolomics.us (REST API + web page, 127.0.0.1:8310) and specdenoise.mcp.metabolomics.us
+# (MCP over streamable HTTP, 127.0.0.1:8311), from metabolomics-us/specdenoise. Reconstructed from
+# the live whiteale head on 2026-12-17. The nginx vhosts (roles/nginx/files/conf.d/
+# nginx-specdenoise.conf, specdenoise-mcp.conf) and the certificates (roles/certbot) already
+# existed; this role adds the accounts, directories, config and the two units.
+#
+# NOT here: the code tree. /opt/specdenoise-service/{app,venv} are symlinks into a
+# .candidate-<sha>.<rand> directory that was git-cloned and `pip install`ed by hand on the head
+# (Python 3.11 venv, app = a checkout of metabolomics-us/specdenoise). There is no deploy script
+# or CI hook for it yet; a rebuild needs that tree restored by hand (docs/runbooks/specdenoise.md).
+# The services need no secrets: no EnvironmentFile, no vault.
+specdenoise_user: specdenoise
+specdenoise_root: /opt/specdenoise-service
+specdenoise_config_dir: /etc/specdenoise-service

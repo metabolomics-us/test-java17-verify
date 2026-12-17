@@ -1,0 +1,23 @@
+[Unit]
+Description=SpecDenoise MCP server (Model Context Protocol)
+After=network.target
+
+[Service]
+Type=simple
+User=specdenoise
+Group=specdenoise
+WorkingDirectory=/opt/specdenoise-service/app
+CacheDirectory=specdenoise
+Environment=NUMBA_CACHE_DIR=/var/cache/specdenoise/numba
+Environment=SPECDENOISE_CACHE=/var/cache/specdenoise/hoffman
+ExecStart=/opt/specdenoise-service/venv/bin/python -B -m specdenoise_mcp.server --config /etc/specdenoise-service/config.yaml --allowed-host specdenoise.mcp.metabolomics.us
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

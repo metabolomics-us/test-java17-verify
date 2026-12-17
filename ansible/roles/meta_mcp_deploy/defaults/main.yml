@@ -1,0 +1,53 @@
+---
+# meta.mcp.metabolomics.us: Meta MCP (metadata normalization) and its browser UI "Meta Review"
+# (metabolomics-us/meta-mcp, private), on the head. Reconstructed from the live whiteale head on
+# 2026-12-17: these units, wrappers and env files were hand-made and had no role.
+#
+# Code reaches the head the minix/studyinterface way: a push to main runs a Woodpecker step that
+# asks, over a forced-command key, for "deploy <sha>". Differences from the siblings, all
+# deliberate in the live deploy (the wrappers are copied byte for byte from the head):
+#   * the wrapper reads one more line from stdin, the InferWeave model key (sk-iw-...), writes it
+#     into /etc/meta-mcp/env as META_INFERWEAVE_API_KEY next to META_REVISION=<sha>, and rolls
+#     env, nginx vhost and `current` back if the new release does not report the sha on /healthz;
+#   * the release (venv + built web UI) is /opt/meta-mcp/releases/<sha>, `current` -> release;
+#   * the nginx vhost is installed from the release (deploy/whiteale/meta-mcp.conf) at deploy
+#     time; roles/nginx carries the same file for a rebuild.
+# The ontology databases in /opt/meta-mcp/ontology are NOT reproducible from here (see the
+# runbook). Runbook: docs/runbooks/mcp-meta.md
+meta_deploy_user: meta-deploy
+meta_deploy_home: /var/lib/meta-deploy
+meta_deploy_repo: git@github.com:metabolomics-us/meta-mcp.git
+# Where the CI agents connect from (same list as studyinterface_deploy_from).
+meta_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
+# Public half of the key held by the Woodpecker secret on metabolomics-us/meta-mcp.
+meta_deploy_ci_pubkey: >-
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMpbORBZtqPgNMeY/5E6W+f4t6QuzrDCv2wQKneietXM
+  meta-woodpecker-deploy
+
+meta_mcp_user: meta-mcp
+meta_mcp_port: 8099
+meta_mcp_hostname: meta.mcp.metabolomics.us
+meta_mcp_allowed_groups: mcp-meta,Administrators
+meta_mcp_etc_dir: /etc/meta-mcp
+meta_mcp_data_dir: /var/lib/meta-mcp
+meta_mcp_opt_dir: /opt/meta-mcp
+
+# /etc/meta-mcp/env, in the live order. META_REVISION and META_INFERWEAVE_API_KEY come last:
+# the deploy wrapper rewrites both on every release, so the role keeps the revision the head
+# already has (read back from the file) and only supplies the key from the vault.
+meta_mcp_env:
+  META_TRANSPORT: http
+  META_PORT: "{{ meta_mcp_port }}"
+  META_DB: "{{ meta_mcp_data_dir }}/meta.sqlite3"
+  META_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
+  # The shared allowlist plus the Meta Review app client (group_vars/all/main.yml).
+  META_OIDC_CLIENT_IDS: "{{ mcp_cognito_client_ids }},{{ mcp_meta_review_client_id }}"
+  META_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
+  META_ALLOWED_GROUPS: "{{ meta_mcp_allowed_groups }}"
+  META_ONTOLOGY_REQUIRED: "1"
+
+# ---- Meta Review's browser sign-in: its own oauth2-proxy (the Meta Review Cognito client) ----
+meta_mcp_oauth2_listen: 127.0.0.1:4194
+meta_mcp_oauth2_client_id: "{{ mcp_meta_review_client_id }}"
+meta_mcp_oauth2_cookie_name: _meta_review
+meta_mcp_oauth2_cookie_expire: 55m

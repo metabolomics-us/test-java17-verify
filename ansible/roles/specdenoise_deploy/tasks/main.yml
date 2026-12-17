@@ -1,0 +1,71 @@
+---
+- name: Service group
+  ansible.builtin.group:
+    name: "{{ specdenoise_user }}"
+    system: true
+
+# Home is the app symlink, as on the head (nologin: it never logs in).
+- name: Service account
+  ansible.builtin.user:
+    name: "{{ specdenoise_user }}"
+    group: "{{ specdenoise_user }}"
+    system: true
+    shell: /sbin/nologin
+    home: "{{ specdenoise_root }}/app"
+    create_home: false
+
+- name: Install root
+  ansible.builtin.file:
+    path: "{{ specdenoise_root }}"
+    state: directory
+    owner: "{{ specdenoise_user }}"
+    group: "{{ specdenoise_user }}"
+    mode: "0755"
+
+- name: Config directory
+  ansible.builtin.file:
+    path: "{{ specdenoise_config_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Limits, rate limits, CORS origins and the loopback port; nothing secret.
+- name: Service config
+  ansible.builtin.copy:
+    src: config.yaml
+    dest: "{{ specdenoise_config_dir }}/config.yaml"
+    owner: "{{ specdenoise_user }}"
+    group: "{{ specdenoise_user }}"
+    mode: "0640"
+  notify: [Restart specdenoise-service, Restart specdenoise-mcp]
+
+- name: Service units
+  ansible.builtin.copy:
+    src: "{{ item }}.service"
+    dest: "/etc/systemd/system/{{ item }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [specdenoise-service, specdenoise-mcp]
+  notify: [Restart specdenoise-service, Restart specdenoise-mcp]
+
+- name: Is the code tree in place
+  ansible.builtin.stat:
+    path: "{{ specdenoise_root }}/app"
+  register: specdenoise_app
+
+- name: Say when the code tree is missing
+  ansible.builtin.debug:
+    msg: >-
+      {{ specdenoise_root }}/app is missing: the units are installed and enabled but not started.
+      Restore the tree as docs/runbooks/specdenoise.md says, then start both.
+  when: not specdenoise_app.stat.exists
+
+- name: Services enabled (running once the tree exists)
+  ansible.builtin.systemd:
+    name: "{{ item }}.service"
+    enabled: true
+    state: "{{ 'started' if specdenoise_app.stat.exists else omit }}"
+    daemon_reload: true
+  loop: [specdenoise-service, specdenoise-mcp]

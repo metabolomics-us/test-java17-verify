@@ -1,0 +1,17 @@
+[Unit]
+Description=Cognito browser sign-in for Meta Review
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/oauth2-proxy/meta.env
+ExecStart=/usr/local/bin/oauth2-proxy
+DynamicUser=true
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target
