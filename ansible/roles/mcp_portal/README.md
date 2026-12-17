@@ -86,6 +86,12 @@ portal deployment. The API stage must set `MCP_ACCESS_CLIENT_ID` to the
 OAuth client used by that portal and `MCP_ACCESS_GROUPS` to the approved
 catalog groups. Empty configuration leaves membership changes disabled.
 
+Email-group access routes (the portal's Groups page): `GET /admin/api/email-access`,
+`POST /admin/api/email-access/changes` (64k body limit) and
+`POST /admin/api/email-access/resolve`, forwarded to go-settings
+`/settings/mcp-access/email-access[/changes|/resolve]`. POSTs need the same Origin and
+`X-MCP-CSRF` checks. Without these routes the page reports the service as unavailable.
+
 The proxy forwards the access token from its internal oauth2-proxy subrequest.
 The POST routes require the portal Origin and the `X-MCP-CSRF` header.
 The API still checks the user's identity and administrator permissions
