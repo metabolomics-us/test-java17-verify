@@ -1,8 +1,4 @@
 #!/bin/bash
-# {{ ansible_managed }}
-#
-# The forced command on {{ airtable_deploy_user }}'s only key. The CI step
-# sends "deploy <sha>"; anything else is refused before sudo is reached.
 set -euo pipefail
 read -r verb sha extra <<<"${SSH_ORIGINAL_COMMAND:-}"
 if [[ ${verb:-} != deploy || -z ${sha:-} || -n ${extra:-} ]]; then

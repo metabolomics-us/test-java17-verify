@@ -1,14 +1,4 @@
 #!/bin/bash
-# {{ ansible_managed }}
-#
-# airtable-deploy <sha> -- root entry point, reached only through sudo from
-# the deploy account's forced command.
-#
-# The work runs in its own transient systemd unit, in a session of its own,
-# and this script only follows its log. A cancelled pipeline, a step timeout
-# or an agent reaching its Slurm walltime then hangs up the SSH session and
-# nothing else: deploy.sh is never killed halfway through a rolling restart
-# with one node on the new image.
 set -euo pipefail
 sha=${1:-}
 if [[ $# -ne 1 || ! $sha =~ ^[0-9a-f]{40}$ ]]; then

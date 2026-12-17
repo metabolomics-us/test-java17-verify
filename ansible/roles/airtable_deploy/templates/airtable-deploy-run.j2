@@ -1,15 +1,4 @@
 #!/bin/bash
-# {{ ansible_managed }}
-#
-# airtable-deploy-run <sha> -- the deploy itself, inside its systemd unit.
-#
-# What CI asked for is checked against GitHub from here, not trusted:
-#   * sha == tip of origin/main  -> build, test, install, verify
-#   * sha an ancestor of the tip -> "superseded", exit 0; the newer commit's
-#                                   own pipeline deploys it
-#   * anything else              -> refused
-# Runs are serialised by a lock, so two merges in quick succession deploy
-# in order.
 set -euo pipefail
 sha=$1
 dir={{ airtable_deploy_dir }}
@@ -23,7 +12,7 @@ fi
 
 export GIT_SSH_COMMAND="ssh -F /dev/null -i $dir/github_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$dir/github_known_hosts"
 [[ -d $repo/.git ]] || git clone --quiet --no-checkout {{ airtable_deploy_repo }} "$repo"
-git -C "$repo" fetch --quiet --prune origin '+refs/heads/main:refs/remotes/origin/main'
+git -C "$repo" fetch --quiet --prune origin "+refs/heads/main:refs/remotes/origin/main"
 tip=$(git -C "$repo" rev-parse refs/remotes/origin/main)
 
 if [[ $sha != "$tip" ]]; then
@@ -47,8 +36,6 @@ if [[ $(cat "$stamp" 2>/dev/null || true) == "$sha" ]]; then
     exec deploy/whiteale/deploy.sh --verify
 fi
 
-# --build builds the venv, runs the unit tests and only stages a tree,
-# so a failure here has changed nothing and needs no rollback.
 deploy/whiteale/deploy.sh --build
 
 if ! deploy/whiteale/deploy.sh --install; then
@@ -60,5 +47,5 @@ if ! deploy/whiteale/deploy.sh --install; then
     fi
     exit 1
 fi
-printf '%s\n' "$sha" > "$stamp"
+printf "%s\n" "$sha" > "$stamp"
 echo "==> deployed $sha"

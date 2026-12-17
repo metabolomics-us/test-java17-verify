@@ -1,46 +1,19 @@
----
+# The account as it exists on the head: uid 1003, a regular home under /home, no password.
 - name: Deploy account (reachable only through its forced command)
   ansible.builtin.user:
     name: "{{ airtable_deploy_user }}"
-    system: true
     shell: /bin/bash
-    home: "/var/lib/{{ airtable_deploy_user }}-home"
-    create_home: true
+    home: "{{ airtable_deploy_home }}"
     password: "!"
 
-# Warewulf's /etc/profile.d/ssh_setup.sh runs on this account's first ssh
-# session (RHEL's /etc/bashrc sources profile.d even for `bash -c`), mints a
-# ~/.ssh/cluster key and appends it to authorized_keys UNRESTRICTED -- a
-# second way in that skips the forced command. The script does nothing when
-# ~/.ssh/config exists, so one is laid down, root-owned so the account
-# cannot remove it.
-- name: ~/.ssh for the deploy account
-  ansible.builtin.file:
-    path: "/var/lib/{{ airtable_deploy_user }}-home/.ssh"
-    state: directory
-    owner: "{{ airtable_deploy_user }}"
-    group: "{{ airtable_deploy_user }}"
-    mode: "0700"
-
-- name: Keep Warewulf's ssh_setup.sh from minting a key here
-  ansible.builtin.copy:
-    dest: "/var/lib/{{ airtable_deploy_user }}-home/.ssh/config"
-    content: |
-      # Managed by Ansible (airtable_deploy role). Its existence is what stops
-      # /etc/profile.d/ssh_setup.sh adding an unrestricted key for this account.
-    owner: root
-    group: root
-    mode: "0644"
-
-- name: Remove a key ssh_setup.sh already minted
-  ansible.builtin.file:
-    path: "/var/lib/{{ airtable_deploy_user }}-home/.ssh/{{ item }}"
-    state: absent
-  loop: [cluster, cluster.pub]
+# Warewulf's /etc/profile.d/ssh_setup.sh minted ~/.ssh/cluster and a config for this
+# account on its first login. They are live and left as they are: only authorized_keys
+# (exclusive, below) decides who can log in, and it holds the forced command alone.
 
 - name: Only the CI key, only from the fabric, only the one command
   ansible.posix.authorized_key:
     user: "{{ airtable_deploy_user }}"
+    path: "{{ airtable_deploy_home }}/.ssh/authorized_keys"
     exclusive: true
     key: >-
       restrict,from="{{ airtable_deploy_from }}",command="/usr/local/bin/airtable-deploy-request"
@@ -54,28 +27,43 @@
       key and CI cannot deploy yet (docs/runbooks/mcp-airtable.md).
   when: airtable_deploy_ci_pubkey | length == 0
 
-- name: State and log directories (root only)
+# airtable_deploy_dir holds the GitHub deploy key, the pinned github host key and the repo
+# clone. All root-owned: the root deploy run trusts them, so the deploy account (which only
+# reaches the forced command) must not be able to replace them. (Live had the directory,
+# key and known_hosts owned by airtable-deploy; ownership only.)
+- name: Deploy state directory
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ airtable_deploy_dir }}"
     state: directory
     owner: root
     group: root
-    mode: "0700"
-  loop:
-    - "{{ airtable_deploy_dir }}"
-    - "{{ airtable_deploy_log_dir }}"
+    mode: "0755"
 
-# Generated here and never leaves the host. Registered on the GitHub repo
-# as a READ-ONLY deploy key; see the README note in the wrapper.
+- name: Deploy log directory
+  ansible.builtin.file:
+    path: "{{ airtable_deploy_log_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Generated on the head and never leaves it; registered on the GitHub repo as a READ-ONLY
+# deploy key. Created only when absent (an existing key is never touched, and no .pub
+# file is added beside the live one).
 - name: GitHub deploy key (read-only on metabolomics-us/airtable-mcp)
-  community.crypto.openssh_keypair:
+  ansible.builtin.command:
+    cmd: >-
+      ssh-keygen -q -t ed25519 -N "" -C "{{ airtable_deploy_user }}@{{ inventory_hostname_short }}"
+      -f {{ airtable_deploy_dir }}/github_ed25519
+    creates: "{{ airtable_deploy_dir }}/github_ed25519"
+  register: airtable_deploy_github_key
+
+- name: GitHub deploy key is root-owned
+  ansible.builtin.file:
     path: "{{ airtable_deploy_dir }}/github_ed25519"
-    type: ed25519
-    comment: "whiteale airtable-deploy (read-only)"
     owner: root
     group: root
     mode: "0600"
-  register: airtable_deploy_github_key
 
 - name: Pin github.com's host key
   ansible.builtin.copy:
@@ -102,21 +90,37 @@
   ansible.builtin.copy:
     dest: /etc/sudoers.d/airtable-deploy
     content: |
-      # Managed by Ansible (airtable_deploy role); edits are overwritten.
       {{ airtable_deploy_user }} ALL=(root) NOPASSWD: /usr/local/sbin/airtable-deploy
     owner: root
     group: root
     mode: "0440"
     validate: "visudo -cf %s"
 
-- name: Say which public key to register on GitHub
+- name: Say a GitHub deploy key was just generated
   ansible.builtin.debug:
     msg: >-
-      Read-only deploy key for metabolomics-us/airtable-mcp:
-      {{ airtable_deploy_github_key.public_key }}
+      A new GitHub deploy key was generated in {{ airtable_deploy_dir }}/github_ed25519;
+      register its public half (ssh-keygen -y -f) read-only on metabolomics-us/airtable-mcp.
   when: airtable_deploy_github_key.changed
 
 # ---- the service itself ----
+- name: Service group
+  ansible.builtin.group:
+    name: "{{ airtable_mcp_user }}"
+    gid: 951
+    system: true
+
+- name: Service account
+  ansible.builtin.user:
+    name: "{{ airtable_mcp_user }}"
+    uid: 954
+    group: "{{ airtable_mcp_user }}"
+    system: true
+    shell: /bin/bash
+    home: /opt/airtable-mcp
+    create_home: false
+    password: "!"
+
 - name: Service unit
   ansible.builtin.copy:
     src: airtable-mcp.service
@@ -134,12 +138,11 @@
     group: root
     mode: "0755"
 
-- name: Say the Airtable PAT is not in the vault yet
-  ansible.builtin.debug:
-    msg: >-
-      vault_airtable_pat is not defined: /etc/airtable-mcp/env gets an empty
-      AIRTABLE_TOKEN and the service refuses to start (fails closed).
-  when: vault_airtable_pat is not defined
+- name: Fail rather than write an empty token
+  ansible.builtin.assert:
+    that: vault_airtable_pat | default('') | length > 0
+    fail_msg: vault_airtable_pat is missing from the vault; /etc/airtable-mcp/env would get an empty AIRTABLE_PAT.
+    quiet: true
 
 - name: Runtime env (Airtable PAT from the vault)
   ansible.builtin.template:
@@ -147,8 +150,9 @@
     dest: /etc/airtable-mcp/env
     owner: root
     group: root
-    mode: "0600"
+    mode: "{{ airtable_mcp_env_mode }}"
   diff: false
+  no_log: true
   notify: restart airtable-mcp
 
 - name: Service enabled and running

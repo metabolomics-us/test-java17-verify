@@ -7,15 +7,20 @@
 # Runbook: docs/runbooks/mcp-airtable.md
 airtable_deploy_user: airtable-deploy
 airtable_deploy_repo: git@github.com:metabolomics-us/airtable-mcp.git
-airtable_deploy_dir: /var/lib/airtable-deploy
+airtable_deploy_dir: /var/lib/airtable-deploy-home
 airtable_deploy_log_dir: /var/log/airtable-deploy
+# Home of the deploy account as it exists on the head (uid 1003). The GitHub deploy key,
+# the pinned github host key and the repo clone live in airtable_deploy_dir, not here.
+airtable_deploy_home: /home/airtable-deploy
+# Service account the unit runs as (uid 954, home = the install tree).
+airtable_mcp_user: airtable-mcp
 # Where the CI agents connect from: the studyinterface_deploy_from ranges.
 airtable_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
 # Public half of the key held by the Woodpecker secret airtable_deploy_ci_ssh_key
 # (events: push only) on metabolomics-us/airtable-mcp. While empty the deploy account
 # gets NO authorized key, so nothing can reach the forced command.
-# Populated after the first ansible run generates the key pair on the head.
-airtable_deploy_ci_pubkey: ""
+# This is the live key (public half; the pair is the CI secret).
+airtable_deploy_ci_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII48+54bm6q+ZcXBrEJ5mTB+DNYQEjlCGQYUrCuQu9JM"
 
 # The service runs from a Python 3.12 venv (the MCP SDK needs >= 3.10; the head's
 # python3 is 3.9). deploy/whiteale/deploy.sh builds the venv with this interpreter.
@@ -26,26 +31,23 @@ airtable_mcp_port: 8086
 airtable_mcp_hostname: airtable.mcp.metabolomics.us
 airtable_mcp_allowed_groups: mcp-airtable,Administrators
 
-# Runtime configuration (/etc/airtable-mcp/env). The Airtable PAT is vaulted; it is
-# referenced with a default so a converge before the vault entry exists renders an empty
-# token (the service then refuses to start: its config fails closed) instead of aborting
-# the play. Never put a real value here.
+# Runtime configuration (/etc/airtable-mcp/env), exactly the keys and order live on the
+# head. Names are the ones src/airtable_mcp/config.py reads (the token is AIRTABLE_PAT).
+# The Airtable PAT is vault_airtable_pat (ansible/group_vars/all/vault.yml). Never put a
+# real value here.
+# Mode 0600: the live file was 0644, which let every local user on the head read the PAT;
+# systemd reads EnvironmentFile as root, so the service is unaffected.
+airtable_mcp_env_mode: "0600"
 airtable_mcp_env:
-  AIRTABLE_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
-  # Same Cognito pool and client-id allowlist as studyinterface/minix/masswiki.
-  AIRTABLE_MCP_OIDC_CLIENT_IDS: "{{ mcp_cognito_client_ids }}"
-  AIRTABLE_MCP_OIDC_JWKS_URI: "{{ mcp_cognito_issuer }}/.well-known/jwks.json"
+  AIRTABLE_PAT: "{{ vault_airtable_pat }}"
+  # The shared Cognito client-id allowlist plus the Meta Review client, as live on the head.
+  # group_vars/all/main.yml says that client is for minix and studyinterface only; airtable
+  # accepting it is drift from that policy, kept here so a converge does not change it.
+  # Decide whether Meta Review should call airtable; if not, drop it here and converge.
+  AIRTABLE_MCP_OIDC_CLIENT_IDS: "{{ mcp_cognito_client_ids }},{{ mcp_meta_review_client_id }}"
   AIRTABLE_MCP_ALLOWED_GROUPS: "{{ airtable_mcp_allowed_groups }}"
   AIRTABLE_MCP_PUBLIC_URL: "https://{{ airtable_mcp_hostname }}/mcp"
-  # Gateway federation (airtable-mcp #5): verify mcp.metabolomics.us assertions.
-  AIRTABLE_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
   AIRTABLE_MCP_ALLOWED_HOSTS: "{{ airtable_mcp_hostname }},localhost:*,127.0.0.1:*"
   AIRTABLE_MCP_PORT: "{{ airtable_mcp_port }}"
-  # Airtable API config.
-  AIRTABLE_BASE_ID: apphEWYaBGRfF7j4X
-  AIRTABLE_TOKEN: "{{ vault_airtable_pat | default('') }}"
-  # Rate limiting (A13): 5 calls/s, burst 10, 429 Retry-After.
-  AIRTABLE_RATE_RPS: "5"
-  AIRTABLE_RATE_BURST: "10"
-  # Polling interval for at_changes (A11): 1 minute.
-  AIRTABLE_POLL_INTERVAL: "60"
+  # Gateway federation (airtable-mcp #5): verify mcp.metabolomics.us assertions.
+  AIRTABLE_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
