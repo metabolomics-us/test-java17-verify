@@ -37,6 +37,8 @@ airtable_mcp_env:
   AIRTABLE_MCP_OIDC_JWKS_URI: "{{ mcp_cognito_issuer }}/.well-known/jwks.json"
   AIRTABLE_MCP_ALLOWED_GROUPS: "{{ airtable_mcp_allowed_groups }}"
   AIRTABLE_MCP_PUBLIC_URL: "https://{{ airtable_mcp_hostname }}/mcp"
+  # Gateway federation (airtable-mcp #5): verify mcp.metabolomics.us assertions.
+  AIRTABLE_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
   AIRTABLE_MCP_ALLOWED_HOSTS: "{{ airtable_mcp_hostname }},localhost:*,127.0.0.1:*"
   AIRTABLE_MCP_PORT: "{{ airtable_mcp_port }}"
   # Airtable API config.
