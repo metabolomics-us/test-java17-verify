@@ -54,6 +54,29 @@ location = /admin/api/job-schedule/preview {
     client_max_body_size 8k;
 {{ upstream() }}
 }
+# Email-group access (go-settings /settings/mcp-access/email-access[/changes|/resolve]).
+# The generic rewrite in upstream() maps each path one-to-one. GET reads the policy
+# (query string kept: audit_limit); the two POST routes need the portal Origin and
+# X-MCP-CSRF like the other mutating routes. The body limit is larger than the 8k
+# used elsewhere because a denylist replacement carries many entries.
+location = /admin/api/email-access {
+    if ($request_method != GET) { return 405; }
+{{ upstream() }}
+}
+location = /admin/api/email-access/changes {
+    if ($request_method != POST) { return 405; }
+    if ($http_origin != "https://mcp.metabolomics.us") { return 403; }
+    if ($http_x_mcp_csrf != "1") { return 403; }
+    client_max_body_size 64k;
+{{ upstream() }}
+}
+location = /admin/api/email-access/resolve {
+    if ($request_method != POST) { return 405; }
+    if ($http_origin != "https://mcp.metabolomics.us") { return 403; }
+    if ($http_x_mcp_csrf != "1") { return 403; }
+    client_max_body_size 8k;
+{{ upstream() }}
+}
 {% endif %}
 location /admin/api/ {
     return 404;

@@ -185,6 +185,22 @@ check(not denied("GET", False, False), "GET needs no Origin or CSRF header")
 check(not denied("POST", True, True), "POST with Origin and CSRF passes")
 check(denied("POST", False, True) and denied("POST", True, False) and denied("POST", False, False), "POST missing Origin or CSRF is refused")
 check("~ ^/admin/api/(groups|users)$" in on and "~ ^/admin/api/changes(/preview)?$" in on, "groups/users/changes routes unchanged")
+ea = on.get("= /admin/api/email-access", "")
+eac = on.get("= /admin/api/email-access/changes", "")
+ear = on.get("= /admin/api/email-access/resolve", "")
+for name, b in (("email-access", ea), ("email-access/changes", eac), ("email-access/resolve", ear)):
+    check(bool(b), f"{name} location exists (exact match, so nothing else falls into it)")
+    check("auth_request /oauth2/auth;" in b, f"{name} is gated by oauth2-proxy")
+    check("rewrite ^/admin/api/(.*)$ /settings/mcp-access/$1 break;" in b, f"{name} maps to /settings/mcp-access/{name}")
+    check("proxy_hide_header Set-Cookie;" in b and "proxy_pass_request_headers off;" in b, f"{name} does not forward browser headers or return cookies")
+check("$request_method != GET) { return 405; }" in ea and "$http_x_mcp_csrf" not in ea, "email-access is GET only and needs no CSRF header")
+for name, b, limit in (("email-access/changes", eac, "64k"), ("email-access/resolve", ear, "8k")):
+    check("$request_method != POST) { return 405; }" in b, f"{name} is POST only")
+    check('$http_origin != "https://mcp.metabolomics.us") { return 403; }' in b and '$http_x_mcp_csrf != "1") { return 403; }' in b, f"{name} requires the portal Origin and X-MCP-CSRF")
+    check(f"client_max_body_size {limit};" in b, f"{name} body limit is {limit}")
+off_paths = set(off)
+check("= /admin/api/email-access" not in off_paths and "return 404" in off.get("/admin/api/", ""), "host unset: email-access paths are 404 too")
+check(on.get("/admin/api/", "").strip() == "return 404;", "everything else under /admin/api/ stays a 404")
 sys.exit(rc)
 PY
 
