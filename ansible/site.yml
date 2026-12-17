@@ -103,6 +103,8 @@
     - { role: minix_deploy, tags: [minix_deploy, ci] }
     - { role: studyinterface_deploy, tags: [studyinterface_deploy, ci] }
     - { role: airtable_deploy, tags: [airtable_deploy, ci] }
+    # peakaboo.mcp.metabolomics.us: only the runtime env (the unit and release belong to the peakaboo repo).
+    - { role: peakaboo_mcp, tags: [peakaboo_mcp] }
     # slurm.mcp.metabolomics.us: Slurm MCP server + credential website, its oauth2-proxy, the
     # KMS credentials file. See docs/runbooks/mcp-slurm.md.
     - { role: slurm_mcp_deploy, tags: [slurm_mcp_deploy, ci] }

@@ -73,8 +73,9 @@ Verify after a converge: `systemctl show -p ActiveEnterTimestamp <unit>` moved, 
 
 ## Not managed by this repo (visible drift)
 
-`meta-mcp` and `peakaboo-mcp` have no role in this repo. Their settings exist and default off, and have to be set
-by hand where they run until they get roles:
+`meta-mcp` has no role in this repo; its settings exist and default off, and have to be set by hand where it runs.
+`peakaboo-mcp` is role-managed (`roles/peakaboo_mcp` renders `/etc/peakaboo-mcp/env` from `mcp_access_url` and
+`mcp_access_gateway_tools`), so set its keys there, never by hand:
 
 | server | settings (verified in meta-mcp README / peakaboo `docs/DEPLOYMENT.md` and `mcp_access.py`) |
 |---|---|
