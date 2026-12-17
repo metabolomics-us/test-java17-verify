@@ -41,7 +41,8 @@ studyinterface_mcp_env:
   STUDYINTERFACE_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
   STUDYINTERFACE_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
   # Same Cognito pool and client-id allowlist as minix/masswiki (group_vars/all/main.yml).
-  STUDYINTERFACE_MCP_OIDC_CLIENT_IDS: "{{ mcp_cognito_client_ids }}"
+  # Plus the Meta Review app client (group_vars/all/main.yml mcp_meta_review_client_id).
+  STUDYINTERFACE_MCP_OIDC_CLIENT_IDS: "{{ mcp_cognito_client_ids }},{{ mcp_meta_review_client_id }}"
   STUDYINTERFACE_MCP_OIDC_JWKS_URI: "{{ mcp_cognito_issuer }}/.well-known/jwks.json"
   STUDYINTERFACE_MCP_ALLOWED_GROUPS: "{{ studyinterface_mcp_allowed_groups }}"
   STUDYINTERFACE_MCP_PUBLIC_URL: "https://{{ studyinterface_mcp_hostname }}/mcp"

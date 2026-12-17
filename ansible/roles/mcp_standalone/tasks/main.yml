@@ -10,7 +10,7 @@
   ansible.builtin.set_fact:
     mcp_standalone_env_key_names: "{{ lookup('ansible.builtin.file', mcp_standalone_env_file) | regex_findall('(?m)^([A-Za-z_][A-Za-z0-9_]*)=.') }}"
   no_log: true
-  when: mcp_write_enabled | bool
+  when: mcp_write_enabled | bool or mcp_access_enabled | bool
 
 - name: Refuse to enable guarded job scheduling with missing settings
   ansible.builtin.assert:
@@ -33,6 +33,28 @@
       Missing from it: {{ mcp_write_required_secret_keys | difference(mcp_standalone_env_key_names | default([])) | sort | join(', ') or 'none' }}.
     quiet: true
   when: mcp_write_enabled | bool
+
+- name: Refuse to enable access self-service with missing settings
+  ansible.builtin.assert:
+    that:
+      - mcp_access_database_host | length > 0
+      - mcp_access_database_port | string | length > 0
+      - mcp_access_database_name | length > 0
+      - mcp_access_database_user | length > 0
+      - mcp_access_database_sslmode | length > 0
+      - mcp_access_pool_max | int >= 1
+      - mcp_access_pool_max | int <= 4
+      - mcp_access_mail_fallback is match('^[^@\\s<>,;"]+@[^@\\s<>,;"]+\\.[^@\\s<>,;"]+$')
+      - mcp_access_portal_url | length == 0 or mcp_access_portal_url is match('^https://[^\\s]+$')
+      - mcp_access_required_secret_keys | difference(mcp_standalone_env_key_names) | length == 0
+    fail_msg: >-
+      mcp_access_enabled needs mcp_access_database_{host,port,name,user,sslmode},
+      mcp_access_pool_max (1 to 4), mcp_access_mail_fallback (a bare address) and, if set,
+      an https mcp_access_portal_url, and these keys (names only) in the private env file
+      {{ mcp_standalone_env_file }}: {{ mcp_access_required_secret_keys | join(', ') }}.
+      Missing from it: {{ mcp_access_required_secret_keys | difference(mcp_standalone_env_key_names | default([])) | sort | join(', ') or 'none' }}.
+    quiet: true
+  when: mcp_access_enabled | bool
 
 - name: Create dedicated MCP service account
   ansible.builtin.user:
@@ -93,6 +115,15 @@
     mode: '0600'
   register: mcp_write_environment
 
+- name: Install access self-service settings (non-secret; no database keys when disabled)
+  ansible.builtin.template:
+    src: access.env.j2
+    dest: /etc/mcp-standalone/access.env
+    owner: root
+    group: root
+    mode: '0600'
+  register: mcp_access_environment
+
 - name: Install isolated MCP unit
   ansible.builtin.copy:
     src: mcp-standalone.service
@@ -109,6 +140,7 @@
     enabled: true
     state: >-
       {{ 'restarted' if mcp_binary.changed or mcp_environment.changed or mcp_write_environment.changed
+         or mcp_access_environment.changed
          or mcp_directory.changed or mcp_unit.changed else 'started' }}
 
 - name: Require actual MCP JSON health before changing public routing

@@ -95,6 +95,12 @@ The keys the server reads (see `go-assistant-mcp/cmd/server/main.go`):
 
 - **DB:** `LCB_QUERY_DATABASE_{HOST,PORT,USER,PASSWORD,DATABASE,SSLMODE}`
   (query role `lcb_readonly`), `MCP_EVIDENCE_DATABASE_{HOST,PORT,USER,PASSWORD,DATABASE,SSLMODE}`.
+  `MCP_ACCESS_DATABASE_{HOST,PORT,DATABASE,USER,PASSWORD,SSLMODE}`: the pool of the
+  `request_access` tool (role `mcp_gateway_access`: reads the access catalog, inserts
+  pending requests and their mail rows, nothing else; go-modules
+  `docs/specs/2026-12-16-mcp-access-self-service-design.md` section 6). Optional:
+  without it the gateway does not list `request_access` and `my_access` points to the
+  portal. Operator-supplied like the other DB keys; the password never goes in this repo.
 - **OAuth:** `MCP_OAUTH_ISSUER`, `MCP_OAUTH_JWKS_URL`, `MCP_OAUTH_CLIENT_IDS`,
   `MCP_RESOURCE_URI`, `MCP_ALLOWED_ORIGINS`.
   `MCP_RESOURCE_HOSTS` must list every hostname nginx serves this backend under

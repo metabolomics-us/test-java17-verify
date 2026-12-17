@@ -148,6 +148,29 @@
     mode: "0644"
   notify: Validate and reload MCP portal nginx
 
+- name: Validate the access catalog token
+  ansible.builtin.assert:
+    that:
+      - mcp_portal_access_catalog_token is match('^[A-Za-z0-9_-]{32,128}$')
+    fail_msg: >-
+      mcp_portal_access_catalog_token must be 32 to 128 characters of A-Z a-z 0-9 _ -
+      (it is written into an nginx string).
+    quiet: true
+  no_log: true
+  when: mcp_portal_access_catalog_token | length > 0
+
+# Holds the token, so 0640 root only: the nginx master reads its config as root, the
+# workers never open it. Empty token = a comment only, hence no route.
+- name: MCP portal access catalog route (token-protected)
+  ansible.builtin.template:
+    src: portal-admin-api-catalog.inc.j2
+    dest: /etc/nginx/mcp/portal-admin-api-catalog.inc
+    owner: root
+    group: root
+    mode: "0640"
+  no_log: true
+  notify: Validate and reload MCP portal nginx
+
 # Shared with the grafana and woodpecker proxies; same mode, whoever runs first wins.
 - name: oauth2-proxy config directory
   ansible.builtin.file:

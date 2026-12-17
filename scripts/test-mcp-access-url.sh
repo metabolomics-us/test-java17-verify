@@ -55,6 +55,7 @@ roles = [
     ("minix_deploy", "minix-mcp.env.j2", "MINIX_MCP", "minix_mcp_env"),
     ("slurm_mcp_deploy", "slurm-mcp.env.j2", "SLURM_MCP", "slurm_mcp_env"),
     ("studyinterface_deploy", "studyinterface-mcp.env.j2", "STUDYINTERFACE_MCP", "studyinterface_mcp_env"),
+    ("peakaboo_mcp", "peakaboo-mcp.env.j2", "PEAKABOO_MCP", "peakaboo_mcp_env"),
 ]
 for role, tmpl, pre, envvar in roles:
     rel = f"ansible/roles/{role}/templates/{tmpl}"

@@ -48,6 +48,10 @@ ci_ssh_deploy_services: []
 #    denoise_deploy and insight_deploy already allow), NOT measured. Confirm from
 #    a refused deploy's SSH_CLIENT (logger -t ci-deploy) after the hive
 #    maintenance ends 2026-12-14.
+#    UPDATE 2026-12-16: hive agents leave from 169.237.233.14 (nginx on the head
+#    sees it for every hive agent), but hive cannot reach fry's 2201/2202
+#    forwards at all, so no deploy ever arrives from there. Deploy workflows
+#    carry `egress: whiteale` (docs/deploy-over-ssh/woodpecker-step.md).
 # whiteale targets reached over the cluster fabric should add 192.168.5.0/24 via
 # the service's own `from`. Widen only on the evidence of a refused request.
 ci_ssh_deploy_from: "128.120.143.36/32,128.120.143.172/32,169.237.233.0/24"

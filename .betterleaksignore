@@ -72,3 +72,8 @@ feb61e7c10a5c3783bfebd8a00f6a4b1b6545c953131d328e67e74fdc8019c66
 # 1 fingerprint(s), 1 finding(s), 1 site(s):
 #   ansible/roles/airtable_deploy/defaults/main.yml:43
 7b00431c85e55cccfeeede1bdb0b53ef3fb8ddc1c456f5d7f02e3d759b1b795e
+
+# Synthetic test fixture: the non-empty stand-in value for MCP_ACCESS_DATABASE_PASSWORD
+# 1 fingerprint(s), 1 site(s):
+#   scripts/test-mcp-standalone-access.sh:78
+da3fd0c5abaa850aa76db57f56b2745b98fb237550166e26930bedb61728c0fd

@@ -23,6 +23,13 @@ credentials. Keep optional read-only query/evidence database and resolver
 credentials only when their provenance is verified. Absent optional backends
 remain disabled; JSON process health does not assert tool/backend readiness.
 
+Optional access self-service: `MCP_ACCESS_DATABASE_{HOST,PORT,DATABASE,USER,PASSWORD,SSLMODE}`
+is the pool of the gateway's `request_access` tool (role `mcp_gateway_access`: reads the
+access catalog, inserts pending requests and their mail rows, nothing else). Supply it in
+the private environment file only after the go-modules migration that creates the role has
+run; without it the tool is not listed and `my_access` points users to the portal. The
+password is operator-supplied and never belongs in this repository.
+
 The systemd command fixes the listen address even if an old environment file
 still specifies 8080. The role refuses to publish the nginx route until JSON
 health passes and anonymous MCP access returns 401. The public metrics route
@@ -67,3 +74,30 @@ Access still needs the Cognito group `mcp-lcb-execute` (created with
 `--tags mcp_cognito_groups`) and a database grant. The Cognito resource server
 scope `mcp/write` and the app-client allowed scopes are NOT managed here.
 Tests: `scripts/test-mcp-standalone-write.sh`.
+
+### Access self-service (`request_access`), off by default
+
+`mcp_access_enabled: false` is the default. The role then installs
+`/etc/mcp-standalone/access.env` with comments only: no `MCP_ACCESS_DATABASE_*` key is
+written, because the gateway treats the five `DATABASE_{HOST,PORT,DATABASE,USER,PASSWORD}`
+keys as all-or-none and an empty or partial set must never exist. Without them the
+gateway just does not offer `request_access`; a broken configuration never stops it.
+The unit loads `access.env` after the private env file, like `write.env`.
+
+To enable, set `mcp_access_enabled: true` and `mcp_access_mail_fallback` (required, a bare
+address, no default: it receives the request mail when a server has no administrator
+owner). Host, port, database name and sslmode default to the write tier's
+`mcp_write_database_*` values (same database); the user defaults to `mcp_gateway_access`
+(created by the go-modules migration). Optional: `mcp_access_pool_max` (1 to 4, default 2)
+and `mcp_access_portal_url` (https; unset = the gateway default
+`https://mcp.metabolomics.us`). The secret `MCP_ACCESS_DATABASE_PASSWORD` goes in the
+private `mcp_standalone_env_file`, never in the repo; the play fails before changing
+anything if a setting is invalid or that key name is absent or empty (names only are
+checked). `kvm-node-12` sets both in `host_vars/kvm-node-12.yml`.
+
+The private env file is an operator-maintained file outside this repo (by default
+`~/.config/mcp-standalone/env` on the operator machine, passed as
+`-e mcp_standalone_env_file=...`; see `docs/runbooks/mcp-lc-binbase.md`, "The env file is
+not deployed by the script"). Add the new key to it by hand, as for
+`MCP_WRITE_DATABASE_PASSWORD`, then converge.
+Tests: `scripts/test-mcp-standalone-access.sh`.

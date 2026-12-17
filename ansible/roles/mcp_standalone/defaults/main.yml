@@ -34,3 +34,29 @@ mcp_write_required_secret_keys:
   - MCP_WRITE_DATABASE_PASSWORD
   - AWS_ACCESS_KEY_ID
   - AWS_SECRET_ACCESS_KEY
+
+# ---- access self-service (the gateway's request_access tool; go-modules design
+# docs/specs/2026-12-16-mcp-access-self-service-design.md) ----
+# OFF by default. When on, access.env carries the NON-secret keys and the password stays
+# in the private env file as MCP_ACCESS_DATABASE_PASSWORD. The gateway never refuses to
+# start over this config: a broken or absent set only means request_access is not offered.
+mcp_access_enabled: false
+# Same database as the write tier unless overridden: these default to the write variables,
+# so one host/port/name/sslmode is maintained in one place.
+mcp_access_database_host: "{{ mcp_write_database_host }}"
+mcp_access_database_port: "{{ mcp_write_database_port }}"
+mcp_access_database_name: "{{ mcp_write_database_name }}"
+mcp_access_database_sslmode: "{{ mcp_write_database_sslmode }}"
+# Dedicated least-privilege role created by the go-modules migration.
+mcp_access_database_user: mcp_gateway_access
+# Pool size the gateway accepts: 1 to 4 (server default 2).
+mcp_access_pool_max: 2
+# Bare address that receives request mail when a server has no administrator owner.
+# Required when enabled; deliberately no default.
+mcp_access_mail_fallback: ""
+# Portal base URL used in mails (https). Empty = the gateway's own default
+# (https://mcp.metabolomics.us), so the key is then not written.
+mcp_access_portal_url: ""
+# Key NAMES that must exist with a value in mcp_standalone_env_file when access is on.
+mcp_access_required_secret_keys:
+  - MCP_ACCESS_DATABASE_PASSWORD

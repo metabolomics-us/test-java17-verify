@@ -349,6 +349,11 @@ mcp_cognito_issuer: https://cognito-idp.us-west-2.amazonaws.com/us-west-2_GjtcM0
 mcp_cognito_client_ids: >-
   6mcn0idau4b5uhtkd1b2g6c9qg,78h87juh9ojn3j79rnlm77aphs,hjbl8kp52jo1nfav1jbbnukv1,2kfapq9omtnq3tkebkrfq1l410,vmb1ce869duen51b2qgpres3a,1e5au2fhqjpoaicgedmeteseia,42mv5jecvpdpc6a4pj2n3cpd5o,6cjjcq11ll2ejclpqdqu9upgle
 
+# The Cognito app client of Meta Review (meta-mcp's React UI): it calls minix and studyinterface with
+# the signed-in user's own token, so ONLY those two servers accept it on top of mcp_cognito_client_ids
+# (minix_deploy, studyinterface_deploy). Deliberately not in the shared list. Not a secret.
+mcp_meta_review_client_id: 30h6spgmbsaf2v597tpinakhsb
+
 # ---- MCP platform, controller-side AWS chores (roles/mcp_portal/tasks/{cognito_groups,dns}.yml) ----
 # Run from the workstation with ITS aws CLI credentials (never the certbot IAM
 # user: that one can only touch _acme-challenge TXT records). Opt-in by tag only
@@ -419,6 +424,8 @@ mcp_dns_hosts:
   - airtable.mcp.metabolomics.us
   - slurm.mcp.metabolomics.us
   - mosa.mcp.metabolomics.us
+  - meta.mcp.metabolomics.us
+  - specdenoise.mcp.metabolomics.us
 
 # ---- venus Postgres (BinBase + MiniX databases) ----
 # venus runs PostgreSQL 9.1, whose TLS handshake is broken for modern clients,

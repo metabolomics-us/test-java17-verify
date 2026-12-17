@@ -1,0 +1,16 @@
+---
+# Runtime env of peakaboo-mcp.service on the head (peakaboo.mcp.metabolomics.us).
+#
+# Captured from the live /etc/peakaboo-mcp/env on 2026-12-16. The unit itself is owned by the
+# peakaboo repo (deploy/whiteale/peakaboo-mcp.service) and the release by its own deploy; this role
+# only makes the env file rebuildable. Nothing in it is a secret: issuer, client-id allowlist,
+# public resource URL and the gateway federation JWKS URL.
+#
+# The PEAKABOO_AUTH0_* keys the file used to carry are gone on purpose: Part B (per-server Auth0
+# hosts) was cancelled 2026-12-16, so converging removes them from the host.
+peakaboo_mcp_hostname: peakaboo.mcp.metabolomics.us
+peakaboo_mcp_env:
+  PEAKABOO_AUTH_ISSUER: "{{ mcp_cognito_issuer }}"
+  PEAKABOO_MCP_CLIENT_IDS: "{{ mcp_cognito_client_ids }}"
+  PEAKABOO_MCP_RESOURCE: "https://{{ peakaboo_mcp_hostname }}/mcp"
+  PEAKABOO_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"

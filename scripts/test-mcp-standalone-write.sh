@@ -74,7 +74,7 @@ out="$(cd "$ROOT/ansible" && ANSIBLE_ROLES_PATH="$ROOT/ansible/roles" ansible-pl
 echo "unit and Slurm role"
 grep -qF "EnvironmentFile=-/etc/mcp-standalone/write.env" "$ROLE/files/mcp-standalone.service" \
   && ok "unit loads write.env" || bad "unit does not load write.env"
-awk '/^EnvironmentFile=/{n++; l[n]=$0} END{exit !(n==2 && l[2] ~ /write.env/)}' "$ROLE/files/mcp-standalone.service" \
+awk '/^EnvironmentFile=/{n++; l[n]=$0} END{exit !(n>=2 && l[2] ~ /write.env/)}' "$ROLE/files/mcp-standalone.service" \
   && ok "write.env is loaded after the private env (wins)" || bad "write.env is not last"
 python3 - "$ROOT/ansible/roles/mcp/defaults/main.yml" <<'PY' || fail=1
 import sys, yaml

@@ -60,6 +60,7 @@ minix_mcp_env:
   PORT: "{{ minix_mcp_port }}"
   # Same Cognito pool and client-id allowlist as masswiki (group_vars/all/main.yml).
   MINIX_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
-  MINIX_MCP_OIDC_AUDIENCE: "{{ mcp_cognito_client_ids }}"
+  # Plus the Meta Review app client (group_vars/all/main.yml mcp_meta_review_client_id).
+  MINIX_MCP_OIDC_AUDIENCE: "{{ mcp_cognito_client_ids }},{{ mcp_meta_review_client_id }}"
   MINIX_MCP_PUBLIC_URL: "https://{{ minix_mcp_hostname }}/mcp"
   MINIX_MCP_OIDC_JWKS_URI: "{{ mcp_cognito_issuer }}/.well-known/jwks.json"
