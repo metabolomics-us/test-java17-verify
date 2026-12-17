@@ -26,7 +26,7 @@ slurm_mcp_etc_dir: /etc/slurm-mcp
 slurm_mcp_port: 8087
 slurm_mcp_oauth2_listen: "127.0.0.1:4184"
 slurm_mcp_hostname: slurm.mcp.metabolomics.us
-slurm_mcp_allowed_groups: mcp-slurm,Administrators
+slurm_mcp_allowed_groups: mcp-slurm,mcp-slurm-execute,Administrators
 
 # The website's own Cognito app client (created 2026-12-15 in the lab pool, confidential, code
 # flow, callback https://slurm.mcp.metabolomics.us/oauth2/callback). Its tokens are accepted ONLY

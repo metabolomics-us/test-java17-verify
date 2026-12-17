@@ -374,6 +374,7 @@ mcp_cognito_groups:
   - { name: mcp-studyinterface, description: "Access to the Study Interface MCP server" }
   - { name: mcp-airtable, description: "Access to the Airtable MCP server" }
   - { name: mcp-slurm, description: "Access to the Slurm MCP server and website (slurm.mcp.metabolomics.us)" }
+  - { name: mcp-slurm-execute, description: "Slurm MCP: cancel your own jobs through the mcp.metabolomics.us gateway (execute)" }
   - { name: mcp-mosa, description: "Access to the Mosa peak-picking MCP server (mosa.mcp.metabolomics.us): read tools" }
   - { name: mcp-mosa-write, description: "Mosa MCP: upload raw data" }
   - { name: mcp-mosa-execute, description: "Mosa MCP: submit and cancel Slurm peak-picking runs" }
