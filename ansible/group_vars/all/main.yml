@@ -369,6 +369,8 @@ mcp_cognito_groups:
   - { name: mcp-peakaboo, description: "Access to Peakaboo peak qualification MCP" }
   - { name: mcp-peakaboo-write, description: "Submit Peakaboo MCP assessment feedback" }
   - { name: mcp-inferweave, description: "Read-only InferWeave gateway monitoring" }
+  - { name: mcp-lcb, description: "Read access to the LC-BinBase core MCP server (mcp.metabolomics.us), per wcmc-mcp manifest.yaml" }
+  - { name: mcp-meta, description: "Read access to Meta MCP" }
   - { name: mcp-gcbinbase, description: "Access to the GC BinBase MCP server" }
   - { name: mcp-minix, description: "Access to the MiniX MCP server" }
   - { name: mcp-studyinterface, description: "Access to the Study Interface MCP server" }
