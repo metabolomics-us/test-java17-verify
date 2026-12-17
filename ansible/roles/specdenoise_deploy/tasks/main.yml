@@ -50,6 +50,127 @@
   loop: [specdenoise-service, specdenoise-mcp]
   notify: [Restart specdenoise-service, Restart specdenoise-mcp]
 
+# ---- CI deploy: account, forced command, GitHub read key, wrappers, sudoers ----
+- name: Deploy account (reachable only through its forced command)
+  ansible.builtin.user:
+    name: "{{ specdenoise_deploy_user }}"
+    system: true
+    shell: /bin/bash
+    home: "{{ specdenoise_deploy_home }}"
+    create_home: true
+    password: "!"
+
+# See denoise_deploy: Warewulf's ssh_setup.sh would mint an UNRESTRICTED key for this
+# account on its first ssh session unless ~/.ssh/config exists.
+- name: ~/.ssh for the deploy account
+  ansible.builtin.file:
+    path: "{{ specdenoise_deploy_home }}/.ssh"
+    state: directory
+    owner: "{{ specdenoise_deploy_user }}"
+    group: "{{ specdenoise_deploy_user }}"
+    mode: "0700"
+
+- name: Keep Warewulf's ssh_setup.sh from minting a key here
+  ansible.builtin.copy:
+    dest: "{{ specdenoise_deploy_home }}/.ssh/config"
+    content: |
+      # Managed by Ansible (specdenoise_deploy role). Its existence is what stops
+      # /etc/profile.d/ssh_setup.sh adding an unrestricted key for this account.
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Remove a key ssh_setup.sh already minted
+  ansible.builtin.file:
+    path: "{{ specdenoise_deploy_home }}/.ssh/{{ item }}"
+    state: absent
+  loop: [cluster, cluster.pub]
+
+- name: Only the CI key, only from the fabric, only the one command
+  ansible.posix.authorized_key:
+    user: "{{ specdenoise_deploy_user }}"
+    path: "{{ specdenoise_deploy_home }}/.ssh/authorized_keys"
+    exclusive: true
+    key: >-
+      restrict,from="{{ specdenoise_deploy_from }}",command="/usr/local/bin/specdenoise-deploy-request"
+      {{ specdenoise_deploy_ci_pubkey }}
+  when: specdenoise_deploy_ci_pubkey | length > 0
+
+- name: Say the CI deploy key is still missing
+  ansible.builtin.debug:
+    msg: >-
+      specdenoise_deploy_ci_pubkey is empty: the deploy account has no authorized
+      key and CI cannot deploy yet (docs/runbooks/specdenoise.md).
+  when: specdenoise_deploy_ci_pubkey | length == 0
+
+# Root-owned: the root deploy run trusts the GitHub key, the pinned host key and the clone,
+# so the deploy account (which only reaches the forced command) must not replace them.
+- name: Deploy state and log directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: ["{{ specdenoise_deploy_dir }}", "{{ specdenoise_deploy_log_dir }}"]
+
+# Generated on the head and never leaves it; registered on the GitHub repo as a READ-ONLY
+# deploy key (woodpecker_deploy_repos, tag github_deploy_keys). Created only when absent.
+- name: GitHub deploy key (read-only on metabolomics-us/specdenoise)
+  ansible.builtin.command:
+    cmd: >-
+      ssh-keygen -q -t ed25519 -N "" -C "{{ specdenoise_deploy_user }}@{{ inventory_hostname_short }}"
+      -f {{ specdenoise_deploy_dir }}/github_ed25519
+    creates: "{{ specdenoise_deploy_dir }}/github_ed25519"
+  register: specdenoise_deploy_github_key
+
+- name: GitHub deploy key is root-owned
+  ansible.builtin.file:
+    path: "{{ specdenoise_deploy_dir }}/github_ed25519"
+    owner: root
+    group: root
+    mode: "0600"
+  when: not ansible_check_mode or not specdenoise_deploy_github_key.changed
+
+- name: Pin github.com's host key
+  ansible.builtin.copy:
+    src: github_known_hosts
+    dest: "{{ specdenoise_deploy_dir }}/github_known_hosts"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Wrappers
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - { src: specdenoise-deploy-request.j2, dest: /usr/local/bin/specdenoise-deploy-request }
+    - { src: specdenoise-deploy.j2, dest: /usr/local/sbin/specdenoise-deploy }
+    - { src: specdenoise-deploy-run.j2, dest: /usr/local/sbin/specdenoise-deploy-run }
+
+# validate: a malformed drop-in disables sudo for everyone on the head.
+- name: The one privileged command the deploy account may run
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/specdenoise-deploy
+    content: |
+      {{ specdenoise_deploy_user }} ALL=(root) NOPASSWD: /usr/local/sbin/specdenoise-deploy
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "visudo -cf %s"
+
+- name: Say a GitHub deploy key was just generated
+  ansible.builtin.debug:
+    msg: >-
+      A new GitHub deploy key was generated in {{ specdenoise_deploy_dir }}/github_ed25519;
+      register its public half (ssh-keygen -y -f) read-only on metabolomics-us/specdenoise
+      (ansible-playbook site.yml --tags github_deploy_keys, or gh api repos/metabolomics-us/specdenoise/keys).
+  when: specdenoise_deploy_github_key.changed
+
 - name: Is the code tree in place
   ansible.builtin.stat:
     path: "{{ specdenoise_root }}/app"
@@ -59,7 +180,7 @@
   ansible.builtin.debug:
     msg: >-
       {{ specdenoise_root }}/app is missing: the units are installed and enabled but not started.
-      Restore the tree as docs/runbooks/specdenoise.md says, then start both.
+      Push to {{ specdenoise_deploy_branch }} (CI deploys it) or run specdenoise-deploy <sha> on the head, then start both.
   when: not specdenoise_app.stat.exists
 
 - name: Services enabled (running once the tree exists)

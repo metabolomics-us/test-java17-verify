@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+read -r verb sha extra <<<"${SSH_ORIGINAL_COMMAND:-}"
+if [[ ${verb:-} != deploy || -z ${sha:-} || -n ${extra:-} ]]; then
+    echo "usage: deploy <40-hex commit sha>" >&2
+    exit 64
+fi
+exec sudo -n /usr/local/sbin/specdenoise-deploy "$sha"

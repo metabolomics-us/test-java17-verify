@@ -1,0 +1,143 @@
+#!/bin/bash
+# Root-run by specdenoise-deploy (inside its own transient unit). Everything that
+# executes code from the repo (pip, the candidate processes) runs as the service
+# account; root only fetches, checks ancestry, swaps symlinks and restarts.
+set -euo pipefail
+sha=$1
+dir={{ specdenoise_deploy_dir }}
+repo=$dir/repo
+root={{ specdenoise_root }}
+user={{ specdenoise_user }}
+branch={{ specdenoise_deploy_branch }}
+python={{ specdenoise_python }}
+cfg={{ specdenoise_config_dir }}/config.yaml
+svc_port={{ specdenoise_service_port }}
+mcp_port={{ specdenoise_mcp_port }}
+test_svc_port={{ specdenoise_candidate_service_port }}
+test_mcp_port={{ specdenoise_candidate_mcp_port }}
+keep={{ specdenoise_deploy_keep }}
+
+exec 9>/run/specdenoise-deploy.lock
+if ! flock -w 3600 9; then
+    echo "another deploy has held the lock for an hour; giving up"
+    exit 75
+fi
+
+export GIT_SSH_COMMAND="ssh -F /dev/null -i $dir/github_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$dir/github_known_hosts"
+[[ -d $repo/.git ]] || git clone --quiet --no-checkout {{ specdenoise_deploy_repo }} "$repo"
+git -C "$repo" fetch --quiet --prune origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+tip=$(git -C "$repo" rev-parse "refs/remotes/origin/$branch")
+
+if [[ $sha != "$tip" ]]; then
+    if git -C "$repo" merge-base --is-ancestor "$sha" "$tip" 2>/dev/null; then
+        echo "superseded: $branch has moved on to $tip, whose own pipeline deploys it"
+        exit 0
+    fi
+    echo "refused: $sha is not on origin/$branch"
+    exit 65
+fi
+
+live_app=$(readlink -e "$root/app" || true)
+live_sha=$(git -c safe.directory='*' -C "$live_app" rev-parse HEAD 2>/dev/null || true)
+
+# The REST service reports the commit it runs on /healthz; the MCP server reports only its
+# version there, so it is also checked with a real tools/list call.
+mcp_list() {
+    curl -fsS --max-time 10 -X POST "http://127.0.0.1:$1/mcp" \
+        -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+        -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+}
+check() { # check <service port> <mcp port> <expected sha>
+    local h
+    h=$(curl -fsS --max-time 10 --retry 40 --retry-delay 1 --retry-connrefused \
+        "http://127.0.0.1:$1/healthz") || { echo "REST healthz on $1 failed"; return 1; }
+    if [[ -n $3 ]]; then
+        [[ $h == *'"commit":"'"$3"'"'* || $h == *'"commit": "'"$3"'"'* ]] \
+            || { echo "REST healthz on $1 does not report commit $3: $h"; return 1; }
+    fi
+    curl -fsS --max-time 10 --retry 40 --retry-delay 1 --retry-connrefused \
+        "http://127.0.0.1:$2/healthz" >/dev/null || { echo "MCP healthz on $2 failed"; return 1; }
+    mcp_list "$2" | grep -q get_capabilities || { echo "MCP tools/list on $2 has no get_capabilities"; return 1; }
+}
+
+if [[ $live_sha == "$sha" ]]; then
+    echo "==> $sha is already live; verifying only"
+    check "$svc_port" "$mcp_port" "$sha"
+    echo "==> verified"
+    exit 0
+fi
+
+# ---- build the candidate (as the service account) ----
+cand=$(mktemp -d -p "$root" ".candidate-${sha:0:12}.XXXXXX")
+built=0
+cleanup() {
+    systemctl stop specdenoise-candidate-service.service specdenoise-candidate-mcp.service 2>/dev/null || true
+    systemctl reset-failed specdenoise-candidate-service.service specdenoise-candidate-mcp.service 2>/dev/null || true
+    if [[ $built == 0 ]]; then echo "==> candidate $cand failed before the swap; left in place for inspection"; fi
+}
+trap cleanup EXIT
+
+git clone --quiet --no-hardlinks --no-checkout "$repo" "$cand/app"
+git -C "$cand/app" -c advice.detachedHead=false checkout --quiet --detach "$sha"
+git -C "$cand/app" remote set-url origin https://github.com/metabolomics-us/specdenoise.git
+# The directory stays root-owned while root works inside it; only then is it handed over.
+chown -R "$user:$user" "$cand"
+runuser -u "$user" -- "$python" -m venv "$cand/venv"
+runuser -u "$user" -- "$cand/venv/bin/pip" install -q --no-cache-dir --disable-pip-version-check -r "$cand/app/requirements.txt"
+echo "==> built $cand"
+
+# ---- health gate on fresh ports, before anything live is touched ----
+common=(--collect -p User="$user" -p Group="$user" -p WorkingDirectory="$cand/app"
+    -p CacheDirectory=specdenoise -p ProtectSystem=strict -p ProtectHome=true
+    -p PrivateTmp=true -p NoNewPrivileges=true
+    -p Environment=NUMBA_CACHE_DIR=/var/cache/specdenoise/numba
+    -p Environment=SPECDENOISE_CACHE=/var/cache/specdenoise/hoffman)
+systemd-run --quiet --unit=specdenoise-candidate-service "${common[@]}" -p MemoryMax=2G \
+    "$cand/venv/bin/python" -B -m specdenoise_service --config "$cfg" --port "$test_svc_port"
+systemd-run --quiet --unit=specdenoise-candidate-mcp "${common[@]}" -p MemoryMax=1G \
+    "$cand/venv/bin/python" -B -m specdenoise_mcp.server --config "$cfg" --port "$test_mcp_port"
+if ! check "$test_svc_port" "$test_mcp_port" "$sha"; then
+    journalctl -u specdenoise-candidate-service -u specdenoise-candidate-mcp -n 40 --no-pager || true
+    echo "==> candidate failed its health gate; production untouched"
+    exit 1
+fi
+systemctl stop specdenoise-candidate-service.service specdenoise-candidate-mcp.service
+echo "==> candidate healthy on fresh ports $test_svc_port/$test_mcp_port"
+
+# ---- atomic swap, restart, rollback ----
+# -e: resolve to the real directories (the hand-made links may be relative); empty on a head
+# that has no tree yet, in which case there is nothing to roll back to.
+prev_app=$(readlink -e "$root/app" || true)
+prev_venv=$(readlink -e "$root/venv" || true)
+swap() { # swap <app target> <venv target>: each link is replaced by one rename
+    ln -sfn "$1" "$root/.app.new" && mv -T "$root/.app.new" "$root/app"
+    ln -sfn "$2" "$root/.venv.new" && mv -T "$root/.venv.new" "$root/venv"
+}
+swap "$cand/app" "$cand/venv"
+built=1
+systemctl restart specdenoise-service.service specdenoise-mcp.service
+if ! check "$svc_port" "$mcp_port" "$sha"; then
+    if [[ ! -d $prev_app || ! -d $prev_venv ]]; then
+        echo "==> new release failed verification and there is no previous tree to restore"
+        exit 1
+    fi
+    echo "==> new release failed verification; restoring $prev_app"
+    swap "$prev_app" "$prev_venv"
+    systemctl restart specdenoise-service.service specdenoise-mcp.service
+    if check "$svc_port" "$mcp_port" "$live_sha"; then
+        echo "==> rolled back; production is on the previous candidate"
+    else
+        echo "==> ROLLBACK FAILED: investigate by hand"
+    fi
+    exit 1
+fi
+echo "==> deployed $sha ($cand); previous kept at ${prev_app:+$(dirname "$prev_app")}"
+
+# ---- prune: keep the live and the previous candidate, and the newest $keep overall ----
+mapfile -t old < <(cd "$root" && ls -1dt .candidate-* 2>/dev/null | tail -n +"$((keep + 1))")
+for d in "${old[@]}"; do
+    full=$root/$d
+    if [[ $full == "$cand" || $full == "${prev_app:+$(dirname "$prev_app")}" ]]; then continue; fi
+    echo "==> pruning old candidate $d"
+    rm -rf -- "$full"
+done

@@ -130,3 +130,10 @@ woodpecker_deploy_repos_list:
     value_var: vault_airtable_deploy_ci_ssh_key
     key_path: "{{ airtable_deploy_dir | default('/var/lib/airtable-deploy') }}/github_ed25519"
     key_title: whiteale airtable-deploy (read-only)
+  # No vault value: the key pair was generated outside the vault and its private half
+  # was written to the Woodpecker secret directly (an existing secret is never touched).
+  - id: specdenoise
+    repo: metabolomics-us/specdenoise
+    github_id: 1489230697
+    key_path: "{{ specdenoise_deploy_dir | default('/var/lib/specdenoise-deploy') }}/github_ed25519"
+    key_title: whiteale specdenoise-deploy (read-only)
