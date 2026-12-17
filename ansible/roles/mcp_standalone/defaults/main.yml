@@ -21,6 +21,9 @@ mcp_write_database_host: ""
 mcp_write_database_port: 5432
 mcp_write_database_name: ""
 mcp_write_database_user: ""
+# pgbouncer on hazy:6432 does not offer TLS (the read pools use sslmode=disable too);
+# the server defaults to require, which made /mcp-write fail closed on 2026-12-16.
+mcp_write_database_sslmode: disable
 mcp_write_aws_region: "{{ mcp_aws_region | default('us-west-2') }}"
 # Key NAMES that must exist with a value in mcp_standalone_env_file when write is on.
 # whiteale is an on-prem KVM guest (no EC2 instance profile) and the unit has

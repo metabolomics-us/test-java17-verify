@@ -35,11 +35,13 @@ off = tpl.render(ansible_managed="x", **d)
 check("MCP_WRITE_ENABLED=0" in off and "MCP_WRITE_ENABLED=1" not in off, "disabled: switch pinned to 0")
 check(sum(1 for l in off.splitlines() if l and not l.startswith("#")) == 1, "disabled: nothing else is set")
 on = tpl.render(ansible_managed="x", **{**d, "mcp_write_enabled": True, "mcp_write_oauth_client_ids": "cid1,cid2",
-                "mcp_write_database_host": "h", "mcp_write_aws_region": "us-west-2", "mcp_write_database_name": "n", "mcp_write_database_user": "u"})
+                "mcp_write_database_host": "h", "mcp_write_aws_region": "us-west-2", "mcp_write_database_name": "n", "mcp_write_database_user": "u",
+                "mcp_write_database_sslmode": "disable"})
 for want in ("MCP_WRITE_ENABLED=1", "MCP_WRITE_RESOURCE_URI=https://mcp.metabolomics.us/mcp-write",
              "MCP_WRITE_SCOPE=mcp/write", "SCHEDULE_QUEUE_NAME=StasisScheduleQueue-prod_FARGATE",
              "MCP_WRITE_OAUTH_CLIENT_IDS=cid1,cid2", "MCP_WRITE_DATABASE_HOST=h", "AWS_REGION=us-west-2",
-             "MCP_WRITE_DATABASE_DATABASE=n", "MCP_WRITE_DATABASE_USER=u"):
+             "MCP_WRITE_DATABASE_DATABASE=n", "MCP_WRITE_DATABASE_USER=u",
+             "MCP_WRITE_DATABASE_SSLMODE=disable"):
     check(want in on, f"enabled: {want}")
 for secret in d["mcp_write_required_secret_keys"]:
     check(secret + "=" not in on, f"enabled: {secret} is never written by the role")
