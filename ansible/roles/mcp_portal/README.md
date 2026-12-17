@@ -154,7 +154,8 @@ ansible-playbook site.yml -l kvm-node-12 --tags mcp_portal_ci_publish
 
 The artifact may carry, but need not carry, `access/index.html`,
 `admin/requests/index.html`, `access.js` and `access-requests.js` (the access
-self-service pages). They are allowed ahead of the portal release that ships them, so
+self-service pages), and `admin/email-groups/index.html` and `email-groups.js` (the
+admin Groups page). They are allowed ahead of the portal release that ships them, so
 this host change converges first; they are deliberately NOT in the required set, so a
 portal build without them (before the release, or after a rollback) still publishes.
 Any other member is still rejected.

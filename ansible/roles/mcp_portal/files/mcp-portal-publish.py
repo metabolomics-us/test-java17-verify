@@ -26,10 +26,14 @@ REQUIRED = frozenset(
 # build without them must still publish; once they ship, nothing requires them
 # either, so a rollback of the portal cannot be blocked by this list.
 OPTIONAL = frozenset(
-    {"access/index.html", "admin/requests/index.html", "access.js", "access-requests.js"}
+    {
+        "access/index.html", "admin/requests/index.html", "access.js", "access-requests.js",
+        # The admin Groups page (email-pattern group access, wcmc-mcp#56).
+        "admin/email-groups/index.html", "email-groups.js",
+    }
 )
 DOC_PAGE = re.compile(r"docs/[a-z0-9-]+/index\.html")
-DIRECTORY = re.compile(r"(?:admin(?:/requests)?|access|docs(?:/[a-z0-9-]+)?)")
+DIRECTORY = re.compile(r"(?:admin(?:/requests|/email-groups)?|access|docs(?:/[a-z0-9-]+)?)")
 HEADER = re.compile(rb"([0-9a-f]{40}) ([1-9][0-9]{0,11})\n")
 ARTIFACT_LIMIT = 16 * 1024 * 1024
 
