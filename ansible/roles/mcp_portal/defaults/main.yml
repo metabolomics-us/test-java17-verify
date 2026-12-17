@@ -35,6 +35,7 @@ mcp_portal_probes:
   - { id: studyinterface, url: "https://studyinterface.mcp.metabolomics.us/healthz" }
   - { id: airtable, url: "https://airtable.mcp.metabolomics.us/healthz" }
   - { id: slurm, url: "https://slurm.mcp.metabolomics.us/healthz" }
+  - { id: mosa, url: "https://mosa.mcp.metabolomics.us/healthz" }
   - { id: mona, url: "https://mona.mcp.metabolomics.us/healthz" }
 
 # ---- Cognito login for the portal pages (not for the MCP endpoints) ----

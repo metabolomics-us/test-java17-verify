@@ -109,6 +109,11 @@ vault_slurm_mcp_aws_secret_access_key: CHANGE_ME
 vault_slurm_mcp_oidc_client_secret: CHANGE_ME
 vault_slurm_mcp_oauth2_cookie_secret: CHANGE_ME
 
+# mosa-mcp (roles/mosa_mcp_deploy, mosa.mcp.metabolomics.us): a READ-ONLY S3 key for bucket data-carrot
+# (the raw .mzML files). The head and the Slurm jobs on the nodes read it as the mosa-mcp user.
+vault_mosa_mcp_aws_access_key_id: CHANGE_ME
+vault_mosa_mcp_aws_secret_access_key: CHANGE_ME
+
 # Only when venus_pg_tunnel_enabled: true (roles/venus_pg_tunnel): the PRIVATE
 # ed25519 key for the venus-tunnel account on venus.fiehnlab.ucdavis.edu.
 vault_venus_tunnel_ssh_key: CHANGE_ME
@@ -122,6 +127,7 @@ vault_gcbinbase_deploy_ci_ssh_key: "CHANGE-ME"   # the whole private key file, a
 vault_minix_deploy_ci_ssh_key: "CHANGE-ME"   # the whole private key file, as a | block
 vault_studyinterface_deploy_ci_ssh_key: "CHANGE-ME"   # the whole private key file, as a | block
 vault_slurm_mcp_deploy_ci_ssh_key: "CHANGE-ME"   # metabolomics-us/slurm-mcp (roles/slurm_mcp_deploy), whole private key file
+vault_mosa_mcp_deploy_ci_ssh_key: "CHANGE-ME"   # metabolomics-us/mosa-mcp (roles/mosa_mcp_deploy), whole private key file
 vault_wcmc_data_portal_deploy_ci_ssh_key: "CHANGE-ME"   # metabolomics-us/wcmc-data-portal (roles/wcmc_data_portal_deploy)
 
 # wcmc-data-portal production deploys (roles/wcmc_data_portal_deploy). Written root-only

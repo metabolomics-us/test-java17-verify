@@ -1,0 +1,289 @@
+---
+- name: Deploy account (reachable only through its forced command)
+  ansible.builtin.user:
+    name: "{{ mosa_mcp_deploy_user }}"
+    system: true
+    shell: /bin/bash
+    home: "/var/lib/{{ mosa_mcp_deploy_user }}-home"
+    create_home: true
+    password: "!"
+
+# Warewulf's /etc/profile.d/ssh_setup.sh runs on this account's first ssh
+# session (RHEL's /etc/bashrc sources profile.d even for `bash -c`), mints a
+# ~/.ssh/cluster key and appends it to authorized_keys UNRESTRICTED -- a
+# second way in that skips the forced command. The script does nothing when
+# ~/.ssh/config exists, so one is laid down, root-owned so the account
+# cannot remove it.
+- name: ~/.ssh for the deploy account
+  ansible.builtin.file:
+    path: "/var/lib/{{ mosa_mcp_deploy_user }}-home/.ssh"
+    state: directory
+    owner: "{{ mosa_mcp_deploy_user }}"
+    group: "{{ mosa_mcp_deploy_user }}"
+    mode: "0700"
+
+- name: Keep Warewulf's ssh_setup.sh from minting a key here
+  ansible.builtin.copy:
+    dest: "/var/lib/{{ mosa_mcp_deploy_user }}-home/.ssh/config"
+    content: |
+      # Managed by Ansible (mosa_mcp_deploy role). Its existence is what stops
+      # /etc/profile.d/ssh_setup.sh adding an unrestricted key for this account.
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Remove a key ssh_setup.sh already minted
+  ansible.builtin.file:
+    path: "/var/lib/{{ mosa_mcp_deploy_user }}-home/.ssh/{{ item }}"
+    state: absent
+  loop: [cluster, cluster.pub]
+
+- name: Only the CI key, only from the fabric, only the one command
+  ansible.posix.authorized_key:
+    user: "{{ mosa_mcp_deploy_user }}"
+    exclusive: true
+    key: >-
+      restrict,from="{{ mosa_mcp_deploy_from }}",command="/usr/local/bin/mosa-mcp-deploy-request"
+      {{ mosa_mcp_deploy_ssh_pubkey }}
+  when: mosa_mcp_deploy_ssh_pubkey | length > 0
+
+- name: Say the CI deploy key is still missing
+  ansible.builtin.debug:
+    msg: >-
+      mosa_mcp_deploy_ssh_pubkey is empty: the deploy account has no authorized
+      key and CI cannot deploy yet (docs/runbooks/mcp-mosa.md).
+  when: mosa_mcp_deploy_ssh_pubkey | length == 0
+
+- name: State and log directories (root only)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ mosa_mcp_deploy_dir }}"
+    - "{{ mosa_mcp_deploy_log_dir }}"
+
+# Generated here and never leaves the host. Registered on the GitHub repo
+# as a READ-ONLY deploy key; see the README note in the wrapper.
+- name: GitHub deploy key (read-only on metabolomics-us/mosa-mcp)
+  community.crypto.openssh_keypair:
+    path: "{{ mosa_mcp_deploy_dir }}/github_ed25519"
+    type: ed25519
+    comment: "whiteale mosa-mcp-deploy (read-only)"
+    owner: root
+    group: root
+    mode: "0600"
+  register: mosa_mcp_deploy_github_key
+
+- name: Pin github.com's host key
+  ansible.builtin.copy:
+    src: github_known_hosts
+    dest: "{{ mosa_mcp_deploy_dir }}/github_known_hosts"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Wrappers
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - { src: mosa-mcp-deploy-request.j2, dest: /usr/local/bin/mosa-mcp-deploy-request }
+    - { src: mosa-mcp-deploy.j2, dest: /usr/local/sbin/mosa-mcp-deploy }
+    - { src: mosa-mcp-deploy-run.j2, dest: /usr/local/sbin/mosa-mcp-deploy-run }
+
+# validate: a malformed drop-in disables sudo for everyone on the head.
+- name: The one privileged command the deploy account may run
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/mosa-mcp-deploy
+    content: |
+      # Managed by Ansible (mosa_mcp_deploy role); edits are overwritten.
+      {{ mosa_mcp_deploy_user }} ALL=(root) NOPASSWD: /usr/local/sbin/mosa-mcp-deploy
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "visudo -cf %s"
+
+- name: Say which public key to register on GitHub
+  ansible.builtin.debug:
+    msg: >-
+      Read-only deploy key for metabolomics-us/mosa-mcp:
+      {{ mosa_mcp_deploy_github_key.public_key }}
+  when: mosa_mcp_deploy_github_key.changed
+
+# ---- the service itself ----
+- name: Refuse to converge without the vaulted S3 key
+  ansible.builtin.assert:
+    that:
+      - mosa_mcp_aws_access_key_id | length > 0
+      - mosa_mcp_aws_secret_access_key | length > 0
+    fail_msg: >-
+      Set vault_mosa_mcp_aws_access_key_id / vault_mosa_mcp_aws_secret_access_key (a read-only S3
+      key for bucket {{ mosa_mcp_sample_bucket }}) in group_vars/all/vault.yml. See docs/runbooks/mcp-mosa.md.
+    quiet: true
+
+- name: The cluster profiles are consistent
+  ansible.builtin.assert:
+    that:
+      - mosa_mcp_clusters | length > 0
+      - mosa_mcp_clusters | map(attribute='id') | unique | list | length == mosa_mcp_clusters | length
+      - mosa_mcp_clusters | map(attribute='id') | select('match', '^[a-z][a-z0-9-]{0,30}$') | list | length == mosa_mcp_clusters | length
+      - mosa_mcp_enabled_clusters | selectattr('default', 'defined') | selectattr('default') | list | length == 1
+    fail_msg: >-
+      mosa_mcp_clusters: ids must be unique ([a-z][a-z0-9-]*) and exactly one enabled cluster must
+      have default: true (mosa-mcp refuses to start otherwise).
+    quiet: true
+
+- name: Every cluster profile names its directories, interpreter and partition
+  ansible.builtin.assert:
+    that:
+      - item.shared_dir is defined and item.shared_dir is match('/')
+      - item.scratch_dir is defined and item.scratch_dir is match('/')
+      - item.python is defined and item.python is match('/')
+      - item.partition is defined and item.partition | length > 0
+    fail_msg: >-
+      mosa_mcp_clusters entry {{ item.id | default('?') }}: shared_dir, scratch_dir and python must be
+      absolute paths and partition must be set (there are no defaults for them).
+    quiet: true
+  loop: "{{ mosa_mcp_clusters }}"
+  loop_control:
+    label: "{{ item.id | default('?') }}"
+
+- name: Python for the venv deploy.sh builds is present
+  ansible.builtin.stat:
+    path: "{{ mosa_mcp_python }}"
+  register: mosa_mcp_python_stat
+
+- name: Refuse to converge without the interpreter
+  ansible.builtin.assert:
+    that: [mosa_mcp_python_stat.stat.exists]
+    fail_msg: "{{ mosa_mcp_python }} is missing on the head (dnf install python3.11); the nodes need it too (deploy.sh builds the venv with it)."
+    quiet: true
+
+- name: The shared filesystem is mounted
+  ansible.builtin.command: "mountpoint -q {{ mosa_mcp_shared_mount }}"
+  changed_when: false
+  check_mode: false
+
+# The account comes from group_vars/all/users.yml (cluster_users) via the `users` role, the same
+# way every cluster-wide account gets its fixed uid/gid on the head and (Warewulf overlay) the nodes.
+- name: The service account exists with its fixed uid
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ mosa_mcp_service_user }}"
+
+- name: Refuse a service account with the wrong uid
+  ansible.builtin.assert:
+    that: ansible_facts.getent_passwd[mosa_mcp_service_user][1] | int == mosa_mcp_service_uid | int
+    fail_msg: >-
+      {{ mosa_mcp_service_user }} is missing or not uid {{ mosa_mcp_service_uid }} on this host. Add it to
+      cluster_users (group_vars/all/users.yml) and run `site.yml --tags users` first.
+    quiet: true
+
+- name: Is a deployed release in place?
+  ansible.builtin.stat:
+    path: "{{ mosa_mcp_root }}/current/venv/bin/python"
+  register: mosa_mcp_tree
+
+# releases/ and current are written by the root-run deploy; the rest by the service (and, for
+# etc/, by the jobs it submits on the nodes).
+- name: Shared tree owned by root (releases)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ mosa_mcp_root }}"
+    - "{{ mosa_mcp_root }}/releases"
+
+- name: Shared tree owned by the service user
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ mosa_mcp_service_user }}"
+    group: "{{ mosa_mcp_service_user }}"
+    mode: "{{ '0700' if item == mosa_mcp_shared_etc_dir else '0750' }}"
+  loop: >-
+    {{ ([mosa_mcp_data_dir, mosa_mcp_library_dir, mosa_mcp_shared_etc_dir]
+        + (mosa_mcp_enabled_clusters | map(attribute='shared_dir') | list)
+        + (mosa_mcp_enabled_clusters | map(attribute='scratch_dir') | list)) | unique | list }}
+
+- name: Runtime config directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: "{{ mosa_mcp_service_user }}"
+    mode: "0750"
+  loop:
+    - "{{ mosa_mcp_etc_dir }}"
+    - "{{ mosa_mcp_etc_dir }}/clusters"
+
+- name: AWS credentials for the raw-data bucket (service user only; the jobs read it as that user)
+  ansible.builtin.template:
+    src: aws-credentials.j2
+    dest: "{{ mosa_mcp_shared_etc_dir }}/aws-credentials"
+    owner: "{{ mosa_mcp_service_user }}"
+    group: "{{ mosa_mcp_service_user }}"
+    mode: "0400"
+  no_log: true
+  diff: false
+  notify: Restart mosa-mcp
+
+- name: Runtime env
+  ansible.builtin.template:
+    src: mosa-mcp.env.j2
+    dest: "{{ mosa_mcp_etc_dir }}/env"
+    owner: root
+    group: "{{ mosa_mcp_service_user }}"
+    mode: "0640"
+  notify: Restart mosa-mcp
+
+- name: Cluster profiles
+  ansible.builtin.template:
+    src: cluster.yaml.j2
+    dest: "{{ mosa_mcp_etc_dir }}/clusters/{{ item.id }}.yaml"
+    owner: root
+    group: "{{ mosa_mcp_service_user }}"
+    mode: "0640"
+  loop: "{{ mosa_mcp_clusters }}"
+  loop_control: { label: "{{ item.id }}" }
+  notify: Restart mosa-mcp
+
+- name: Profiles already on disk
+  ansible.builtin.find:
+    paths: "{{ mosa_mcp_etc_dir }}/clusters"
+    patterns: ["*.yaml", "*.yml"]
+  register: mosa_mcp_profiles_found
+
+- name: Remove profiles of clusters that are no longer listed
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ mosa_mcp_profiles_found.files }}"
+  loop_control: { label: "{{ item.path }}" }
+  when: (item.path | basename | splitext | first) not in (mosa_mcp_clusters | map(attribute='id') | list)
+  notify: Restart mosa-mcp
+
+- name: Service unit
+  ansible.builtin.template:
+    src: mosa-mcp.service.j2
+    dest: /etc/systemd/system/mosa-mcp.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart mosa-mcp
+
+# Before the first deploy there is no release yet; the unit is enabled but the deploy starts it.
+- name: Service enabled
+  ansible.builtin.systemd:
+    name: mosa-mcp.service
+    enabled: true
+    daemon_reload: true

@@ -1,0 +1,3 @@
+# {{ ansible_managed }}
+# Cluster profile for mosa-mcp (src/mosa_mcp/clusters.py). Edit mosa_mcp_clusters in Ansible, not here.
+{{ (mosa_mcp_cluster_defaults | combine(item)) | to_nice_yaml(indent=2) }}

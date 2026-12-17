@@ -5,3 +5,4 @@
 cluster_users:
   - { name: wohlgemuth, uid: 1001, comment: "Gert", sudo: true, pubkeys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFVYNjFmiwaHvAqkRh7xu7QoM5V312aae1MPUntB6FIn berlinguyinca@gmail.com", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKID8795AIxQCyL4P1ETuwjvrUvBeqOHDqWBpvO30lR1 wohlgemuth@bender"] }  # noqa: yaml[line-length]
   - { name: jvogel, uid: 1002, comment: "Joe", pubkeys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO1zzWbZr6D9glmvngfl04i62vVHYwVHKeZpgvSeyd5M ECS050"] }
+  - { name: mosa-mcp, uid: 1100, comment: "mosa-mcp service account (roles/mosa_mcp_deploy); Slurm jobs run as it", pubkeys: [] }

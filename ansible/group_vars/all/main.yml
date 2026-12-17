@@ -369,6 +369,9 @@ mcp_cognito_groups:
   - { name: mcp-studyinterface, description: "Access to the Study Interface MCP server" }
   - { name: mcp-airtable, description: "Access to the Airtable MCP server" }
   - { name: mcp-slurm, description: "Access to the Slurm MCP server and website (slurm.mcp.metabolomics.us)" }
+  - { name: mcp-mosa, description: "Access to the Mosa peak-picking MCP server (mosa.mcp.metabolomics.us): read tools" }
+  - { name: mcp-mosa-write, description: "Mosa MCP: upload raw data" }
+  - { name: mcp-mosa-execute, description: "Mosa MCP: submit and cancel Slurm peak-picking runs" }
   - { name: mcp-masswiki, description: "Access to the MassWiki MCP server (read-only tools)" }
   - { name: mcp-read, description: "MassWiki MCP: read" }
   - { name: mcp-write, description: "MassWiki MCP: write" }
@@ -408,8 +411,10 @@ mcp_dns_hosts:
   - studyinterface.mcp.metabolomics.us
   - airtable.mcp.metabolomics.us
   - slurm.mcp.metabolomics.us
+  - mosa.mcp.metabolomics.us
   # Part B (wcmc-mcp federation contract §4): each server's Auth0-direct host, same backend.
   - slurm.auth.mcp.metabolomics.us
+  - mosa.auth.mcp.metabolomics.us
   - studyinterface.auth.mcp.metabolomics.us
   - minix.auth.mcp.metabolomics.us
   - gcbinbase.auth.mcp.metabolomics.us

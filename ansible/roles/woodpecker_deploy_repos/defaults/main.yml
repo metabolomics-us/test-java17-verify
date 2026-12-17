@@ -62,6 +62,12 @@ woodpecker_deploy_repos_list:
     value_var: vault_slurm_mcp_deploy_ci_ssh_key
     key_path: "{{ slurm_mcp_deploy_dir | default('/var/lib/slurm-mcp-deploy') }}/github_ed25519"
     key_title: whiteale slurm-mcp-deploy (read-only)
+  - id: mosa_mcp
+    repo: metabolomics-us/mosa-mcp
+    github_id: 1499821279
+    value_var: vault_mosa_mcp_deploy_ci_ssh_key
+    key_path: "{{ mosa_mcp_deploy_dir | default('/var/lib/mosa-mcp-deploy') }}/github_ed25519"
+    key_title: whiteale mosa-mcp-deploy (read-only)
   - id: gcbinbase
     repo: metabolomics-us/gcbinbase-mcp
     github_id: 1490230420

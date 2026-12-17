@@ -150,6 +150,15 @@
   roles:
     - { role: users, tags: [users] }
 
+# mosa.mcp.metabolomics.us: the Mosa peak-picking MCP server; release on BeeGFS, Slurm jobs as the
+# mosa-mcp account. Its own play, after the users play that creates that account on the head and
+# the nodes (cluster_users), so a full converge of a fresh head finds it. See docs/runbooks/mcp-mosa.md.
+- name: Mosa MCP server (after cluster users)
+  hosts: head
+  tags: [mosa_mcp_deploy, ci]
+  roles:
+    - { role: mosa_mcp_deploy, tags: [mosa_mcp_deploy, ci] }
+
 - name: Storage nodes (BeeGFS meta + storage) — per-host setup
   hosts: storage
   serial: 1

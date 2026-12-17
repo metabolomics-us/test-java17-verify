@@ -94,6 +94,8 @@ certbot_webroot_certs:
     domains: [airtable.mcp.metabolomics.us]
   - name: slurm.mcp.metabolomics.us
     domains: [slurm.mcp.metabolomics.us]
+  - name: mosa.mcp.metabolomics.us
+    domains: [mosa.mcp.metabolomics.us]
   # mona-mcp and specdenoise were issued by hand on 2026-12-09 (webroot); listed
   # so a rebuilt head issues them before nginx ships their vhosts.
   - name: mona.mcp.metabolomics.us
@@ -108,6 +110,8 @@ certbot_webroot_certs:
   # HTTP-01; their Route53 A records (mcp_dns_hosts) must exist first.
   - name: slurm.auth.mcp.metabolomics.us
     domains: [slurm.auth.mcp.metabolomics.us]
+  - name: mosa.auth.mcp.metabolomics.us
+    domains: [mosa.auth.mcp.metabolomics.us]
   - name: studyinterface.auth.mcp.metabolomics.us
     domains: [studyinterface.auth.mcp.metabolomics.us]
   - name: minix.auth.mcp.metabolomics.us
@@ -144,11 +148,13 @@ certbot_webroot_lineages:
   - studyinterface.mcp.metabolomics.us
   - airtable.mcp.metabolomics.us
   - slurm.mcp.metabolomics.us
+  - mosa.mcp.metabolomics.us
   - mona.mcp.metabolomics.us
   - specdenoise.metabolomics.us
   - maven.metabolomics.us
   - viking.metabolomics.us
   - slurm.auth.mcp.metabolomics.us
+  - mosa.auth.mcp.metabolomics.us
   - studyinterface.auth.mcp.metabolomics.us
   - minix.auth.mcp.metabolomics.us
   - gcbinbase.auth.mcp.metabolomics.us

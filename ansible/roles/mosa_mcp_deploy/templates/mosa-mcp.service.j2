@@ -1,0 +1,26 @@
+# {{ ansible_managed }}
+# The service user exists with the same uid on every compute node: its Slurm jobs run as it and
+# write the run folders on the shared filesystem.
+[Unit]
+Description=Mosa peak picking MCP server ({{ mosa_mcp_hostname }})
+After=network-online.target remote-fs.target
+Wants=network-online.target
+RequiresMountsFor={{ mosa_mcp_root }}
+ConditionPathExists={{ mosa_mcp_root }}/current/venv/bin/python
+
+[Service]
+User={{ mosa_mcp_service_user }}
+Group={{ mosa_mcp_service_user }}
+EnvironmentFile={{ mosa_mcp_etc_dir }}/env
+# venv/bin/python, not the console script: shebangs would not survive a moved release.
+ExecStart={{ mosa_mcp_root }}/current/venv/bin/python -m mosa_mcp --host 127.0.0.1 --port {{ mosa_mcp_port }}
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

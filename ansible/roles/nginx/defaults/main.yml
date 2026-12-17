@@ -49,6 +49,7 @@ nginx_prereq_certs:
   - minix.mcp.metabolomics.us
   - studyinterface.mcp.metabolomics.us
   - slurm.mcp.metabolomics.us
+  - mosa.mcp.metabolomics.us
   - mona.mcp.metabolomics.us
   - specdenoise.metabolomics.us
   # roles/ci_cache: the lab Maven repos (HTTP-01, certbot_webroot_certs). Same
@@ -56,6 +57,7 @@ nginx_prereq_certs:
   - maven.metabolomics.us
   # Part B Auth0-direct vhosts (*-auth-mcp.conf), HTTP-01 lineages in certbot_webroot_certs.
   - slurm.auth.mcp.metabolomics.us
+  - mosa.auth.mcp.metabolomics.us
   - studyinterface.auth.mcp.metabolomics.us
   - minix.auth.mcp.metabolomics.us
   - gcbinbase.auth.mcp.metabolomics.us

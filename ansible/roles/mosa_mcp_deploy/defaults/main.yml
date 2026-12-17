@@ -1,0 +1,125 @@
+---
+# mosa.mcp.metabolomics.us: the Mosa peak-picking MCP server on the head (metabolomics-us/mosa-mcp,
+# private). Code reaches it by the slurm_mcp_deploy pattern: a push to main runs a Woodpecker step
+# that asks, over a forced-command key, for "deploy <sha>"; the head re-checks the SHA against
+# GitHub and runs the repo's deploy/whiteale/deploy.sh. Unlike slurm-mcp the release is NOT in
+# /opt: it lives on the shared filesystem (<mosa_mcp_root>/releases/<commit>/venv, `current` ->
+# release) because the Slurm jobs run the same Python environment on the compute nodes.
+# nginx's vhosts are roles/nginx/files/conf.d/mosa-mcp.conf and mosa-auth-mcp.conf.
+# Runbook: docs/runbooks/mcp-mosa.md
+mosa_mcp_deploy_user: mosa-mcp-deploy
+mosa_mcp_deploy_repo: git@github.com:metabolomics-us/mosa-mcp.git
+mosa_mcp_deploy_dir: /var/lib/mosa-mcp-deploy
+mosa_mcp_deploy_log_dir: /var/log/mosa-mcp-deploy
+# Same CI source list as slurm_mcp_deploy_from.
+mosa_mcp_deploy_from: "192.168.5.0/24,169.237.233.0/24,128.120.143.36/32"
+# Public half of the key held by the Woodpecker secret mosa_mcp_deploy_ssh_key (events: push only)
+# on metabolomics-us/mosa-mcp; the private half is vault_mosa_mcp_deploy_ci_ssh_key (recovery copy,
+# optional). Generated 2026-12-16.
+mosa_mcp_deploy_ssh_pubkey: >-
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFY4y6r9Z8d942EAIrfkGTQphN4B51dKT5ose5rS5aAl
+  woodpecker mosa-mcp deploy (push to main only)
+
+# ---- the service ----
+mosa_mcp_service_user: mosa-mcp
+# Fixed on the head AND every compute node (the jobs run as this user and write to BeeGFS). The
+# account itself is created by the `users` role from group_vars/all/users.yml (cluster_users),
+# which also ships it to the nodes through the Warewulf `users` overlay; this role only checks it.
+# 1100, not the next free number: accounts that roles create without a uid take the next one
+# from 1000 up on the head only (1003 is airtable-deploy there), which the nodes do not have.
+mosa_mcp_service_uid: 1100
+# Interpreter deploy.sh builds the venv with (it says: the head and every node have 3.11).
+mosa_mcp_python: /usr/bin/python3.11
+# Loopback port; nginx's mosa-mcp.conf must match (8090 is taken on the head).
+mosa_mcp_port: 8095
+mosa_mcp_hostname: mosa.mcp.metabolomics.us
+mosa_mcp_auth_hostname: mosa.auth.mcp.metabolomics.us
+mosa_mcp_etc_dir: /etc/mosa-mcp
+mosa_mcp_allowed_groups: mcp-mosa,mcp-mosa-write,mcp-mosa-execute,Administrators
+
+# ---- storage: everything on the shared filesystem, all admin-configurable ----
+# The filesystem all of this lives on (the role refuses to run when it is not mounted).
+mosa_mcp_shared_mount: /mnt/beegfs
+# Root of releases and server state. Must be mounted at the same path on the head and the nodes.
+mosa_mcp_root: /mnt/beegfs/opt/mosa
+# The server's own state (pick cache, uploads, run database).
+mosa_mcp_data_dir: "{{ mosa_mcp_root }}/data"
+# Spectral libraries (.msp, .pkl) a run may search.
+mosa_mcp_library_dir: "{{ mosa_mcp_root }}/libraries"
+# The AWS credentials file for the raw-data bucket; the nodes' jobs read it too, so it is on the
+# shared filesystem, 0400 mosa-mcp.
+mosa_mcp_shared_etc_dir: "{{ mosa_mcp_root }}/etc"
+mosa_mcp_sample_bucket: data-carrot
+mosa_mcp_aws_region: us-west-2
+# Read-only S3 key for the bucket above (vaulted; never in this repo).
+mosa_mcp_aws_access_key_id: "{{ vault_mosa_mcp_aws_access_key_id | default('') }}"
+mosa_mcp_aws_secret_access_key: "{{ vault_mosa_mcp_aws_secret_access_key | default('') }}"
+
+# ---- clusters: one profile per Slurm cluster (src/mosa_mcp/clusters.py in mosa-mcp) ----
+# Each entry becomes /etc/mosa-mcp/clusters/<id>.yaml; files of clusters not listed are removed.
+# To add a cluster, append an entry (its shared_dir/scratch_dir may sit on a different filesystem
+# than the others, but must be mounted at that path on the head: only `access: local` exists).
+# Exactly one enabled cluster has default: true. Keys not given here come from
+# mosa_mcp_cluster_defaults. Allowed keys: id, display_name, enabled, default, access, shared_dir,
+# scratch_dir, python, partition, account, slurm_bin_dir, sbatch_args, env, default_cores,
+# max_cores, max_mem_gb, max_hours, notes.
+mosa_mcp_cluster_defaults:
+  enabled: true
+  default: false
+  access: local
+  account: null
+  slurm_bin_dir: null
+  sbatch_args: []
+  env: {}
+  default_cores: 8
+  max_cores: 24
+  max_mem_gb: 200
+  max_hours: 48
+  notes: ""
+mosa_mcp_clusters:
+  - id: whiteale
+    display_name: whiteale (Fiehn lab)
+    default: true
+    shared_dir: "{{ mosa_mcp_root }}/whiteale"
+    scratch_dir: "{{ mosa_mcp_root }}/scratch"
+    python: "{{ mosa_mcp_root }}/current/venv/bin/python"
+    partition: compute
+    max_cores: 24         # one node: 24 CPUs
+    max_mem_gb: 200       # the bigmem node has 245 GB; the others 57 GB
+    max_hours: 48
+    notes: Nodes have 57 GB of memory, one has 245 GB. A job asking for more than 50 GB waits for the large node.
+
+# Runtime configuration (/etc/mosa-mcp/env). Names are src/mosa_mcp/config.py's. No secret: the
+# AWS key is a file named by path.
+mosa_mcp_env:
+  MOSA_MCP_PUBLIC_BASE_URL: "https://{{ mosa_mcp_hostname }}"
+  MOSA_MCP_ALLOWED_HOSTS: "{{ mosa_mcp_hostname }},{{ mosa_mcp_auth_hostname }},localhost:*,127.0.0.1:*"
+  # Same Cognito pool and agent client-id allowlist as slurm/minix/masswiki/studyinterface.
+  MOSA_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
+  MOSA_MCP_OIDC_JWKS_URI: "{{ mcp_cognito_issuer }}/.well-known/jwks.json"
+  MOSA_MCP_OIDC_CLIENT_IDS: "{{ mcp_cognito_client_ids }}"
+  MOSA_MCP_ALLOWED_GROUPS: "{{ mosa_mcp_allowed_groups }}"
+  MOSA_MCP_WRITE_GROUPS: mcp-mosa-write
+  MOSA_MCP_EXECUTE_GROUPS: mcp-mosa-execute
+  MOSA_MCP_ADMIN_GROUPS: Administrators
+  # Gateway federation (wcmc-mcp docs/specs/2026-12-15-federation-contract.md): empty = off.
+  MOSA_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
+  # Auth0 direct on mosa.auth.mcp.metabolomics.us (contract section 4); clients register
+  # dynamically, so admission is the Auth0 API client grant + the group rule, as for slurm.
+  MOSA_MCP_AUTH0_ISSUER: "{{ mcp_auth0_issuer }}"
+  MOSA_MCP_AUTH0_AUDIENCE: "https://{{ mosa_mcp_auth_hostname }}/mcp"
+  MOSA_MCP_AUTH0_ALLOW_DYNAMIC_CLIENTS: "true"
+  MOSA_MCP_DATA_DIR: "{{ mosa_mcp_data_dir }}"
+  MOSA_MCP_CLUSTERS_DIR: "{{ mosa_mcp_etc_dir }}/clusters"
+  MOSA_MCP_LIBRARY_DIR: "{{ mosa_mcp_library_dir }}"
+  MOSA_MCP_SAMPLE_BUCKET: "{{ mosa_mcp_sample_bucket }}"
+  MOSA_MCP_AWS_REGION: "{{ mosa_mcp_aws_region }}"
+  AWS_SHARED_CREDENTIALS_FILE: "{{ mosa_mcp_shared_etc_dir }}/aws-credentials"
+  AWS_DEFAULT_REGION: "{{ mosa_mcp_aws_region }}"
+  MOSA_MCP_CACHE_MAX_GB: 200
+  MOSA_MCP_MAX_CONCURRENT_PICKS: 4
+  MOSA_MCP_UPLOAD_MAX_GB: 4
+# Entries that are not switched off (enabled defaults to true).
+mosa_mcp_enabled_clusters: >-
+  {{ (mosa_mcp_clusters | rejectattr('enabled', 'defined') | list)
+     + (mosa_mcp_clusters | selectattr('enabled', 'defined') | selectattr('enabled') | list) }}
