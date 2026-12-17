@@ -21,8 +21,15 @@ REQUIRED = frozenset(
         "access-catalog.json", "federation-catalog.json", "connect.json",
     }
 )
+# Members a portal build may carry but need not. The access self-service pages ship in
+# a later wcmc-mcp release than the host change that allows them, so until then a
+# build without them must still publish; once they ship, nothing requires them
+# either, so a rollback of the portal cannot be blocked by this list.
+OPTIONAL = frozenset(
+    {"access/index.html", "admin/requests/index.html", "access.js", "access-requests.js"}
+)
 DOC_PAGE = re.compile(r"docs/[a-z0-9-]+/index\.html")
-DIRECTORY = re.compile(r"(?:admin|docs(?:/[a-z0-9-]+)?)")
+DIRECTORY = re.compile(r"(?:admin(?:/requests)?|access|docs(?:/[a-z0-9-]+)?)")
 HEADER = re.compile(rb"([0-9a-f]{40}) ([1-9][0-9]{0,11})\n")
 ARTIFACT_LIMIT = 16 * 1024 * 1024
 
@@ -40,7 +47,7 @@ def stage(source, target):
             if (
                 not item.isfile()
                 or item.issparse()
-                or (name not in REQUIRED and not DOC_PAGE.fullmatch(name))
+                or (name not in REQUIRED and name not in OPTIONAL and not DOC_PAGE.fullmatch(name))
                 or name in seen
                 or item.size == 0
             ):

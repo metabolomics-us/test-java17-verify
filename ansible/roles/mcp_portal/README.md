@@ -71,13 +71,17 @@ curl -s https://mcp.metabolomics.us/healthz        # still the backend's, ungate
 curl -s -o /dev/null -w '%{http_code}\n' https://mcp.metabolomics.us/   # portal, 200
 ```
 
-Tests: `scripts/test-mcp-portal.sh`.
+Tests: `scripts/test-mcp-portal.sh` (reads the vhost and the include),
+`scripts/test-mcp-portal-nginx.sh` (starts a throwaway nginx on loopback with the real
+vhost and the rendered include against a fake upstream and oauth2-proxy; skipped with a
+message where nginx or jinja2 is missing, as in the CI gate image) and
+`scripts/test-mcp-portal-publish.sh`.
 
 ## MCP administration proxy
 
 The administration proxy is disabled by default. After the Cognito-authorized
 `go-settings` routes have been deployed to dev, set
-`mcp_portal_admin_api_host=dev-api.metabolomics.us` on the corresponding
+`mcp_portal_admin_api_host` (dev-api or api`.metabolomics.us`; kvm-node-12 sets the prod host in `host_vars`) on the corresponding
 portal deployment. The API stage must set `MCP_ACCESS_CLIENT_ID` to the
 OAuth client used by that portal and `MCP_ACCESS_GROUPS` to the approved
 catalog groups. Empty configuration leaves membership changes disabled.
@@ -86,6 +90,41 @@ The proxy forwards the access token from its internal oauth2-proxy subrequest.
 The POST routes require the portal Origin and the `X-MCP-CSRF` header.
 The API still checks the user's identity and administrator permissions
 against the current directory projection.
+
+Routes (`/admin/api/X` becomes `/settings/mcp-access/X`, query string kept; every
+other path under `/admin/api/` is 404):
+
+| Route | Method | Guards |
+| --- | --- | --- |
+| `groups`, `users`, `me` | GET | method only |
+| `requests` (`?batch=<uuid>` or `?status=pending`) | GET | none beyond the session |
+| `requests` | POST | portal Origin, `X-MCP-CSRF: 1`, body at most 8k |
+| `requests/<numeric id>/decision` | POST | portal Origin, `X-MCP-CSRF: 1`, body at most 8k |
+| `changes`, `changes/preview` | POST | portal Origin, `X-MCP-CSRF: 1`, body at most 8k |
+
+`requests` takes both GET and POST, and nginx cannot attach conditions to one method of
+one location without `if`, so the template folds method, Origin and CSRF header into one
+string and tests it once (`GET|...` passes; otherwise it must be exactly
+`POST|https://mcp.metabolomics.us|1`, anchored). Any other method is 405 first. The
+design is `go-modules` `docs/specs/2026-12-16-mcp-access-self-service-design.md`.
+
+`GET /access-catalog.json` (servers, groups, owner emails, bundles) is NOT public. Without
+configuration it stays behind the portal login like any other portal file. For the backend's
+catalog sync (no browser session) set the vault secret `vault_mcp_portal_access_catalog_token`
+(read by `mcp_portal_access_catalog_token`, 32 to 128 characters of `A-Za-z0-9_-`, validated
+because it is written into an nginx string). The role then installs
+`/etc/nginx/mcp/portal-admin-api-catalog.inc` (mode 0640 root, task `no_log`) with an exact
+`location = /access-catalog.json`: GET only, no login, `404` unless the request carries
+`Authorization: Bearer <token>`, then the static file with `Cache-Control: no-store`. The
+default nginx log format does not record the Authorization header. Rotate by changing the
+secret and the sync job's copy together; clearing it removes the route.
+
+Signing in from a deep link: when a signed-out user opens e.g.
+`/admin/requests/?batch=<uuid>`, nginx's `error_page 401 = /oauth2/sign_in` hands the
+original request URI to oauth2-proxy in `X-Auth-Request-Redirect` (only on the exact
+`/oauth2/sign_in` location, so `sign_out` cannot loop), and the user lands back on that
+URL after Cognito. The value is a same-origin path from the request line; oauth2-proxy
+7.6.0 validates it again and refuses `//` forms.
 
 ## Publish from Woodpecker
 
@@ -106,6 +145,13 @@ publication step.
 ansible-playbook site.yml -l kvm-node-12 --tags mcp_portal_ci_publish --check
 ansible-playbook site.yml -l kvm-node-12 --tags mcp_portal_ci_publish
 ```
+
+The artifact may carry, but need not carry, `access/index.html`,
+`admin/requests/index.html`, `access.js` and `access-requests.js` (the access
+self-service pages). They are allowed ahead of the portal release that ships them, so
+this host change converges first; they are deliberately NOT in the required set, so a
+portal build without them (before the release, or after a rollback) still publishes.
+Any other member is still rejected.
 
 To pause CI publication for a manual rollback, remove the dedicated CI secret
 or revoke the configured SSH key before using the manual publish procedure.

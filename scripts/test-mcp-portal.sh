@@ -72,21 +72,25 @@ CONNECT = ("= /connect.html", "= /connect.json", "= /style.css", "= /favicon.svg
 check(set(locs) == {"= /healthz", "= /nginx-healthz", "= /metrics", "= /mcp", "/mcp/",
                     "/.well-known/", "/", "= /status.json", "= /404.html",
                     "= /mcp-write", "/mcp-write/", "= /.well-known/oauth-protected-resource/mcp-write",
-                    "= /oauth2/auth", "= /oauth2/callback", "/oauth2/", "= /federation-catalog.json",
-                    "= /federation/directory", *CONNECT},
+                    "= /oauth2/auth", "= /oauth2/callback", "= /oauth2/sign_in", "/oauth2/",
+                    "= /federation-catalog.json", "= /federation/directory", *CONNECT},
       "no unexpected location blocks: " + ", ".join(sorted(locs)))
 # Cognito login: ONLY the human portal pages are gated. Every backend/MCP route must
 # stay ungated, or browser-less MCP clients (OAuth bearer tokens) get a login redirect.
 for name in ("= /healthz", "= /nginx-healthz", "= /metrics", "= /mcp", "/mcp/", "/.well-known/",
              "= /mcp-write", "/mcp-write/", "= /.well-known/oauth-protected-resource/mcp-write",
-             "= /404.html", "= /oauth2/auth", "= /oauth2/callback", "/oauth2/", "= /federation-catalog.json",
-             "= /federation/directory", *CONNECT):
+             "= /404.html", "= /oauth2/auth", "= /oauth2/callback", "= /oauth2/sign_in", "/oauth2/",
+             "= /federation-catalog.json", "= /federation/directory", *CONNECT):
     check("auth_request" not in locs[name], f"{name} stays ungated (no auth_request)")
 for name in CONNECT:
     check("proxy_pass" not in locs[name] and "try_files $uri =404;" in locs[name] and "limit_except GET { deny all; }" in locs[name],
           f"{name} is a public static GET-only file, never proxied")
 check("proxy_pass" not in locs["= /federation-catalog.json"] and "try_files $uri =404;" in locs["= /federation-catalog.json"],
       "federation-catalog.json is a static file, never proxied")
+# The access catalog carries owner emails, so it is NOT an ungated location here: without
+# the token include it falls through to `location /` and the portal login.
+check(re.search(r"location[^{]*access-catalog", srv) is None,
+      "mcp.conf has no /access-catalog.json location (login-gated by `/` unless the token include adds one)")
 for name in ("/", "= /status.json"):
     check("auth_request /oauth2/auth;" in locs[name] and "error_page 401 = /oauth2/sign_in;" in locs[name],
           f"{name} (portal) is gated by oauth2-proxy")
@@ -108,10 +112,87 @@ for name in ("= /oauth2/auth", "= /oauth2/callback", "/oauth2/"):
 for name in ("= /oauth2/auth", "= /oauth2/callback", "/oauth2/"):
     check("X-Auth-Request-Redirect" not in locs[name],
           f"{name} does not echo the request URI back as the redirect target (sign-out would loop)")
+# ...but the sign-in PAGE (exact location, not the /oauth2/ prefix that serves sign_out)
+# hands oauth2-proxy the URL that was asked for, so a deep link survives the login.
+# The value comes from a map that blanks /oauth2/* paths and is otherwise $request_uri,
+# a same-origin path; never a scheme://host built from request headers (open redirect).
+si = locs["= /oauth2/sign_in"]
+check("proxy_set_header X-Auth-Request-Redirect $mcp_portal_signin_rd;" in si,
+      "/oauth2/sign_in passes the requested URL as the post-login redirect")
+check("proxy_pass http://127.0.0.1:4183;" in si and "proxy_hide_header X-Auth-Request-Access-Token;" in si,
+      "/oauth2/sign_in reaches oauth2-proxy and never exposes the access token")
+m = re.search(r"map \$request_uri \$mcp_portal_signin_rd \{(.*?)\}", text, re.S)
+check(m is not None and re.search(r"^\s*default\s+\$request_uri;", m.group(1), re.M) is not None
+      and re.search(r'^\s*~\^/oauth2/\s+"";', m.group(1), re.M) is not None,
+      "the redirect map is $request_uri, blank for /oauth2/ paths")
+check("$host" not in m.group(1) and "$http_" not in m.group(1), "the redirect map uses no client-supplied host")
 # SSE: the MCP locations keep buffering off and the long read timeout.
 for name in ("= /mcp", "/mcp/", "= /mcp-write", "/mcp-write/"):
     check("proxy_buffering off;" in locs[name] and "proxy_read_timeout    3600s;" in locs[name],
           f"{name} keeps streaming settings")
+sys.exit(rc)
+PY
+
+echo "portal-admin-api.inc.j2 (access-request routes; behaviour is proven in test-mcp-portal-nginx.sh)"
+python3 - "$ROLE/templates/portal-admin-api.inc.j2" <<'PY' || fail=1
+import re, sys
+t = open(sys.argv[1]).read()
+rc = 0
+def check(cond, msg):
+    global rc
+    print(("  ok: " if cond else "  FAIL: ") + msg)
+    if not cond: rc = 1
+body = t.split("{% if mcp_portal_admin_api_host %}", 1)[1].split("{% endif %}", 1)
+enabled, tail = body[0], body[1]
+def block(header):
+    i = enabled.index(header)
+    j = enabled.index("\n}\n", i)
+    return enabled[i:j]
+get = block(r'location ~ ^/admin/api/(groups|users|me)$ {')
+check("$request_method != GET" in get and "return 405" in get and "http_origin" not in get, "me/groups/users are GET-only, no Origin/CSRF demand")
+req = block("location = /admin/api/requests {")
+check('"^(GET|POST)$"' in req and "return 405" in req, "/requests answers 405 to anything but GET and POST")
+m = re.search(r'if \(\$mcp_portal_gate !~ "(.*)"\) \{ return 403; \}', req)
+check(m is not None and m.group(1) == r"^(GET\|.*|POST\|https://mcp\.metabolomics\.us\|1)$",
+      "/requests lets GET through and POST only with the exact Origin and CSRF value")
+check('set $mcp_portal_gate "$request_method|$http_origin|$http_x_mcp_csrf";' in req, "the gate string is method|Origin|CSRF")
+check("client_max_body_size 8k;" in req, "/requests POST body is limited to 8k")
+dec = block('location ~ "^/admin/api/requests/[0-9]{1,18}/decision$" {')
+for line in ('if ($request_method != POST) { return 405; }',
+             'if ($http_origin != "https://mcp.metabolomics.us") { return 403; }',
+             'if ($http_x_mcp_csrf != "1") { return 403; }', "client_max_body_size 8k;"):
+    check(line in dec, "decision: " + line)
+chg = block("location ~ ^/admin/api/changes(/preview)?$ {")
+check(all(l in dec for l in re.findall(r"^    (if .*|client_max_body_size .*)$", chg, re.M)),
+      "decision has every guard the changes route has")
+for name, b in (("me/groups/users", get), ("requests", req), ("decision", dec), ("changes", chg)):
+    check("{{ upstream() }}" in b, f"{name} uses the shared upstream macro")
+check(tail.strip().endswith("location /admin/api/ {\n    return 404;\n}"), "the catch-all 404 stays last and outside the opt-in")
+sys.exit(rc)
+PY
+
+echo "portal-admin-api-catalog.inc.j2 (token-protected catalog; behaviour is proven in test-mcp-portal-nginx.sh)"
+python3 - "$ROLE" <<'PY' || fail=1
+import re, sys
+role = sys.argv[1]
+t = open(role + "/templates/portal-admin-api-catalog.inc.j2").read()
+rc = 0
+def check(cond, msg):
+    global rc
+    print(("  ok: " if cond else "  FAIL: ") + msg)
+    if not cond: rc = 1
+check("{% if mcp_portal_access_catalog_token | length > 0 %}" in t, "no route unless a token is configured")
+check("location = /access-catalog.json {" in t and "limit_except GET { deny all; }" in t, "exact location, GET only")
+check('if ($http_authorization != "Bearer {{ mcp_portal_access_catalog_token }}") { return 404; }' in t, "404 unless the exact bearer token")
+check("auth_request" not in t and "proxy_pass" not in t, "no login needed, static file")
+check('add_header Cache-Control "no-store" always;' in t and "nosniff" in t, "no-store and nosniff")
+tasks = open(role + "/tasks/main.yml").read()
+m = re.search(r"- name: MCP portal access catalog route.*?\n\n", tasks, re.S)
+check(m is not None and 'mode: "0640"' in m.group(0) and "no_log: true" in m.group(0) and "owner: root" in m.group(0),
+      "installed 0640 root with no_log")
+check("^[A-Za-z0-9_-]{32,128}$" in tasks, "the token charset is validated")
+d = open(role + "/defaults/main.yml").read()
+check(re.search(r"^mcp_portal_access_catalog_token: .*default\(''\)", d, re.M) is not None, "the token defaults to empty (vault-sourced)")
 sys.exit(rc)
 PY
 
@@ -164,7 +245,7 @@ check(set(off) == {"/admin/api/"} and "return 404" in off["/admin/api/"], "host 
 on = blocks(render("dev-api.metabolomics.us"))
 check(not any("job-schedule" in k for k in on), "no job-schedule admin route is proxied")
 check("/admin/api/job-schedule" not in render("dev-api.metabolomics.us"), "rendered include no longer mentions /admin/api/job-schedule")
-check("~ ^/admin/api/(groups|users)$" in on and "~ ^/admin/api/changes(/preview)?$" in on, "groups/users/changes routes unchanged")
+check("~ ^/admin/api/(groups|users|me)$" in on and "~ ^/admin/api/changes(/preview)?$" in on, "groups/users/changes routes unchanged")
 sys.exit(rc)
 PY
 

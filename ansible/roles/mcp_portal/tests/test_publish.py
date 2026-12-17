@@ -12,11 +12,15 @@ publish = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publish)
 
 
-def bundle(number=3, extra=None):
+def bundle(number=3, extra=None, optional=False, files=()):
     data = io.BytesIO()
     data.write(f"{'a' * 40} {number}\n".encode())
     with tarfile.open(fileobj=data, mode="w") as archive:
-        for path in sorted(publish.REQUIRED):
+        for path in sorted(publish.REQUIRED | (publish.OPTIONAL if optional else set())):
+            entry = tarfile.TarInfo(path)
+            entry.size = 3
+            archive.addfile(entry, io.BytesIO(b"new"))
+        for path in files:
             entry = tarfile.TarInfo(path)
             entry.size = 3
             archive.addfile(entry, io.BytesIO(b"new"))
@@ -96,6 +100,20 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(replay.read(), b"")
         with self.assertRaisesRegex(ValueError, "older"):
             publish.publish(bundle(2), self.web, self.state)
+
+    def test_access_pages_are_allowed_but_not_required(self):
+        self.assertTrue(publish.OPTIONAL.isdisjoint(publish.REQUIRED))
+        publish.publish(bundle(3), self.web, self.state)
+        self.assertFalse((self.web / "access").exists())
+        publish.publish(bundle(4, optional=True), self.web, self.state)
+        for member in publish.OPTIONAL:
+            self.assertEqual((self.web / member).read_text(), "new", member)
+
+    def test_unexpected_member_is_still_rejected_next_to_access_pages(self):
+        for name in ("access/other.html", "admin/requests/extra.js", "access.js.map"):
+            with self.subTest(path=name), self.assertRaisesRegex(ValueError, "unexpected member"):
+                publish.publish(bundle(optional=True, files=(name,)), self.web, self.state)
+        self.assertEqual((self.web / "index.html").read_text(), "old")
 
     def test_rejects_unsafe_members_before_replacing_site(self):
         for entry in (tarfile.TarInfo("../outside"), tarfile.TarInfo("status.json")):

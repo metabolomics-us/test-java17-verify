@@ -75,6 +75,12 @@ mcp_portal_oauth2_allowed_groups: []
 # Opt in after the selected go-settings stage has the Cognito-authorized routes.
 # Empty leaves the proxy disabled. The explicit host is validated by the role.
 mcp_portal_admin_api_host: ""
+
+# Bearer token the backend's catalog sync presents to fetch /access-catalog.json (which
+# carries owner email addresses, so it is NOT public). A vault secret, never committed:
+# 32 to 128 characters of [A-Za-z0-9_-] (validated, because it is written into an nginx
+# string). Empty (default) installs no route: the file stays behind the portal login.
+mcp_portal_access_catalog_token: "{{ vault_mcp_portal_access_catalog_token | default('') }}"
 # ---- Publish the site (tag mcp_portal_publish; never part of a default converge) ----
 # Builds wcmc-mcp on the controller and rsyncs site/dist to the docroot. Pin the
 # ref to a commit or tag for a reproducible release; `main` publishes the tip.

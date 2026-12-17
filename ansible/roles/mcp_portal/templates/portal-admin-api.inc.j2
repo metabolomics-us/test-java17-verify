@@ -19,11 +19,32 @@
 {% endmacro %}
 
 {% if mcp_portal_admin_api_host %}
-location ~ ^/admin/api/(groups|users)$ {
+location ~ ^/admin/api/(groups|users|me)$ {
     if ($request_method != GET) { return 405; }
 {{ upstream() }}
 }
 location ~ ^/admin/api/changes(/preview)?$ {
+    if ($request_method != POST) { return 405; }
+    if ($http_origin != "https://mcp.metabolomics.us") { return 403; }
+    if ($http_x_mcp_csrf != "1") { return 403; }
+    client_max_body_size 8k;
+{{ upstream() }}
+}
+# One path, two methods: GET lists (administrators; the API enforces that), POST
+# creates a request. Method, Origin and X-MCP-CSRF are folded into ONE string and
+# tested with ONE `if` that only returns, so no other directive depends on `if`.
+# GET is let through without Origin/CSRF (a read changes nothing, and same-origin
+# GETs carry no Origin); POST is let through only when the string is EXACTLY
+# "POST|https://mcp.metabolomics.us|1" (anchored, so a `|` smuggled into a header
+# cannot shift the fields). Any other method is 405 before that.
+location = /admin/api/requests {
+    if ($request_method !~ "^(GET|POST)$") { return 405; }
+    set $mcp_portal_gate "$request_method|$http_origin|$http_x_mcp_csrf";
+    if ($mcp_portal_gate !~ "^(GET\|.*|POST\|https://mcp\.metabolomics\.us\|1)$") { return 403; }
+    client_max_body_size 8k;
+{{ upstream() }}
+}
+location ~ "^/admin/api/requests/[0-9]{1,18}/decision$" {
     if ($request_method != POST) { return 405; }
     if ($http_origin != "https://mcp.metabolomics.us") { return 403; }
     if ($http_x_mcp_csrf != "1") { return 403; }
