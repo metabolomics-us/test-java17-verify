@@ -399,8 +399,6 @@ mcp_access_url: ""
 # Only effective with mcp_access_url set (the servers ignore it without the URL; the roles omit it too).
 # The LC-BinBase gateway has no such flag.
 mcp_access_gateway_tools: false
-# Part B: the Auth0 tenant the servers accept on their <id> auth hosts (trailing slash = exact iss).
-mcp_auth0_issuer: https://dev-hd3cgl5jywt75dvo.us.auth0.com/
 
 mcp_dns_zone_id: Z2ANBWTR462YC8 # metabolomics.us.
 mcp_dns_target_ip: 128.120.143.172
@@ -421,15 +419,6 @@ mcp_dns_hosts:
   - airtable.mcp.metabolomics.us
   - slurm.mcp.metabolomics.us
   - mosa.mcp.metabolomics.us
-  # Part B (wcmc-mcp federation contract §4): each server's Auth0-direct host, same backend.
-  - slurm.auth.mcp.metabolomics.us
-  - mosa.auth.mcp.metabolomics.us
-  - studyinterface.auth.mcp.metabolomics.us
-  - minix.auth.mcp.metabolomics.us
-  - gcbinbase.auth.mcp.metabolomics.us
-  - masswiki.auth.mcp.metabolomics.us
-  - inferweave.auth.mcp.metabolomics.us
-  - peakaboo.auth.mcp.metabolomics.us
 
 # ---- venus Postgres (BinBase + MiniX databases) ----
 # venus runs PostgreSQL 9.1, whose TLS handshake is broken for modern clients,

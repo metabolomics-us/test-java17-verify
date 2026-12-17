@@ -67,19 +67,24 @@ check("try_files $uri $uri/ =404;" in static, "fallback serves static files with
 check("proxy_pass" not in static, "fallback never proxies")
 check("= /status.json" in locs and "no-store" in locs["= /status.json"], "status.json is never cached")
 check("proxy_pass" not in locs.get("= /status.json", ""), "status.json is static")
+CONNECT = ("= /connect.html", "= /connect.json", "= /style.css", "= /favicon.svg",
+           "= /navigation.js", "= /actions.js")
 check(set(locs) == {"= /healthz", "= /nginx-healthz", "= /metrics", "= /mcp", "/mcp/",
                     "/.well-known/", "/", "= /status.json", "= /404.html",
                     "= /mcp-write", "/mcp-write/", "= /.well-known/oauth-protected-resource/mcp-write",
                     "= /oauth2/auth", "= /oauth2/callback", "/oauth2/", "= /federation-catalog.json",
-                    "= /federation/directory"},
+                    "= /federation/directory", *CONNECT},
       "no unexpected location blocks: " + ", ".join(sorted(locs)))
 # Cognito login: ONLY the human portal pages are gated. Every backend/MCP route must
 # stay ungated, or browser-less MCP clients (OAuth bearer tokens) get a login redirect.
 for name in ("= /healthz", "= /nginx-healthz", "= /metrics", "= /mcp", "/mcp/", "/.well-known/",
              "= /mcp-write", "/mcp-write/", "= /.well-known/oauth-protected-resource/mcp-write",
              "= /404.html", "= /oauth2/auth", "= /oauth2/callback", "/oauth2/", "= /federation-catalog.json",
-             "= /federation/directory"):
+             "= /federation/directory", *CONNECT):
     check("auth_request" not in locs[name], f"{name} stays ungated (no auth_request)")
+for name in CONNECT:
+    check("proxy_pass" not in locs[name] and "try_files $uri =404;" in locs[name] and "limit_except GET { deny all; }" in locs[name],
+          f"{name} is a public static GET-only file, never proxied")
 check("proxy_pass" not in locs["= /federation-catalog.json"] and "try_files $uri =404;" in locs["= /federation-catalog.json"],
       "federation-catalog.json is a static file, never proxied")
 for name in ("/", "= /status.json"):

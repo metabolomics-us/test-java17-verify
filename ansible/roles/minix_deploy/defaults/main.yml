@@ -44,11 +44,6 @@ minix_mcp_allowed_groups: mcp-minix,Administrators
 minix_mcp_env:
   # Gateway federation (wcmc-mcp docs/specs/2026-12-15-federation-contract.md): empty = off.
   MINIX_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
-  # Part B Auth0 direct on minix.auth.mcp.metabolomics.us (contract §4); Muse registers clients
-  # dynamically, so admission is the Auth0 API client grant + the group rule, not an azp list.
-  MINIX_MCP_AUTH0_ISSUER: "{{ mcp_auth0_issuer }}"
-  MINIX_MCP_AUTH0_AUDIENCE: "https://minix.auth.mcp.metabolomics.us/mcp"
-  MINIX_MCP_AUTH0_ALLOW_DYNAMIC_CLIENTS: "true"
   MINIX_DB_HOST: "{{ minix_db_host }}"
   MINIX_DB_PORT: "{{ minix_db_port }}"
   MINIX_DB_NAME: "{{ minix_db_name }}"

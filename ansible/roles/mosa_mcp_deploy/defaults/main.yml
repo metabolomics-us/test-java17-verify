@@ -5,7 +5,7 @@
 # GitHub and runs the repo's deploy/whiteale/deploy.sh. Unlike slurm-mcp the release is NOT in
 # /opt: it lives on the shared filesystem (<mosa_mcp_root>/releases/<commit>/venv, `current` ->
 # release) because the Slurm jobs run the same Python environment on the compute nodes.
-# nginx's vhosts are roles/nginx/files/conf.d/mosa-mcp.conf and mosa-auth-mcp.conf.
+# nginx's vhosts are roles/nginx/files/conf.d/mosa-mcp.conf.
 # Runbook: docs/runbooks/mcp-mosa.md
 mosa_mcp_deploy_user: mosa-mcp-deploy
 mosa_mcp_deploy_repo: git@github.com:metabolomics-us/mosa-mcp.git
@@ -33,7 +33,6 @@ mosa_mcp_python: /usr/bin/python3.11
 # Loopback port; nginx's mosa-mcp.conf must match (8090 is taken on the head).
 mosa_mcp_port: 8095
 mosa_mcp_hostname: mosa.mcp.metabolomics.us
-mosa_mcp_auth_hostname: mosa.auth.mcp.metabolomics.us
 mosa_mcp_etc_dir: /etc/mosa-mcp
 mosa_mcp_allowed_groups: mcp-mosa,mcp-mosa-write,mcp-mosa-execute,Administrators
 
@@ -93,7 +92,7 @@ mosa_mcp_clusters:
 # AWS key is a file named by path.
 mosa_mcp_env:
   MOSA_MCP_PUBLIC_BASE_URL: "https://{{ mosa_mcp_hostname }}"
-  MOSA_MCP_ALLOWED_HOSTS: "{{ mosa_mcp_hostname }},{{ mosa_mcp_auth_hostname }},localhost:*,127.0.0.1:*"
+  MOSA_MCP_ALLOWED_HOSTS: "{{ mosa_mcp_hostname }},localhost:*,127.0.0.1:*"
   # Same Cognito pool and agent client-id allowlist as slurm/minix/masswiki/studyinterface.
   MOSA_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
   MOSA_MCP_OIDC_JWKS_URI: "{{ mcp_cognito_issuer }}/.well-known/jwks.json"
@@ -104,11 +103,6 @@ mosa_mcp_env:
   MOSA_MCP_ADMIN_GROUPS: Administrators
   # Gateway federation (wcmc-mcp docs/specs/2026-12-15-federation-contract.md): empty = off.
   MOSA_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
-  # Auth0 direct on mosa.auth.mcp.metabolomics.us (contract section 4); clients register
-  # dynamically, so admission is the Auth0 API client grant + the group rule, as for slurm.
-  MOSA_MCP_AUTH0_ISSUER: "{{ mcp_auth0_issuer }}"
-  MOSA_MCP_AUTH0_AUDIENCE: "https://{{ mosa_mcp_auth_hostname }}/mcp"
-  MOSA_MCP_AUTH0_ALLOW_DYNAMIC_CLIENTS: "true"
   MOSA_MCP_DATA_DIR: "{{ mosa_mcp_data_dir }}"
   MOSA_MCP_CLUSTERS_DIR: "{{ mosa_mcp_etc_dir }}/clusters"
   MOSA_MCP_LIBRARY_DIR: "{{ mosa_mcp_library_dir }}"

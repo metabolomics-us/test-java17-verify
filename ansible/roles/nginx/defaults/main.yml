@@ -29,7 +29,17 @@ nginx_conf_d_purge: true
 # stale checkout is an ordinary thing to do; taking down ten sites should not be
 # the consequence. So roles/nginx/files/conf-d-purge-plan.py reports those files
 # and the role refuses, listing them, until someone names them here one by one.
-nginx_conf_d_purge_allow: []
+# Part B (per-server Auth0 hosts) was cancelled 2026-12-16: these vhosts are no longer shipped and
+# are deliberately removed from the host on the next converge.
+nginx_conf_d_purge_allow:
+  - slurm-auth-mcp.conf
+  - mosa-auth-mcp.conf
+  - studyinterface-auth-mcp.conf
+  - minix-auth-mcp.conf
+  - gcbinbase-auth-mcp.conf
+  - masswiki-auth-mcp.conf
+  - inferweave-auth-mcp.conf
+  - peakaboo-auth-mcp.conf
 
 # Bearer token hive's Prometheus presents on /hive-remote-write (grafana vhost).
 # The same value goes in $L/monitoring/secrets/remote-write-token on hive.
@@ -55,15 +65,6 @@ nginx_prereq_certs:
   # roles/ci_cache: the lab Maven repos (HTTP-01, certbot_webroot_certs). Same
   # literal as ci_cache_maven_public_name (scripts/test-ci-cache.sh checks).
   - maven.metabolomics.us
-  # Part B Auth0-direct vhosts (*-auth-mcp.conf), HTTP-01 lineages in certbot_webroot_certs.
-  - slurm.auth.mcp.metabolomics.us
-  - mosa.auth.mcp.metabolomics.us
-  - studyinterface.auth.mcp.metabolomics.us
-  - minix.auth.mcp.metabolomics.us
-  - gcbinbase.auth.mcp.metabolomics.us
-  - masswiki.auth.mcp.metabolomics.us
-  - inferweave.auth.mcp.metabolomics.us
-  - peakaboo.auth.mcp.metabolomics.us
 
 # conf.d files this role RENDERS from templates/ (not shipped from files/conf.d).
 # Listed so the purge planner treats them as managed.

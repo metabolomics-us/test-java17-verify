@@ -27,12 +27,12 @@ def bundle(number=3, extra=None):
 
 
 # The exact non-doc file list `npm run build` produces in metabolomics-us/wcmc-mcp
-# main since #53 (admin job-schedule page). Publication of that build was
+# main since #55 (connect page + connect.json). Publication of that build was
 # rejected on 2026-12-16 because two of these were not allowed.
 PORTAL_BUILD_FILES = (
     "404.html", "access-admin.js", "access-catalog.json", "actions.js",
     "admin/index.html", "admin/job-schedule/index.html", "changelog.html",
-    "connect.html", "favicon.svg", "federation-catalog.json", "index.html",
+    "connect.html", "connect.json", "favicon.svg", "federation-catalog.json", "index.html",
     "job-schedule.js", "navigation.js", "setup.html", "status.html", "status.js",
     "style.css",
 )

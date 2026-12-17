@@ -47,11 +47,6 @@ slurm_mcp_aws_secret_access_key: "{{ vault_slurm_mcp_aws_secret_access_key | def
 slurm_mcp_env:
   # Gateway federation (wcmc-mcp docs/specs/2026-12-15-federation-contract.md): empty = off.
   SLURM_MCP_FEDERATION_JWKS_URL: "{{ mcp_federation_jwks_url }}"
-  # Part B Auth0 direct on slurm.auth.mcp.metabolomics.us (contract §4); Muse registers clients
-  # dynamically, so admission is the Auth0 API client grant + the group rule, not an azp list.
-  SLURM_MCP_AUTH0_ISSUER: "{{ mcp_auth0_issuer }}"
-  SLURM_MCP_AUTH0_AUDIENCE: "https://slurm.auth.mcp.metabolomics.us/mcp"
-  SLURM_MCP_AUTH0_ALLOW_DYNAMIC_CLIENTS: "true"
   SLURM_MCP_OIDC_ISSUER: "{{ mcp_cognito_issuer }}"
   # Same Cognito pool and agent client-id allowlist as minix/masswiki/studyinterface.
   SLURM_MCP_OIDC_CLIENT_IDS: "{{ mcp_cognito_client_ids }}"

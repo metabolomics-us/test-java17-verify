@@ -18,7 +18,7 @@ REQUIRED = frozenset(
         "404.html", "changelog.html",
         "connect.html", "setup.html", "status.html", "style.css", "favicon.svg",
         "access-admin.js", "actions.js", "job-schedule.js", "navigation.js", "status.js",
-        "access-catalog.json", "federation-catalog.json",
+        "access-catalog.json", "federation-catalog.json", "connect.json",
     }
 )
 DOC_PAGE = re.compile(r"docs/[a-z0-9-]+/index\.html")
