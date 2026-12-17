@@ -18,15 +18,15 @@ The portal probes `https://specdenoise.mcp.metabolomics.us/healthz` (`mcp_portal
 
 `/opt/specdenoise-service/app` and `venv` are symlinks into a `.candidate-<sha12>.<rand>` directory (a git
 checkout of `metabolomics-us/specdenoise` plus a Python 3.11 venv from the repo's `requirements.txt`). Since
-2026-12-17 a push to the repo's default branch deploys it the airtable/meta way. **The repo has no `main`; its
-default branch is `work-session`**, which is what the host and the pipeline follow (`specdenoise_deploy_branch`).
+2026-12-17 a push to the repo's default branch deploys it the airtable/meta way. The default branch is `main`
+(created 2026-12-17 from `work-session`'s tip), which is what the host and the pipeline follow (`specdenoise_deploy_branch`).
 
 1. Woodpecker `.woodpecker/deploy.yaml` (after the `ci` workflow succeeded; `egress: whiteale`) runs
    `ops/ci/woodpecker-deploy.sh`: `ssh specdenoise-deploy@whiteale.fiehnlab.ucdavis.edu deploy <sha>` with the repo
    secret `specdenoise_deploy_ssh_key` (push only; public half `specdenoise_deploy_ci_pubkey`). The account's
    `authorized_keys` holds that key alone, `restrict,from=...,command="/usr/local/bin/specdenoise-deploy-request"`.
 2. `specdenoise-deploy` (sudoers: that one command) runs `specdenoise-deploy-run` in a transient unit, log in
-   `/var/log/specdenoise-deploy/`. It fetches `origin/work-session` with the head's read-only GitHub deploy key
+   `/var/log/specdenoise-deploy/`. It fetches `origin/main` with the head's read-only GitHub deploy key
    (`/var/lib/specdenoise-deploy/github_ed25519`, pinned `github_known_hosts`) and refuses a sha that is not the tip
    (an older ancestor is "superseded", exit 0; anything else exits 65). Same sha as live: verify only.
 3. It builds the candidate as the `specdenoise` account (nothing from the repo runs as root), starts the candidate's

@@ -26,8 +26,9 @@ specdenoise_candidate_mcp_port: 18311
 
 specdenoise_deploy_user: specdenoise-deploy
 specdenoise_deploy_repo: git@github.com:metabolomics-us/specdenoise.git
-# The repo has no `main`: its default branch (and the one CI deploys) is work-session.
-specdenoise_deploy_branch: work-session
+# The branch CI deploys and the host's ancestry check follows: the repo's default branch
+# (main since 2026-12-17; it was work-session before).
+specdenoise_deploy_branch: main
 specdenoise_deploy_dir: /var/lib/specdenoise-deploy
 specdenoise_deploy_home: /var/lib/specdenoise-deploy-home
 specdenoise_deploy_log_dir: /var/log/specdenoise-deploy
