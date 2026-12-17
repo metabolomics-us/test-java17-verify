@@ -290,6 +290,52 @@ for p in "requests/batch/${UU}0/decision" "requests/batch/${UU%?}/decision" "req
   expect "POST $p" "$(code --path-as-is -X POST -H "$S" "${G[@]}" -d '{}' "$B/admin/api/$p")" 404
 done
 
+echo "admin API: account-requests"
+expect "GET account-requests reaches the API" "$(curl -s -H "$S" $B/admin/api/account-requests | field path)" /settings/mcp-access/account-requests
+expect "GET account-requests?status=all keeps the query" "$(curl -s -H "$S" "$B/admin/api/account-requests?status=all" | field path)" "/settings/mcp-access/account-requests?status=all"
+expect "GET account-requests?status=decided keeps the query" "$(curl -s -H "$S" "$B/admin/api/account-requests?status=decided" | field path)" "/settings/mcp-access/account-requests?status=decided"
+expect "GET account-requests needs no Origin or CSRF header" "$(code -H "$S" $B/admin/api/account-requests)" 200
+expect "GET account-requests signed out" "$(code $B/admin/api/account-requests)" 401
+r="$(curl -s -X POST -H "$S" "${G[@]}" -H 'Content-Type: application/json' -H 'Idempotency-Key: k-7' -d '{"note":"x"}' $B/admin/api/account-requests)"
+expect "POST account-requests reaches the API" "$(echo "$r" | field path)" /settings/mcp-access/account-requests
+expect "  method preserved" "$(echo "$r" | field method)" POST
+expect "  body preserved" "$(echo "$r" | field body)" '{"note":"x"}'
+expect "  Idempotency-Key forwarded" "$(echo "$r" | field idempotency)" k-7
+expect "POST account-requests, no headers" "$(post $B/admin/api/account-requests)" 403
+expect "POST account-requests, Origin only" "$(post -H "Origin: $O" $B/admin/api/account-requests)" 403
+expect "POST account-requests, CSRF only" "$(post -H "X-MCP-CSRF: 1" $B/admin/api/account-requests)" 403
+expect "POST account-requests, wrong Origin" "$(post -H "Origin: https://evil.example" -H "X-MCP-CSRF: 1" $B/admin/api/account-requests)" 403
+expect "POST account-requests, Origin with a smuggled suffix" "$(post -H "Origin: $O|1" -H "X-MCP-CSRF: 1" $B/admin/api/account-requests)" 403
+expect "POST account-requests, CSRF value 0" "$(post -H "Origin: $O" -H "X-MCP-CSRF: 0" $B/admin/api/account-requests)" 403
+expect "POST account-requests, signed out with both headers" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "${G[@]}" $B/admin/api/account-requests)" 401
+for m in PUT DELETE PATCH; do
+  expect "$m account-requests" "$(code -X $m -H "$S" "${G[@]}" $B/admin/api/account-requests)" 405
+done
+expect "HEAD account-requests" "$(code -I -H "$S" $B/admin/api/account-requests)" 405
+expect "POST account-requests over 8k" "$(code -X POST -H "$S" "${G[@]}" -d "$big" $B/admin/api/account-requests)" 413
+expect "POST account-requests/ " "$(code --path-as-is -X POST -H "$S" "${G[@]}" -d '{}' "$B/admin/api/account-requests/")" 404
+
+AD="/admin/api/account-requests/12/decision"
+r="$(curl -s -X POST -H "$S" "${G[@]}" -d '{}' "$B$AD")"
+expect "POST account-requests decision reaches the API" "$(echo "$r" | field path)" /settings/mcp-access/account-requests/12/decision
+expect "account-requests decision, no headers" "$(post "$B$AD")" 403
+expect "account-requests decision, Origin only" "$(post -H "Origin: $O" "$B$AD")" 403
+expect "account-requests decision, CSRF only" "$(post -H "X-MCP-CSRF: 1" "$B$AD")" 403
+expect "account-requests decision, wrong Origin" "$(post -H "Origin: https://evil.example" -H "X-MCP-CSRF: 1" "$B$AD")" 403
+expect "account-requests decision, signed out with both headers" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "${G[@]}" "$B$AD")" 401
+for m in GET PUT DELETE PATCH; do
+  expect "$m account-requests decision" "$(code -X $m -H "$S" "${G[@]}" "$B$AD")" 405
+done
+expect "HEAD account-requests decision" "$(code -I -H "$S" "$B$AD")" 405
+expect "account-requests decision over 8k" "$(code -X POST -H "$S" "${G[@]}" -d "$big" "$B$AD")" 413
+expect "account-requests decision, 18-digit id" "$(code -X POST -H "$S" "${G[@]}" -d '{}' "$B/admin/api/account-requests/123456789012345678/decision")" 200
+for p in account-requests/1234567890123456789/decision account-requests/abc/decision account-requests//decision \
+         account-requests/12/decision/x account-requests/12 account-requests/12/ account-requests/12%0a/decision \
+         "account-requests/12/decision%0a" "account-requests/12%2f..%2fx/decision" "account-requests/12/../../x/decision" \
+         account-requests/-1/decision account-requests/1.5/decision; do
+  expect "POST $p" "$(code --path-as-is -X POST -H "$S" "${G[@]}" -d '{}' "$B/admin/api/$p")" 404
+done
+
 echo "admin API: removed job-schedule routes are 404"
 for p in /admin/api/job-schedule /admin/api/job-schedule/preview; do
   expect "GET $p" "$(code -H "$S" "$B$p")" 404
@@ -354,7 +400,7 @@ if "$NGINX" -p "$tmp" -c "$tmp/off.conf" -e "$tmp/logs/off.log"; then
   expect "access-catalog.json, token unset, no credentials (login-gated)" "$(curl -s "http://127.0.0.1:$OFF/access-catalog.json" | field path)" /oauth2/sign_in
   expect "access-catalog.json, token unset, any bearer (login-gated)" "$(curl -s -H "$AUTHZ" "http://127.0.0.1:$OFF/access-catalog.json" | field path)" /oauth2/sign_in
   expect "access-catalog.json, token unset, with a session" "$(code -H "$S" "http://127.0.0.1:$OFF/access-catalog.json")" 200
-  for p in /admin/api/sets /admin/api/sets/x /admin/api/assignments /admin/api/users/42/access "/admin/api/requests/batch/$UU/decision"; do
+  for p in /admin/api/sets /admin/api/sets/x /admin/api/assignments /admin/api/account-requests /admin/api/account-requests/12/decision /admin/api/users/42/access "/admin/api/requests/batch/$UU/decision"; do
     expect "POST $p with the proxy disabled" "$(post -H "Origin: $O" -H "X-MCP-CSRF: 1" "http://127.0.0.1:$OFF$p")" 404
   done
   expect "POST requests with the proxy disabled" "$(post -H "Origin: $O" -H "X-MCP-CSRF: 1" "http://127.0.0.1:$OFF/admin/api/requests")" 404

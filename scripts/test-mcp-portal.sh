@@ -264,12 +264,14 @@ check("= /admin/api/email-access" not in off_paths and "return 404" in off.get("
 U = r'"^/admin/api/users/[0-9]{1,18}/access\z"'
 S1 = r'"^/admin/api/sets/[a-z0-9][a-z0-9_-]{0,62}\z"'
 BD = r'"^/admin/api/requests/batch/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/decision\z"'
+AD = r'"^/admin/api/account-requests/[0-9]{1,18}/decision\z"'
 newroutes = {
     "~ " + U: (U, "GET", None, None, False),
     "= /admin/api/sets": ("= sets", "GET", None, None, False),
     "~ " + S1: ("sets/<name>", None, "16k", None, True),
     "= /admin/api/assignments": ("assignments", "POST", "16k", "35s", True),
     "~ " + BD: ("requests/batch/<uuid>/decision", "POST", "8k", "35s", True),
+    "~ " + AD: ("account-requests/<id>/decision", "POST", "8k", "35s", True),
 }
 for key, (name, method, limit, timeout, mutating) in newroutes.items():
     b = on.get(key, "")
@@ -286,7 +288,15 @@ check('$request_method !~ "^(PUT|DELETE)$") { return 405; }' in sb, "sets/<name>
 check(r'$mcp_portal_gate !~ "^(PUT|DELETE)\|https://mcp\.metabolomics\.us\|1$") { return 403; }' in sb, "sets/<name> gate is anchored on method, Origin and CSRF")
 ab = on.get("= /admin/api/assignments", "") + on.get("~ " + BD, "")
 check(all('$http_origin != "https://mcp.metabolomics.us") { return 403; }' in x for x in (on["= /admin/api/assignments"], on["~ " + BD])), "assignments and batch decision require the portal Origin")
-for k in ("~ " + U, "= /admin/api/sets", "~ " + S1, "= /admin/api/assignments", "~ " + BD):
+ar = on.get("= /admin/api/account-requests", "")
+check(bool(ar), "account-requests location exists (exact match)")
+check("auth_request /oauth2/auth;" in ar and "rewrite ^/admin/api/(.*)$ /settings/mcp-access/$1 break;" in ar, "account-requests is gated by oauth2-proxy and maps one-to-one")
+check("proxy_pass_request_headers off;" in ar and "proxy_hide_header Set-Cookie;" in ar, "account-requests does not forward browser headers or return cookies")
+check('$request_method !~ "^(GET|POST)$") { return 405; }' in ar, "account-requests is GET and POST only")
+check(r'$mcp_portal_gate !~ "^(GET\|.*|POST\|https://mcp\.metabolomics\.us\|1)$") { return 403; }' in ar, "account-requests gate is the same folded gate as requests")
+check("client_max_body_size 8k;" in ar and "proxy_read_timeout" not in ar, "account-requests body limit 8k, no read timeout")
+check(on["= /admin/api/account-requests"].count("if (") == 2, "account-requests uses only the two returning ifs")
+for k in ("~ " + U, "= /admin/api/sets", "~ " + S1, "= /admin/api/assignments", "~ " + BD, "= /admin/api/account-requests", "~ " + AD):
     check(k not in off, f"host unset: {k} is not proxied")
 body_ifs = [m for b in on.values() for m in re.findall(r"if \([^)]*\) \{([^}]*)\}", b) if not m.strip().startswith("return")]
 check(not body_ifs, "every `if` in the include only returns")

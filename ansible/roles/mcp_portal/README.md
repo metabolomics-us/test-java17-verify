@@ -112,6 +112,9 @@ other path under `/admin/api/` is 404):
 | `sets/<name>` (`[a-z0-9][a-z0-9_-]{0,62}`) | PUT, DELETE | portal Origin, `X-MCP-CSRF: 1`, body at most 16k; DELETE carries `?expected_version=N` |
 | `assignments` | POST | portal Origin, `X-MCP-CSRF: 1`, body at most 16k, read timeout 35s |
 | `requests/batch/<lowercase uuid>/decision` | POST | portal Origin, `X-MCP-CSRF: 1`, body at most 8k, read timeout 35s |
+| `account-requests` (`?status=pending\|decided\|all`) | GET | none beyond the session (the API enforces administrator) |
+| `account-requests` | POST | portal Origin, `X-MCP-CSRF: 1`, body at most 8k (same folded gate as `requests`) |
+| `account-requests/<1-18 digits>/decision` | POST | portal Origin, `X-MCP-CSRF: 1`, body at most 8k, read timeout 35s |
 
 `requests` takes both GET and POST, and nginx cannot attach conditions to one method of
 one location without `if`, so the template folds method, Origin and CSRF header into one
@@ -120,8 +123,8 @@ string and tests it once (`GET|...` passes; otherwise it must be exactly
 design is `go-modules` `docs/specs/2026-12-16-mcp-access-self-service-design.md`.
 `sets/<name>` uses the same folded gate for its two methods (`PUT` or `DELETE`). The
 id, name and uuid patterns end in `\z` (not `$`, which PCRE also lets match before a
-trailing newline). `assignments` and the batch decision can take up to 29 s upstream;
-the nginx role sets no read timeout for this server (nginx default 60 s), so these two
+trailing newline). `assignments`, the batch decision and the account-request decision can take up to 29 s upstream;
+the nginx role sets no read timeout for this server (nginx default 60 s), so these
 locations state `proxy_read_timeout 35s` themselves.
 
 `GET /access-catalog.json` (servers, groups, owner emails, bundles) is NOT public. Without

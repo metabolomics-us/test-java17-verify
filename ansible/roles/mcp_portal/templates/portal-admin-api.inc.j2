@@ -117,6 +117,27 @@ location ~ "^/admin/api/requests/batch/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
     proxy_read_timeout 35s;
 {{ upstream() }}
 }
+# Account setup requests (go-settings /settings/mcp-access/account-requests[/<id>/decision]).
+# A signed-in user without a lab account files a request (POST); administrators list
+# (GET, query string status=pending|decided|all passes through) and decide. Same folded
+# method|Origin|CSRF gate as `requests` above (GET open, POST exactly
+# "POST|https://mcp.metabolomics.us|1"). An approval can run group assignments, and the
+# backend function has a 29 s timeout, so the decision route states a 35 s read timeout.
+location = /admin/api/account-requests {
+    if ($request_method !~ "^(GET|POST)$") { return 405; }
+    set $mcp_portal_gate "$request_method|$http_origin|$http_x_mcp_csrf";
+    if ($mcp_portal_gate !~ "^(GET\|.*|POST\|https://mcp\.metabolomics\.us\|1)$") { return 403; }
+    client_max_body_size 8k;
+{{ upstream() }}
+}
+location ~ "^/admin/api/account-requests/[0-9]{1,18}/decision\z" {
+    if ($request_method != POST) { return 405; }
+    if ($http_origin != "https://mcp.metabolomics.us") { return 403; }
+    if ($http_x_mcp_csrf != "1") { return 403; }
+    client_max_body_size 8k;
+    proxy_read_timeout 35s;
+{{ upstream() }}
+}
 {% endif %}
 location /admin/api/ {
     return 404;
