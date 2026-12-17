@@ -25,7 +25,10 @@ The container runs as uid/gid 10001 with a read-only root filesystem, `cap_drop:
 ALL`, `no-new-privileges`, a tmpfs `/tmp`, and `gateway_url:
 https://llm.metabolomics.us`, default model `qwen4-35b_a3b-modality-text-quant-q4_k_m`
 (`insight_default_model`; must be a real gateway id, never an alias such as `qwen4`,
-which the service refuses).
+which the service refuses). With `insight_default_model_family: qwen4-35b_a3b` the
+effective default is chosen per caller: the highest-quant qwen4 that currently passes
+its probe (q8_0, then q6_k, then q4_k_m); `insight_default_model` is only the fallback.
+`GET /v1/models` shows the effective `default_model`.
 
 CORS: `insight_cors_allowed_origins` (default `["*"]`) renders `cors_allowed_origins`.
 The app answers preflights itself (nginx passes `OPTIONS` through untouched) and never

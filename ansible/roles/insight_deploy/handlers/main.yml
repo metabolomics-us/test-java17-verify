@@ -1,11 +1,15 @@
 ---
 # Only when a release was already rolled out (.env names its tag). Before the
 # first `insight-deploy` there is nothing to recreate.
+# --force-recreate: config.yaml is a single-file bind mount and the template
+# module replaces it with a new inode, so a plain `up -d` (compose sees no
+# change in the service definition) left the container on the OLD file
+# (2026-12-17: the qwen4/CORS converge reported "changed" but did nothing).
 - name: Recreate insight container
   ansible.builtin.shell: |
     set -e
     test -f {{ insight_dir }}/.env || exit 0
-    cd {{ insight_dir }} && docker compose up -d --wait --wait-timeout 120
+    cd {{ insight_dir }} && docker compose up -d --force-recreate --wait --wait-timeout 120
   args:
     executable: /bin/bash
   changed_when: true

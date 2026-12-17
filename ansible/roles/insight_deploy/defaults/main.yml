@@ -35,6 +35,13 @@ insight_gateway_url: https://llm.metabolomics.us
 # permits aliases such as `qwen4`. 2026-12-17: qwen4 replaces qwen3.8-flash_next,
 # which the gateway no longer lists (the old default was unusable).
 insight_default_model: qwen4-35b_a3b-modality-text-quant-q4_k_m
+# Owner 2026-12-17: always use the highest quant available. With a family set,
+# the service picks, per caller, the permitted (probed OK) model of
+# "<family>-modality-..." with the highest precision (q8_0 > q6_k > q4_k_m,
+# text over vision on a tie); insight_default_model is the fallback when none
+# of the family is up. Empty disables it. Needs an app release with
+# default_model_family support (older ones ignore the key).
+insight_default_model_family: qwen4-35b_a3b
 
 # Browser origins allowed to call the API from a page on another origin
 # (cors_allowed_origins; "scheme://host[:port]" or "*"). The API takes Bearer

@@ -53,6 +53,12 @@ grep -q -- '- insight.conf' "$A/roles/nginx/defaults/main.yml" \
 
 if grep -rniE 'vault_insight|gateway\.key|key_file' "$A/roles/insight_deploy" >/dev/null; then
   bad "insight_deploy still references a service key"; else ok "insight_deploy holds no secret"; fi
+# config.yaml is a single-file bind mount: without --force-recreate a config
+# change leaves the running container on the old file (2026-12-17).
+grep -qE 'docker compose up .*--force-recreate' "$A/roles/insight_deploy/handlers/main.yml" \
+  && ok "config change force-recreates the container" || bad "insight handler lacks --force-recreate"
+grep -q '^default_model_family: ' "$A/roles/insight_deploy/templates/config.yaml.j2" \
+  && ok "config renders default_model_family (best-quant default)" || bad "config.yaml.j2 lacks default_model_family"
 
 if [ "${NGINX_T_DOCKER:-0}" = 1 ] && command -v docker >/dev/null; then
   c="$tmp/c"; mkdir -p "$c/conf.d" "$c/live/insight.metabolomics.us"
