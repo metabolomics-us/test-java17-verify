@@ -1,0 +1,61 @@
+---
+# Every value that reaches the worker config, authorized_keys or a file name is
+# checked first. Evaluates variables only (no root, no host), so
+# scripts/test-review-workers.sh runs it for real with good and hostile values.
+- name: Review worker settings are well formed
+  ansible.builtin.assert:
+    that:
+      - review_workers_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+      # a dedicated account, never a person's: no sudo (untrusted PR content runs as it), and no pubkeys in
+      # cluster_users (the users role would rewrite authorized_keys over the gate key on every converge)
+      - >-
+        cluster_users | default([]) | selectattr('name', 'equalto', review_workers_user)
+        | selectattr('sudo', 'defined') | selectattr('sudo') | list | length == 0
+      - >-
+        cluster_users | default([]) | selectattr('name', 'equalto', review_workers_user)
+        | selectattr('pubkeys', 'defined') | map(attribute='pubkeys') | map('length') | select('gt', 0)
+        | list | length == 0
+      # every path that reaches the forced command, the cron line or config.json, each overridable on its own
+      - >-
+        [review_workers_home, review_workers_root, review_workers_state, review_workers_secrets_dir,
+        review_workers_scratch_dir] | reject('match', '^/[A-Za-z0-9._/-]+$') | list | length == 0
+      - >-
+        [review_workers_home, review_workers_root, review_workers_state, review_workers_secrets_dir,
+        review_workers_scratch_dir] | select('search', '\.\.') | list | length == 0
+      - review_workers_worker_ref is match('^[0-9a-f]{40}$')
+      - review_workers_worker_sha256 is match('^[0-9a-f]{64}$')
+      - review_workers_claude_version is match('^[0-9]+\.[0-9]+\.[0-9]+$')
+      - review_workers_claude_sha256 is match('^[0-9a-f]{64}$')
+      - review_workers_partition is match('^[A-Za-z0-9_-]+$')
+      - review_workers_max_jobs | string is match('^[0-9]+$') and review_workers_max_jobs | int >= 1
+      - review_workers_max_cpus | string is match('^[0-9]+$') and review_workers_max_cpus | int >= 1
+      - review_workers_max_mem_mib | string is match('^[0-9]+$') and review_workers_max_mem_mib | int >= 256
+      - review_workers_max_time_s | string is match('^[0-9]+$') and review_workers_max_time_s | int >= 60
+      - review_workers_keep_hours | string is match('^[0-9]+$') and review_workers_keep_hours | int >= 1
+      - review_workers_gc_minute | string is match('^[0-9]{1,2}$') and review_workers_gc_minute | int <= 59
+      # Python's `$` also matches before a final newline: no value reaching authorized_keys, cron or the config
+      # may carry one
+      - >-
+        ([review_workers_user, review_workers_home, review_workers_root, review_workers_state,
+        review_workers_secrets_dir, review_workers_scratch_dir, review_workers_partition, review_workers_from,
+        review_workers_coordinator_pubkey, review_workers_worker_ref, review_workers_worker_sha256,
+        review_workers_claude_version, review_workers_claude_sha256, review_workers_gc_minute]
+        + review_workers_allowed_secrets) | map('string') | select('search', '[\r\n]') | list | length == 0
+      - review_workers_nice | string is match('^[0-9]+$')
+      - review_workers_allowed_secrets is sequence and review_workers_allowed_secrets is not string
+      - >-
+        review_workers_allowed_secrets | reject('match', '^[A-Z][A-Z0-9_]{1,63}$') | list | length == 0
+      - review_workers_secrets is mapping
+      - >-
+        review_workers_secrets | dict2items | map(attribute='key')
+        | reject('in', review_workers_allowed_secrets) | list | length == 0
+      - review_workers_forbidden_hosts | length > 0
+      - review_workers_from is match('^([0-9A-Fa-f.:/]+(,[0-9A-Fa-f.:/]+)*)?$')
+      - >-
+        review_workers_coordinator_pubkey | length == 0 or review_workers_coordinator_pubkey is match(
+        '^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com) [A-Za-z0-9+/]+={0,2}( [ -~]*)?$')
+    fail_msg: >-
+      review_workers settings are invalid: review_workers_user must not be a sudo account or carry cluster_users pubkeys; the worker needs a pinned 40-hex
+      review_workers_worker_ref with its sha256, secret NAMEs ([A-Z][A-Z0-9_]*),
+      vault secrets only for allowed NAMEs (see roles/review_workers/defaults/main.yml)
+    quiet: true

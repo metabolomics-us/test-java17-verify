@@ -1,0 +1,87 @@
+---
+# review_workers: the whiteale side of the always-on PR reviewer's fan-out
+# (berlinguyinca/herdr-engineering, deploy/ci-review/always-on-review.py with
+# `executor.kind: slurm`). The coordinator (bender) pushes a PR head into a
+# mirror here and asks, over ONE forced-command SSH key, for a Slurm job that
+# runs the read-only reviewer (claude) on a compute node, partition `low`.
+# This role lays down: the pinned claude binary, the pinned review-worker.py,
+# its config, the reviewer secrets from the vault (0600), the forced-command
+# key and an hourly gc cron. README.md has the whole picture.
+#
+# OFF by default: with review_workers_enabled false the role changes nothing.
+review_workers_enabled: false
+
+# The dedicated service account the gate and every review job run as: NOT a
+# person's account and NOT one with sudo (untrusted PR content runs as it).
+# The role does not create it: it is a cluster_users entry in
+# group_vars/all/users.yml (name review-worker, uid 1101, no sudo, no pubkeys),
+# so `--tags users` gives it the same uid/gid on the head and, through the
+# Warewulf users overlay, on every compute node, and its home /home/<name> is on
+# BeeGFS (the same pattern as mosa-mcp). pubkeys stays empty there on purpose:
+# the users role rewrites a non-empty list over authorized_keys, and this role
+# owns that file (the coordinator's gate key, exclusively). validate.yml refuses
+# a user that is sudo or has pubkeys in cluster_users.
+# No Slurm association is needed: slurm.conf sets no AccountingStorageEnforce
+# and the partitions have no Allow* lists (see docs/runbooks/mcp-mosa.md, "no
+# Slurm accounting association"), so sbatch on `low` works for any uid the
+# nodes know.
+review_workers_user: review-worker
+
+# Where the head writes and the nodes read. On the head /home is a bind mount of
+# /mnt/beegfs/home when beegfs_storage_ready is true (roles/head/tasks/beegfs.yml,
+# set for the head play in site.yml), local disk otherwise; on the nodes /home is
+# that same BeeGFS tree. /mnt/beegfs/home/<user> is the same directory on the
+# head either way and on the nodes, so every path a node reads is under it.
+# (Measured 2026-12-16: with the bind NOT in place a job's output under
+# /home/<user> on a node was invisible under /home/<user> on the head.)
+review_workers_home: "/mnt/beegfs/home/{{ review_workers_user }}"
+review_workers_root: "{{ review_workers_home }}/.local/share/herdr-review"
+review_workers_state: "{{ review_workers_home }}/.local/state/herdr-review-worker"
+# = ~/.config/herdr-engineering/secrets as the compute nodes see it, the fleet's
+# fixed secret location (docs/operations/secrets.md in herdr-engineering).
+review_workers_secrets_dir: "{{ review_workers_home }}/.config/herdr-engineering/secrets"
+
+# claude, pinned by version AND sha256. URL layout and checksum from Anthropic's
+# installer (https://claude.ai/install.sh: $DOWNLOAD_BASE_URL/$version/$platform/claude,
+# checksum from $version/manifest.json .platforms["linux-x64"].checksum).
+# Bump both together, deliberately.
+review_workers_claude_version: "2.1.351"
+review_workers_claude_sha256: "cfd667c3c11e5d8678bc2230a69553bd3941332fb163b201dca7187584440850"
+review_workers_claude_url: "https://downloads.claude.ai/claude-code-releases/{{ review_workers_claude_version }}/linux-x64/claude"
+
+# review-worker.py, pinned by herdr-engineering commit AND sha256 (the repo is
+# public; raw.githubusercontent.com serves the file at that commit). Required
+# when enabled; the role refuses an empty or floating ref.
+review_workers_worker_ref: ""
+review_workers_worker_sha256: ""
+review_workers_worker_url: "https://raw.githubusercontent.com/berlinguyinca/herdr-engineering/{{ review_workers_worker_ref }}/deploy/ci-review/review-worker.py"
+
+# Slurm: the same partition CI uses (`low`, PriorityTier 1, so other users'
+# work goes first). The head is not in it; it is also listed in forbidden_hosts
+# so a job that lands there refuses to run.
+review_workers_partition: low
+review_workers_nice: 0
+review_workers_max_jobs: 8            # queued + running review jobs at once; more = "busy", retried later
+review_workers_max_cpus: 4
+review_workers_max_mem_mib: 8192
+review_workers_max_time_s: 7200
+review_workers_forbidden_hosts:
+  - "{{ inventory_hostname }}"
+review_workers_scratch_dir: /scratch
+review_workers_keep_hours: 24
+
+# Secret NAMEs a job may read (one per reviewer account of the coordinator's
+# `accounts:`). Anything else is refused at submit.
+review_workers_allowed_secrets: []
+# {NAME: value}: written 0600 into review_workers_secrets_dir. Vault only
+# (vault_review_workers_secrets); never committed in the clear. Names not listed
+# here are left alone, so a secret placed by hand survives a converge.
+review_workers_secrets: "{{ vault_review_workers_secrets | default({}) }}"
+
+# Public half of the coordinator's key (bender: ~/.ssh/herdr_review_gate.pub).
+# Empty = no key installed, the coordinator cannot connect yet.
+review_workers_coordinator_pubkey: ""
+# Optional from="" for that key (comma-separated addresses/CIDRs). Empty = any.
+review_workers_from: ""
+
+review_workers_gc_minute: 17

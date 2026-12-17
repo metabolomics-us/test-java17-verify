@@ -1,0 +1,23 @@
+{{ {
+  'jobs_dir': review_workers_state ~ '/jobs',
+  'mirrors_dir': review_workers_state ~ '/mirrors',
+  'scratch_dir': review_workers_scratch_dir,
+  'secrets_dir': review_workers_secrets_dir,
+  'allowed_secrets': review_workers_allowed_secrets,
+  'claude': review_workers_root ~ '/claude/' ~ review_workers_claude_version ~ '/claude',
+  'python': '/usr/bin/python3',
+  'git': '/usr/bin/git',
+  'sbatch': '/usr/bin/sbatch',
+  'squeue': '/usr/bin/squeue',
+  'sacct': '/usr/bin/sacct',
+  'scancel': '/usr/bin/scancel',
+  'partition': review_workers_partition,
+  'nice': review_workers_nice | int,
+  'job_name': 'herdr-review',
+  'max_cpus': review_workers_max_cpus | int,
+  'max_mem_mib': review_workers_max_mem_mib | int,
+  'max_time_s': review_workers_max_time_s | int,
+  'max_jobs': review_workers_max_jobs | int,
+  'forbidden_hosts': review_workers_forbidden_hosts,
+  'keep_hours': review_workers_keep_hours | int
+} | to_nice_json }}

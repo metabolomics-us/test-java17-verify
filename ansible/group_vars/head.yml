@@ -111,3 +111,15 @@ woodpecker_project_ci_max_agents_per_project: 3
 # the missing variable) instead of an undefined-variable error.
 ci_cache_reposilite_admin_token: "{{ vault_ci_cache_reposilite_admin_token | default('') }}"
 ci_cache_reposilite_deploy_token: "{{ vault_ci_cache_reposilite_deploy_token | default('') }}"
+
+# PR review workers (roles/review_workers, playbooks/review-workers.yml): the
+# always-on reviewer's Slurm fan-out. OFF until the owner enables it; steps in
+# herdr-engineering docs/operations/independent-ai-review.md ("Fan-out to
+# whiteale"). Needs the review-worker account on head and nodes first
+# (`site.yml --tags users`; roles/review_workers/README.md). To enable, set here:
+#   review_workers_enabled: true
+#   review_workers_worker_ref: <herdr-engineering commit with deploy/ci-review/review-worker.py>
+#   review_workers_worker_sha256: <sha256 of that file>
+#   review_workers_allowed_secrets: [REVIEW_CLAUDE_OAUTH_TOKEN_1]
+#   review_workers_coordinator_pubkey: "<bender ~/.ssh/herdr_review_gate.pub>"
+# and the token values in the vault as vault_review_workers_secrets: {NAME: value}.

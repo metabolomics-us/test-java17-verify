@@ -1,0 +1,141 @@
+---
+# The whiteale side of the PR reviewer fan-out. See README.md.
+- name: Review workers
+  when: review_workers_enabled | bool
+  block:
+    - name: Validate review_workers settings
+      ansible.builtin.import_tasks: validate.yml
+
+    # The account comes from cluster_users (site.yml 'Cluster users', --tags users):
+    # same uid/gid on the head and, via the Warewulf users overlay, on the nodes.
+    # This role never creates it, so a missing one is a stop, not a silent local uid.
+    - name: The service account exists (cluster_users, --tags users)
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ review_workers_user }}"
+        fail_key: false
+
+    - name: Stop when the service account is missing or has a system uid
+      ansible.builtin.assert:
+        that:
+          - getent_passwd[review_workers_user] is defined
+          - getent_passwd[review_workers_user][1] | int >= 1000
+        fail_msg: >-
+          {{ review_workers_user }} is not a cluster account with a uid >= 1000 on this host:
+          add it to cluster_users (group_vars/all/users.yml) and run `ansible-playbook site.yml --tags users`
+          (roles/review_workers/README.md).
+        quiet: true
+
+    - name: Directories (BeeGFS, the nodes' home), private to the account
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ review_workers_user }}"
+        group: "{{ review_workers_user }}"
+        mode: "0700"
+      loop:
+        - "{{ review_workers_home }}/.local"
+        - "{{ review_workers_home }}/.local/share"
+        - "{{ review_workers_home }}/.local/state"
+        - "{{ review_workers_home }}/.config"
+        - "{{ review_workers_root }}"
+        - "{{ review_workers_root }}/bin"
+        - "{{ review_workers_root }}/claude"
+        - "{{ review_workers_root }}/claude/{{ review_workers_claude_version }}"
+        - "{{ review_workers_state }}"
+        - "{{ review_workers_state }}/jobs"
+        - "{{ review_workers_state }}/mirrors"
+        - "{{ review_workers_home }}/.config/herdr-engineering"
+        - "{{ review_workers_secrets_dir }}"
+
+    - name: Claude Code, pinned by version and sha256
+      ansible.builtin.get_url:
+        url: "{{ review_workers_claude_url }}"
+        dest: "{{ review_workers_root }}/claude/{{ review_workers_claude_version }}/claude"
+        checksum: "sha256:{{ review_workers_claude_sha256 }}"
+        owner: "{{ review_workers_user }}"
+        group: "{{ review_workers_user }}"
+        mode: "0700"
+
+    - name: The review worker script, pinned by herdr-engineering commit and sha256
+      ansible.builtin.get_url:
+        url: "{{ review_workers_worker_url }}"
+        dest: "{{ review_workers_root }}/bin/review-worker.py"
+        checksum: "sha256:{{ review_workers_worker_sha256 }}"
+        owner: "{{ review_workers_user }}"
+        group: "{{ review_workers_user }}"
+        mode: "0700"
+
+    - name: Worker configuration
+      ansible.builtin.template:
+        src: config.json.j2
+        dest: "{{ review_workers_root }}/config.json"
+        owner: "{{ review_workers_user }}"
+        group: "{{ review_workers_user }}"
+        mode: "0600"
+
+    - name: Reviewer secrets from the vault (0600, by NAME)
+      ansible.builtin.copy:
+        content: "{{ item.value }}\n"
+        dest: "{{ review_workers_secrets_dir }}/{{ item.key }}"
+        owner: "{{ review_workers_user }}"
+        group: "{{ review_workers_user }}"
+        mode: "0600"
+      loop: "{{ review_workers_secrets | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      no_log: true
+
+    # Warewulf's /etc/profile.d/ssh_setup.sh runs on the first ssh session of an
+    # account (also for a forced command) and appends an UNRESTRICTED key to
+    # authorized_keys unless ~/.ssh/config exists. Same guard as denoise_deploy
+    # and mosa_mcp_deploy; it also removes a key already minted.
+    - name: Keep Warewulf's ssh_setup.sh from minting a key here
+      ansible.builtin.copy:
+        dest: "/home/{{ review_workers_user }}/.ssh/config"
+        content: |
+          # Managed by Ansible (review_workers role). Its existence is what stops
+          # /etc/profile.d/ssh_setup.sh adding an unrestricted key for this account.
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Remove a key ssh_setup.sh already minted
+      ansible.builtin.file:
+        path: "/home/{{ review_workers_user }}/.ssh/{{ item }}"
+        state: absent
+      loop: [cluster, cluster.pub]
+
+    # ansible.builtin.copy, like the users role, not ansible.posix.authorized_key:
+    # /home is BeeGFS, where the module's SELinux xattr handling fails. The file
+    # holds exactly the gate key (exclusive). The account's cluster_users entry
+    # has no pubkeys, so the users role never writes this file.
+    # Empty key = an EMPTY file, so a line ssh_setup.sh appended before the guard
+    # existed cannot stay behind as a way in that skips the forced command.
+    - name: The coordinator's key, the only key, restricted to the review gate
+      vars:
+        review_workers_key_line: >-
+          {{ lookup('ansible.builtin.template', 'key-options.j2') | trim }} {{ review_workers_coordinator_pubkey }}
+      ansible.builtin.copy:
+        content: "{{ (review_workers_key_line ~ '\n') if review_workers_coordinator_pubkey | length > 0 else '' }}"
+        dest: "/home/{{ review_workers_user }}/.ssh/authorized_keys"
+        owner: "{{ review_workers_user }}"
+        group: "{{ review_workers_user }}"
+        mode: "0600"
+
+    - name: Say the coordinator key is still missing
+      ansible.builtin.debug:
+        msg: >-
+          review_workers_coordinator_pubkey is empty: {{ review_workers_user }} has no authorized key and the
+          coordinator cannot reach the gate yet (roles/review_workers/README.md).
+      when: review_workers_coordinator_pubkey | length == 0
+
+    - name: Hourly gc of finished jobs, stale jobs and unused mirror refs
+      ansible.builtin.cron:
+        name: herdr-review-worker gc
+        user: "{{ review_workers_user }}"
+        minute: "{{ review_workers_gc_minute }}"
+        job: >-
+          /usr/bin/python3 {{ review_workers_root }}/bin/review-worker.py
+          --config {{ review_workers_root }}/config.json gc
+          >> {{ review_workers_state }}/gc.log 2>&1

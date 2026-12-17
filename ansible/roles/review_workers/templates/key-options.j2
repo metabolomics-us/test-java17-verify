@@ -1,0 +1,1 @@
+restrict,{% if review_workers_from | length > 0 %}from="{{ review_workers_from }}",{% endif %}command="/usr/bin/python3 {{ review_workers_root }}/bin/review-worker.py --config {{ review_workers_root }}/config.json gate"

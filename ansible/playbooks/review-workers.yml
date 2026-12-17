@@ -1,0 +1,10 @@
+---
+# The whiteale side of the always-on PR reviewer fan-out (roles/review_workers).
+# Inert until review_workers_enabled is true (group_vars/head.yml). Converge:
+#   ansible-playbook playbooks/review-workers.yml --check --diff
+#   ansible-playbook playbooks/review-workers.yml
+- name: PR review workers (forced-command gate, pinned claude and worker)
+  hosts: head
+  become: true
+  roles:
+    - review_workers
