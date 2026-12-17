@@ -14,15 +14,15 @@ import tempfile
 
 REQUIRED = frozenset(
     {
-        "index.html", "admin/index.html", "admin/job-schedule/index.html",
+        "index.html", "admin/index.html",
         "404.html", "changelog.html",
         "connect.html", "setup.html", "status.html", "style.css", "favicon.svg",
-        "access-admin.js", "actions.js", "job-schedule.js", "navigation.js", "status.js",
+        "access-admin.js", "actions.js", "navigation.js", "status.js",
         "access-catalog.json", "federation-catalog.json", "connect.json",
     }
 )
 DOC_PAGE = re.compile(r"docs/[a-z0-9-]+/index\.html")
-DIRECTORY = re.compile(r"(?:admin(?:/job-schedule)?|docs(?:/[a-z0-9-]+)?)")
+DIRECTORY = re.compile(r"(?:admin|docs(?:/[a-z0-9-]+)?)")
 HEADER = re.compile(rb"([0-9a-f]{40}) ([1-9][0-9]{0,11})\n")
 ARTIFACT_LIMIT = 16 * 1024 * 1024
 

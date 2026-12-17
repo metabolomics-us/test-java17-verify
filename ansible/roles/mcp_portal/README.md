@@ -82,10 +82,6 @@ portal deployment. The API stage must set `MCP_ACCESS_CLIENT_ID` to the
 OAuth client used by that portal and `MCP_ACCESS_GROUPS` to the approved
 catalog groups. Empty configuration leaves membership changes disabled.
 
-Job-schedule policy routes (same Origin and `X-MCP-CSRF` checks on POST, 8k body limit):
-`GET|POST /admin/api/job-schedule` and `POST /admin/api/job-schedule/preview`, forwarded
-to go-settings `/settings/mcp-access/job-schedule[/preview]`.
-
 The proxy forwards the access token from its internal oauth2-proxy subrequest.
 The POST routes require the portal Origin and the `X-MCP-CSRF` header.
 The API still checks the user's identity and administrator permissions

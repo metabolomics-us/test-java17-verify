@@ -162,28 +162,8 @@ def blocks(text):
 off = blocks(render(""))
 check(set(off) == {"/admin/api/"} and "return 404" in off["/admin/api/"], "host unset: every /admin/api/ path is a 404, nothing proxied")
 on = blocks(render("dev-api.metabolomics.us"))
-for name in ("= /admin/api/job-schedule", "= /admin/api/job-schedule/preview"):
-    b = on.get(name, "")
-    check(bool(b), f"{name} exists")
-    check("rewrite ^/admin/api/(.*)$ /settings/mcp-access/$1 break;" in b, f"{name} maps to /settings/mcp-access/job-schedule[/preview]")
-    check("auth_request /oauth2/auth;" in b, f"{name} is gated by oauth2-proxy")
-    check("client_max_body_size 8k;" in b, f"{name} has a small body limit")
-    check("https://mcp.metabolomics.us" in b and "$http_x_mcp_csrf" in b, f"{name} checks Origin and X-MCP-CSRF")
-pre = on["= /admin/api/job-schedule/preview"]
-check("$request_method != POST) { return 405; }" in pre, "preview is POST only")
-js = on["= /admin/api/job-schedule"]
-check("$request_method !~ ^(GET|POST)$) { return 405; }" in js, "job-schedule allows GET and POST only")
-# Truth table of the flag-string idiom (P = POST, O = bad Origin, C = bad CSRF).
-def denied(method, origin_ok, csrf_ok):
-    flag = "P" if method == "POST" else ""
-    if not origin_ok: flag += "O"
-    if not csrf_ok: flag += "C"
-    return re.search(r"^P.", flag) is not None
-check("set $mcp_js_deny \"P\"" in js and "${mcp_js_deny}O" in js and "${mcp_js_deny}C" in js and "~ ^P.) { return 403; }" in js,
-      "job-schedule POST guard uses the flag-string idiom")
-check(not denied("GET", False, False), "GET needs no Origin or CSRF header")
-check(not denied("POST", True, True), "POST with Origin and CSRF passes")
-check(denied("POST", False, True) and denied("POST", True, False) and denied("POST", False, False), "POST missing Origin or CSRF is refused")
+check(not any("job-schedule" in k for k in on), "no job-schedule admin route is proxied")
+check("/admin/api/job-schedule" not in render("dev-api.metabolomics.us"), "rendered include no longer mentions /admin/api/job-schedule")
 check("~ ^/admin/api/(groups|users)$" in on and "~ ^/admin/api/changes(/preview)?$" in on, "groups/users/changes routes unchanged")
 sys.exit(rc)
 PY
