@@ -399,14 +399,15 @@ mcp_cognito_groups:
 # KMS alias/mcp-federation, signer IAM user mcp-federation-signer).
 mcp_federation_jwks_url: https://mcp.metabolomics.us/.well-known/federation-jwks.json
 # "Access required" self-service page (https://mcp.metabolomics.us/access/). Empty = OFF everywhere: the
-# gcbinbase/minix/slurm/studyinterface env files and the LC-BinBase gateway's write.env then do not contain the
-# keys at all, so each server keeps saying "ask the lab administrator". Set it ONLY after the access
-# self-service team confirms /access/ is live (docs/runbooks/mcp-access-url.md), then converge the roles.
-mcp_access_url: ""
-# true: the four servers' access-required text also names the gateway tools my_access / request_access.
+# gcbinbase/minix/slurm/studyinterface/peakaboo env files and the LC-BinBase gateway's write.env then do
+# not contain the keys at all, so each server keeps saying "ask the lab administrator".
+# On since 2026-12-17: /access/ is live and enrols a verified lab address on the first visit (go-modules
+# #2762), owner go-ahead the same day. Runbook: docs/runbooks/mcp-access-url.md.
+mcp_access_url: https://mcp.metabolomics.us/access/
+# true: the servers' access-required text also names the gateway tools my_access / request_access.
 # Only effective with mcp_access_url set (the servers ignore it without the URL; the roles omit it too).
 # The LC-BinBase gateway has no such flag.
-mcp_access_gateway_tools: false
+mcp_access_gateway_tools: true
 
 mcp_dns_zone_id: Z2ANBWTR462YC8 # metabolomics.us.
 mcp_dns_target_ip: 128.120.143.172

@@ -7,11 +7,11 @@ them with two variables in `ansible/group_vars/all/main.yml`:
 
 | variable | default | effect |
 |---|---|---|
-| `mcp_access_url` | `""` (off) | the access page base. Non-empty renders the URL key into each service's env file |
-| `mcp_access_gateway_tools` | `false` | `true` also renders the tools key, which makes the text name the gateway tools `my_access` / `request_access`. Only effective with the URL (the roles render nothing without it) |
+| `mcp_access_url` | `""` = off (set to the live page since 2026-12-17) | the access page base. Non-empty renders the URL key into each service's env file |
+| `mcp_access_gateway_tools` | `false` = off (`true` since 2026-12-17) | `true` also renders the tools key, which makes the text name the gateway tools `my_access` / `request_access`. Only effective with the URL (the roles render nothing without it) |
 
-**Leave both unchanged until the access self-service team confirms `/access/` is live.** With the
-defaults the rendered files are byte-identical to before this change (no key at all, not an empty
+**Both are ON since 2026-12-17** (`/access/` is live and enrols a verified lab address on the first
+visit; owner go-ahead the same day). With the switch off (`""` / `false`) the rendered files are byte-identical to before this change (no key at all, not an empty
 one); `scripts/test-mcp-access-url.sh` asserts that.
 
 ## Where each key is rendered
@@ -73,13 +73,10 @@ Verify after a converge: `systemctl show -p ActiveEnterTimestamp <unit>` moved, 
 
 ## Not managed by this repo (visible drift)
 
-`meta-mcp` has no role in this repo; its settings exist and default off, and have to be set by hand where it runs.
-`peakaboo-mcp` is role-managed (`roles/peakaboo_mcp` renders `/etc/peakaboo-mcp/env` from `mcp_access_url` and
-`mcp_access_gateway_tools`), so set its keys there, never by hand:
-
-| server | settings (verified in meta-mcp README / peakaboo `docs/DEPLOYMENT.md` and `mcp_access.py`) |
-|---|---|
-| meta-mcp | `META_ACCESS_URL`, `META_ACCESS_GATEWAY_TOOLS` |
-| peakaboo-mcp | `PEAKABOO_MCP_ACCESS_URL`, `PEAKABOO_MCP_ACCESS_GATEWAY_TOOLS` |
+Nothing on whiteale: `meta-mcp` (`roles/meta_mcp_deploy`, keys `META_ACCESS_URL` / `META_ACCESS_GATEWAY_TOOLS`,
+no `_MCP_`) and `peakaboo-mcp` (`roles/peakaboo_mcp`, `PEAKABOO_MCP_ACCESS_*`) render the keys from the same
+two variables, so set them there, never by hand. The InferWeave gateway runs on futurama
+(`futurama-cluster` role `inferweave_gateway`); its `IW_MCP_ACCESS_URL` / `IW_MCP_ACCESS_GATEWAY_TOOLS`
+are not rendered by any role yet.
 
 Tests: `bash scripts/test-mcp-access-url.sh` (also run by `scripts/test-all.sh`).

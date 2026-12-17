@@ -3,8 +3,8 @@
 # test-mcp-access-url.sh -- offline render test for the "access required" settings of the MCP servers
 # (mcp_access_url / mcp_access_gateway_tools in group_vars/all/main.yml; docs/runbooks/mcp-access-url.md).
 # Renders the five role templates with the REAL group_vars defaults and asserts:
-#   * both variables default to OFF ("" / false) in group_vars;
-#   * with the defaults, every rendered file is byte-identical to the same template with the access block
+#   * group_vars holds "" (off) or the live access page, and a boolean flag;
+#   * with the switch off, every rendered file is byte-identical to the same template with the access block
 #     (the tail starting at `{% if mcp_access_url`) removed, i.e. the pre-feature template: switching the
 #     feature off changes nothing;
 #   * with mcp_access_url set the URL key appears (and the tools key only when the flag is true,
@@ -32,11 +32,18 @@ def check(ok, msg):
     print(("  ok: " if ok else "  FAIL: ") + msg)
     fail |= not ok
 
-check(gv.get("mcp_access_url") == "", "group_vars mcp_access_url defaults to empty (off)")
-check(gv.get("mcp_access_gateway_tools") is False, "group_vars mcp_access_gateway_tools defaults to false")
+# The switch is ON since 2026-12-17. group_vars may hold only the live page or "" (off), and a real
+# boolean; everything below renders with the switch forced OFF and then turned on per case, so the
+# off-state stays proven byte-identical to the pre-feature templates whatever group_vars says.
+check(gv.get("mcp_access_url") in ("", "https://mcp.metabolomics.us/access/"),
+      "group_vars mcp_access_url is empty (off) or the live access page")
+check(isinstance(gv.get("mcp_access_gateway_tools"), bool), "group_vars mcp_access_gateway_tools is a boolean")
+check("#" not in gv.get("mcp_access_url", ""), "group_vars mcp_access_url has no fragment (the servers add #server-<id>)")
+gv["mcp_access_url"] = ""
+gv["mcp_access_gateway_tools"] = False
 
 def env():
-    e = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
+    e = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True, keep_trailing_newline=True)  # as the template module
     # Ansible's `bool` filter (not part of plain jinja2).
     e.filters["bool"] = lambda v: v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "yes", "on")
     return e
@@ -56,18 +63,19 @@ roles = [
     ("slurm_mcp_deploy", "slurm-mcp.env.j2", "SLURM_MCP", "slurm_mcp_env"),
     ("studyinterface_deploy", "studyinterface-mcp.env.j2", "STUDYINTERFACE_MCP", "studyinterface_mcp_env"),
     ("peakaboo_mcp", "peakaboo-mcp.env.j2", "PEAKABOO_MCP", "peakaboo_mcp_env"),
+    ("meta_mcp_deploy", "meta-mcp.env.j2", "META", "meta_mcp_env"),  # keys are META_ACCESS_*, no _MCP_
 ]
 for role, tmpl, pre, envvar in roles:
     rel = f"ansible/roles/{role}/templates/{tmpl}"
     src = open(f"{root}/{rel}").read()
     def render(**over):
-        c = dict(gv); c.update({envvar: ctx_env, "ansible_managed": "managed"}); c.update(over)
+        c = dict(gv); c.update({envvar: ctx_env, "ansible_managed": "managed", "meta_mcp_revision": "", "vault_meta_inferweave_api_key": "k"}); c.update(over)
         return env().from_string(src).render(**c)
     off = render()
     check(f"{pre}_ACCESS" not in off, f"{role}: no access keys with the group_vars defaults")
     base = base_text(rel)
     if base is not None:
-        c = dict(gv); c.update({envvar: ctx_env, "ansible_managed": "managed"})
+        c = dict(gv); c.update({envvar: ctx_env, "ansible_managed": "managed", "meta_mcp_revision": "", "vault_meta_inferweave_api_key": "k"})
         check(off == env().from_string(base).render(**c), f"{role}: default render is byte-identical to the template without the access block")
     else:
         check(False, f"{role}: access block not found at the end of the template")
