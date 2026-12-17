@@ -261,6 +261,35 @@ for name, b, limit in (("email-access/changes", eac, "64k"), ("email-access/reso
     check(f"client_max_body_size {limit};" in b, f"{name} body limit is {limit}")
 off_paths = set(off)
 check("= /admin/api/email-access" not in off_paths and "return 404" in off.get("/admin/api/", ""), "host unset: email-access paths are 404 too")
+U = r'"^/admin/api/users/[0-9]{1,18}/access\z"'
+S1 = r'"^/admin/api/sets/[a-z0-9][a-z0-9_-]{0,62}\z"'
+BD = r'"^/admin/api/requests/batch/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/decision\z"'
+newroutes = {
+    "~ " + U: (U, "GET", None, None, False),
+    "= /admin/api/sets": ("= sets", "GET", None, None, False),
+    "~ " + S1: ("sets/<name>", None, "16k", None, True),
+    "= /admin/api/assignments": ("assignments", "POST", "16k", "35s", True),
+    "~ " + BD: ("requests/batch/<uuid>/decision", "POST", "8k", "35s", True),
+}
+for key, (name, method, limit, timeout, mutating) in newroutes.items():
+    b = on.get(key, "")
+    check(bool(b), f"{name} location exists")
+    check("auth_request /oauth2/auth;" in b and "rewrite ^/admin/api/(.*)$ /settings/mcp-access/$1 break;" in b, f"{name} is gated by oauth2-proxy and maps one-to-one")
+    check("proxy_pass_request_headers off;" in b and "proxy_hide_header Set-Cookie;" in b, f"{name} does not forward browser headers or return cookies")
+    if method:
+        check(f"$request_method != {method}) {{ return 405; }}" in b, f"{name} is {method} only")
+    check(("$http_x_mcp_csrf" in b) == mutating, f"{name} {'requires' if mutating else 'does not need'} the CSRF header")
+    check(f"client_max_body_size {limit};" in b if limit else "client_max_body_size" not in b, f"{name} body limit {limit or 'unset'}")
+    check(f"proxy_read_timeout {timeout};" in b if timeout else "proxy_read_timeout" not in b, f"{name} read timeout {timeout or 'unset'}")
+sb = on.get("~ " + S1, "")
+check('$request_method !~ "^(PUT|DELETE)$") { return 405; }' in sb, "sets/<name> is PUT and DELETE only")
+check(r'$mcp_portal_gate !~ "^(PUT|DELETE)\|https://mcp\.metabolomics\.us\|1$") { return 403; }' in sb, "sets/<name> gate is anchored on method, Origin and CSRF")
+ab = on.get("= /admin/api/assignments", "") + on.get("~ " + BD, "")
+check(all('$http_origin != "https://mcp.metabolomics.us") { return 403; }' in x for x in (on["= /admin/api/assignments"], on["~ " + BD])), "assignments and batch decision require the portal Origin")
+for k in ("~ " + U, "= /admin/api/sets", "~ " + S1, "= /admin/api/assignments", "~ " + BD):
+    check(k not in off, f"host unset: {k} is not proxied")
+body_ifs = [m for b in on.values() for m in re.findall(r"if \([^)]*\) \{([^}]*)\}", b) if not m.strip().startswith("return")]
+check(not body_ifs, "every `if` in the include only returns")
 check(on.get("/admin/api/", "").strip() == "return 404;", "everything else under /admin/api/ stays a 404")
 sys.exit(rc)
 PY

@@ -182,6 +182,114 @@ expect "GET decision" "$(code -H "$S" $B/admin/api/requests/12/decision)" 405
 expect "decision with a non-numeric id" "$(post -H "Origin: $O" -H "X-MCP-CSRF: 1" $B/admin/api/requests/abc/decision)" 404
 expect "decision with a traversal id" "$(post -H "Origin: $O" -H "X-MCP-CSRF: 1" "$B/admin/api/requests/12/../../x/decision")" 404
 
+echo "admin API: users/<id>/access, sets, assignments, batch decision"
+G=(-H "Origin: $O" -H "X-MCP-CSRF: 1")
+UU=0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d
+r="$(curl -s -H "$S" "$B/admin/api/users/42/access?x=1")"
+expect "GET users/42/access reaches the API" "$(echo "$r" | field path)" "/settings/mcp-access/users/42/access?x=1"
+expect "GET users/<18 digits>/access" "$(code -H "$S" $B/admin/api/users/123456789012345678/access)" 200
+expect "GET users/<19 digits>/access" "$(code -H "$S" $B/admin/api/users/1234567890123456789/access)" 404
+for p in users//access users/abc/access users/4a/access users/-1/access users/42/access/x users/42/acces users/42/access/ "users/42%0a/access"; do
+  expect "GET $p" "$(code --path-as-is -H "$S" "$B/admin/api/$p")" 404
+done
+# nginx normalizes dot segments and doubled slashes BEFORE location matching, so these
+# reach the upstream as the (valid) normalized path and nothing outside it.
+expect "GET users/42/../1/access is normalized, not passed through" "$(curl -s --path-as-is -H "$S" "$B/admin/api/users/42/../1/access" | field path)" /settings/mcp-access/users/1/access
+expect "GET users/42%2f..%2f1/access is normalized too" "$(curl -s --path-as-is -H "$S" "$B/admin/api/users/42%2f..%2f1/access" | field path)" /settings/mcp-access/users/1/access
+expect "GET users/42/../../me/../groups reaches only the groups route" "$(curl -s --path-as-is -H "$S" "$B/admin/api/users/42/../../me/../groups" | field path)" /settings/mcp-access/groups
+expect "POST users/42/access" "$(post "${G[@]}" $B/admin/api/users/42/access)" 405
+expect "PUT users/42/access" "$(code -X PUT -H "$S" "${G[@]}" $B/admin/api/users/42/access)" 405
+expect "GET users with the new query parameters" "$(curl -s -H "$S" "$B/admin/api/users?query=a%40b&group=g&cursor=c1&ids_only=1" | field path)" "/settings/mcp-access/users?query=a%40b&group=g&cursor=c1&ids_only=1"
+expect "GET users/42 (no access segment)" "$(code -H "$S" $B/admin/api/users/42)" 404
+
+expect "GET sets reaches the API" "$(curl -s -H "$S" $B/admin/api/sets | field path)" /settings/mcp-access/sets
+expect "GET sets needs no Origin or CSRF header" "$(code -H "$S" $B/admin/api/sets)" 200
+for m in POST PUT DELETE PATCH; do
+  expect "$m sets" "$(code -X $m -H "$S" "${G[@]}" $B/admin/api/sets)" 405
+done
+expect "HEAD sets" "$(code -I -H "$S" $B/admin/api/sets)" 405
+expect "GET sets/" "$(code -H "$S" $B/admin/api/sets/)" 404
+
+r="$(curl -s -X PUT -H "$S" "${G[@]}" -H 'Content-Type: application/json' -d '{"a":1}' $B/admin/api/sets/lab-a_1)"
+expect "PUT sets/<name> reaches the API" "$(echo "$r" | field path)" /settings/mcp-access/sets/lab-a_1
+expect "  method preserved" "$(echo "$r" | field method)" PUT
+expect "  body preserved" "$(echo "$r" | field body)" '{"a":1}'
+r="$(curl -s -X DELETE -H "$S" "${G[@]}" "$B/admin/api/sets/lab-a_1?expected_version=7")"
+expect "DELETE sets/<name> keeps expected_version" "$(echo "$r" | field path)" "/settings/mcp-access/sets/lab-a_1?expected_version=7"
+expect "  method preserved" "$(echo "$r" | field method)" DELETE
+for m in PUT DELETE; do
+  mut(){ curl -s -o /dev/null -w '%{http_code}' -X $m -H "$S" -H 'Content-Type: application/json' -d '{}' "$@"; }
+  expect "$m sets/x, no Origin, no CSRF" "$(mut $B/admin/api/sets/x)" 403
+  expect "$m sets/x, Origin only" "$(mut -H "Origin: $O" $B/admin/api/sets/x)" 403
+  expect "$m sets/x, CSRF only" "$(mut -H "X-MCP-CSRF: 1" $B/admin/api/sets/x)" 403
+  expect "$m sets/x, wrong Origin" "$(mut -H "Origin: https://evil.example" -H "X-MCP-CSRF: 1" $B/admin/api/sets/x)" 403
+  expect "$m sets/x, Origin with a smuggled suffix" "$(mut -H "Origin: $O|1" -H "X-MCP-CSRF: 1" $B/admin/api/sets/x)" 403
+  expect "$m sets/x, CSRF value 0" "$(mut -H "Origin: $O" -H "X-MCP-CSRF: 0" $B/admin/api/sets/x)" 403
+  expect "$m sets/x, signed out with both headers" "$(curl -s -o /dev/null -w '%{http_code}' -X $m "${G[@]}" $B/admin/api/sets/x)" 401
+done
+expect "GET sets/x" "$(code -H "$S" $B/admin/api/sets/x)" 405
+expect "POST sets/x" "$(post "${G[@]}" $B/admin/api/sets/x)" 405
+expect "PATCH sets/x" "$(code -X PATCH -H "$S" "${G[@]}" $B/admin/api/sets/x)" 405
+expect "HEAD sets/x" "$(code -I -H "$S" $B/admin/api/sets/x)" 405
+name63="$(python3 -c 'print("a"+"b"*62)')"
+expect "PUT sets/<63 chars>" "$(code -X PUT -H "$S" "${G[@]}" -d '{}' "$B/admin/api/sets/$name63")" 200
+expect "PUT sets/<64 chars>" "$(code -X PUT -H "$S" "${G[@]}" -d '{}' "$B/admin/api/sets/${name63}b")" 404
+for p in sets/-x sets/_x sets/a.b sets/a%20b sets/a/b sets/a/ "sets/..%2fx" "sets/x%0a" "sets/%2e%2e"; do
+  expect "PUT $p" "$(code --path-as-is -X PUT -H "$S" "${G[@]}" -d '{}' "$B/admin/api/$p")" 404
+  expect "DELETE $p" "$(code --path-as-is -X DELETE -H "$S" "${G[@]}" "$B/admin/api/$p")" 404
+done
+expect "PUT sets//a is normalized to sets/a" "$(curl -s --path-as-is -X PUT -H "$S" "${G[@]}" -d '{}' "$B/admin/api/sets//a" | field path)" /settings/mcp-access/sets/a
+expect "PUT sets/a/../b is normalized to sets/b" "$(curl -s --path-as-is -X PUT -H "$S" "${G[@]}" -d '{}' "$B/admin/api/sets/a/../b" | field path)" /settings/mcp-access/sets/b
+# Upper case is rejected by the patterns, but nginx on a caseless filesystem (macOS)
+# matches locations case-insensitively, so this only holds on Linux (production).
+if [ "$(uname)" = Linux ]; then
+  for p in sets/A sets/aB; do expect "PUT $p" "$(code -X PUT -H "$S" "${G[@]}" -d '{}' "$B/admin/api/$p")" 404; done
+  expect "POST batch decision with an upper-case uuid" "$(code -X POST -H "$S" "${G[@]}" -d '{}' "$B/admin/api/requests/batch/${UU^^}/decision")" 404
+else
+  echo "  skip: upper-case name/uuid rejection (nginx on $(uname) matches locations caseless; run on Linux)"
+fi
+expect "PUT sets/x over 16k" "$(code -X PUT -H "$S" "${G[@]}" -d "$(python3 -c 'print("x"*17000)')" $B/admin/api/sets/x)" 413
+expect "PUT sets/x just under 16k" "$(code -X PUT -H "$S" "${G[@]}" -d "$(python3 -c 'print("x"*16000)')" $B/admin/api/sets/x)" 200
+
+r="$(curl -s -X POST -H "$S" "${G[@]}" -H 'Content-Type: application/json' -H 'Idempotency-Key: k-9' -d '{"u":[1]}' $B/admin/api/assignments)"
+expect "POST assignments reaches the API" "$(echo "$r" | field path)" /settings/mcp-access/assignments
+expect "  body preserved" "$(echo "$r" | field body)" '{"u":[1]}'
+expect "  Idempotency-Key forwarded" "$(echo "$r" | field idempotency)" k-9
+expect "POST assignments, no headers" "$(post $B/admin/api/assignments)" 403
+expect "POST assignments, Origin only" "$(post -H "Origin: $O" $B/admin/api/assignments)" 403
+expect "POST assignments, CSRF only" "$(post -H "X-MCP-CSRF: 1" $B/admin/api/assignments)" 403
+expect "POST assignments, wrong Origin" "$(post -H "Origin: https://evil.example" -H "X-MCP-CSRF: 1" $B/admin/api/assignments)" 403
+expect "POST assignments, signed out with both headers" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "${G[@]}" $B/admin/api/assignments)" 401
+for m in GET PUT DELETE PATCH; do
+  expect "$m assignments" "$(code -X $m -H "$S" "${G[@]}" $B/admin/api/assignments)" 405
+done
+expect "POST assignments/../me is normalized to the GET-only me route" "$(code --path-as-is -X POST -H "$S" "${G[@]}" -d '{}' "$B/admin/api/assignments/../me")" 405
+expect "HEAD assignments" "$(code -I -H "$S" $B/admin/api/assignments)" 405
+expect "POST assignments over 16k" "$(code -X POST -H "$S" "${G[@]}" -d "$(python3 -c 'print("x"*17000)')" $B/admin/api/assignments)" 413
+for p in assignments/ assignments/x; do
+  expect "POST $p" "$(code --path-as-is -X POST -H "$S" "${G[@]}" -d '{}' "$B/admin/api/$p")" 404
+done
+
+D="/admin/api/requests/batch/$UU/decision"
+r="$(curl -s -X POST -H "$S" "${G[@]}" -d '{}' "$B$D")"
+expect "POST batch decision reaches the API" "$(echo "$r" | field path)" "/settings/mcp-access/requests/batch/$UU/decision"
+expect "batch decision, no headers" "$(post "$B$D")" 403
+expect "batch decision, Origin only" "$(post -H "Origin: $O" "$B$D")" 403
+expect "batch decision, CSRF only" "$(post -H "X-MCP-CSRF: 1" "$B$D")" 403
+expect "batch decision, wrong Origin" "$(post -H "Origin: https://evil.example" -H "X-MCP-CSRF: 1" "$B$D")" 403
+expect "batch decision, signed out with both headers" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "${G[@]}" "$B$D")" 401
+for m in GET PUT DELETE PATCH; do
+  expect "$m batch decision" "$(code -X $m -H "$S" "${G[@]}" "$B$D")" 405
+done
+expect "HEAD batch decision" "$(code -I -H "$S" "$B$D")" 405
+expect "batch decision over 8k" "$(code -X POST -H "$S" "${G[@]}" -d "$big" "$B$D")" 413
+for p in "requests/batch/${UU}0/decision" "requests/batch/${UU%?}/decision" "requests/batch/12/decision" \
+         "requests/batch/abc/decision" "requests/batch/${UU//-/}/decision" "requests/batch/${UU/a1b2/g1b2}/decision" \
+         "requests/batch/$UU/decision/x" "requests/batch/$UU" "requests/batch/$UU/" "requests/batch//decision" \
+         "requests/batch/$UU%2f..%2fx/decision" "requests/batch/$UU%0a/decision" "requests/batch/x/$UU/decision"; do
+  expect "POST $p" "$(code --path-as-is -X POST -H "$S" "${G[@]}" -d '{}' "$B/admin/api/$p")" 404
+done
+
 echo "admin API: removed job-schedule routes are 404"
 for p in /admin/api/job-schedule /admin/api/job-schedule/preview; do
   expect "GET $p" "$(code -H "$S" "$B$p")" 404
@@ -246,6 +354,9 @@ if "$NGINX" -p "$tmp" -c "$tmp/off.conf" -e "$tmp/logs/off.log"; then
   expect "access-catalog.json, token unset, no credentials (login-gated)" "$(curl -s "http://127.0.0.1:$OFF/access-catalog.json" | field path)" /oauth2/sign_in
   expect "access-catalog.json, token unset, any bearer (login-gated)" "$(curl -s -H "$AUTHZ" "http://127.0.0.1:$OFF/access-catalog.json" | field path)" /oauth2/sign_in
   expect "access-catalog.json, token unset, with a session" "$(code -H "$S" "http://127.0.0.1:$OFF/access-catalog.json")" 200
+  for p in /admin/api/sets /admin/api/sets/x /admin/api/assignments /admin/api/users/42/access "/admin/api/requests/batch/$UU/decision"; do
+    expect "POST $p with the proxy disabled" "$(post -H "Origin: $O" -H "X-MCP-CSRF: 1" "http://127.0.0.1:$OFF$p")" 404
+  done
   expect "POST requests with the proxy disabled" "$(post -H "Origin: $O" -H "X-MCP-CSRF: 1" "http://127.0.0.1:$OFF/admin/api/requests")" 404
 else
   bad "nginx (disabled) did not start"

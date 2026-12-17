@@ -104,6 +104,30 @@ class PortalBuildTest(unittest.TestCase):
         self.assertNotIn("email-groups.js", publish.REQUIRED)
         self.assertIsNone(publish.DIRECTORY.fullmatch("admin/email-groups/x"))
 
+    def test_accepts_the_permission_sets_page_and_script(self):
+        files = PORTAL_BUILD_FILES + ("admin/sets/index.html", "access-sets.js")
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode="w") as archive:
+            for directory in ("admin", "admin/sets"):
+                entry = tarfile.TarInfo(f"./{directory}")
+                entry.type = tarfile.DIRTYPE
+                archive.addfile(entry)
+            for path in files:
+                entry = tarfile.TarInfo(f"./{path}")
+                entry.size = 3
+                archive.addfile(entry, io.BytesIO(b"new"))
+        data.seek(0)
+        with tempfile.TemporaryDirectory() as target:
+            publish.stage(data, Path(target))
+            self.assertTrue((Path(target) / "admin/sets/index.html").is_file())
+            self.assertTrue((Path(target) / "access-sets.js").is_file())
+        self.assertIn("admin/sets/index.html", publish.OPTIONAL)
+        self.assertIn("access-sets.js", publish.OPTIONAL)
+        self.assertNotIn("access-sets.js", publish.REQUIRED)
+        self.assertIsNotNone(publish.DIRECTORY.fullmatch("admin/sets"))
+        for bad in ("admin/sets/x", "sets", "admin/set", "admin/sets/"):
+            self.assertIsNone(publish.DIRECTORY.fullmatch(bad), bad)
+
 
 class PublisherTest(unittest.TestCase):
     def setUp(self):
@@ -136,7 +160,8 @@ class PublisherTest(unittest.TestCase):
             self.assertEqual((self.web / member).read_text(), "new", member)
 
     def test_unexpected_member_is_still_rejected_next_to_access_pages(self):
-        for name in ("access/other.html", "admin/requests/extra.js", "access.js.map"):
+        for name in ("access/other.html", "admin/requests/extra.js", "access.js.map",
+                     "admin/sets/other.html", "access-sets.js.map", "sets/index.html"):
             with self.subTest(path=name), self.assertRaisesRegex(ValueError, "unexpected member"):
                 publish.publish(bundle(optional=True, files=(name,)), self.web, self.state)
         self.assertEqual((self.web / "index.html").read_text(), "old")

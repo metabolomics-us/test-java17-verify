@@ -107,12 +107,22 @@ other path under `/admin/api/` is 404):
 | `requests` | POST | portal Origin, `X-MCP-CSRF: 1`, body at most 8k |
 | `requests/<numeric id>/decision` | POST | portal Origin, `X-MCP-CSRF: 1`, body at most 8k |
 | `changes`, `changes/preview` | POST | portal Origin, `X-MCP-CSRF: 1`, body at most 8k |
+| `users/<1-18 digits>/access` | GET | method only (a user's effective access; `users` also takes `query`, `group`, `cursor`, `ids_only`) |
+| `sets` | GET | method only |
+| `sets/<name>` (`[a-z0-9][a-z0-9_-]{0,62}`) | PUT, DELETE | portal Origin, `X-MCP-CSRF: 1`, body at most 16k; DELETE carries `?expected_version=N` |
+| `assignments` | POST | portal Origin, `X-MCP-CSRF: 1`, body at most 16k, read timeout 35s |
+| `requests/batch/<lowercase uuid>/decision` | POST | portal Origin, `X-MCP-CSRF: 1`, body at most 8k, read timeout 35s |
 
 `requests` takes both GET and POST, and nginx cannot attach conditions to one method of
 one location without `if`, so the template folds method, Origin and CSRF header into one
 string and tests it once (`GET|...` passes; otherwise it must be exactly
 `POST|https://mcp.metabolomics.us|1`, anchored). Any other method is 405 first. The
 design is `go-modules` `docs/specs/2026-12-16-mcp-access-self-service-design.md`.
+`sets/<name>` uses the same folded gate for its two methods (`PUT` or `DELETE`). The
+id, name and uuid patterns end in `\z` (not `$`, which PCRE also lets match before a
+trailing newline). `assignments` and the batch decision can take up to 29 s upstream;
+the nginx role sets no read timeout for this server (nginx default 60 s), so these two
+locations state `proxy_read_timeout 35s` themselves.
 
 `GET /access-catalog.json` (servers, groups, owner emails, bundles) is NOT public. Without
 configuration it stays behind the portal login like any other portal file. For the backend's
@@ -155,7 +165,8 @@ ansible-playbook site.yml -l kvm-node-12 --tags mcp_portal_ci_publish
 The artifact may carry, but need not carry, `access/index.html`,
 `admin/requests/index.html`, `access.js` and `access-requests.js` (the access
 self-service pages), and `admin/email-groups/index.html` and `email-groups.js` (the
-admin Groups page). They are allowed ahead of the portal release that ships them, so
+admin Groups page), and `admin/sets/index.html` and `access-sets.js` (the admin
+permission-sets page). They are allowed ahead of the portal release that ships them, so
 this host change converges first; they are deliberately NOT in the required set, so a
 portal build without them (before the release, or after a rollback) still publishes.
 Any other member is still rejected.

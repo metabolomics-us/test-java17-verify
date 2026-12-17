@@ -74,6 +74,49 @@ location = /admin/api/email-access/resolve {
     client_max_body_size 8k;
 {{ upstream() }}
 }
+# Per-user effective access, permission sets and bulk assignment (go-settings
+# /settings/mcp-access/users/<id>/access, sets[/<name>], assignments,
+# requests/batch/<uuid>/decision). upstream() maps each path one-to-one and keeps the
+# query string (users?query=&group=&cursor=&ids_only= needs nothing here; DELETE
+# sets/<name> carries expected_version=N). Ids, names and uuids are matched strictly,
+# so traversal or extra segments fall through to the 404 catch-all. These patterns end
+# in \z, not $, because PCRE's $ also matches before a trailing newline (%0a).
+location ~ "^/admin/api/users/[0-9]{1,18}/access\z" {
+    if ($request_method != GET) { return 405; }
+{{ upstream() }}
+}
+location = /admin/api/sets {
+    if ($request_method != GET) { return 405; }
+{{ upstream() }}
+}
+# Two methods (PUT creates or replaces, DELETE removes), both mutating: method, Origin
+# and X-MCP-CSRF folded into one string, tested by one `if` that only returns. The
+# string must be EXACTLY "PUT|https://mcp.metabolomics.us|1" or the DELETE equivalent.
+location ~ "^/admin/api/sets/[a-z0-9][a-z0-9_-]{0,62}\z" {
+    if ($request_method !~ "^(PUT|DELETE)$") { return 405; }
+    set $mcp_portal_gate "$request_method|$http_origin|$http_x_mcp_csrf";
+    if ($mcp_portal_gate !~ "^(PUT|DELETE)\|https://mcp\.metabolomics\.us\|1$") { return 403; }
+    client_max_body_size 16k;
+{{ upstream() }}
+}
+# The assignment and batch-decision backends may take up to 29 s. The nginx role does
+# not set a read timeout for this server (nginx default 60 s), so it is stated here.
+location = /admin/api/assignments {
+    if ($request_method != POST) { return 405; }
+    if ($http_origin != "https://mcp.metabolomics.us") { return 403; }
+    if ($http_x_mcp_csrf != "1") { return 403; }
+    client_max_body_size 16k;
+    proxy_read_timeout 35s;
+{{ upstream() }}
+}
+location ~ "^/admin/api/requests/batch/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/decision\z" {
+    if ($request_method != POST) { return 405; }
+    if ($http_origin != "https://mcp.metabolomics.us") { return 403; }
+    if ($http_x_mcp_csrf != "1") { return 403; }
+    client_max_body_size 8k;
+    proxy_read_timeout 35s;
+{{ upstream() }}
+}
 {% endif %}
 location /admin/api/ {
     return 404;
