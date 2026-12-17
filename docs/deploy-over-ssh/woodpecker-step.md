@@ -88,6 +88,26 @@ What each part is for:
   On the hive/whiteale exec backend `image:` names an executable on the agent:
   use `image: bash` (openssh is installed there), add the `labels:` the repo's
   other workflows use, and keep `skip_clone: true`.
+- **Exec-backend workflows must also say `egress: whiteale`.** hive's compute
+  nodes cannot open TCP to fry's CI forwards (fry:22, fry:2201, fry:2202 are
+  unreachable from them; fry:443 works), so a deploy workflow that lands on a
+  hive agent dies with ssh exit 255 and the host never sees a connection.
+  Measured 2026-12-16 (agar pipeline 1651; before that, agar pipelines 1566 and
+  1626 and inferweave-gateway 1365-1375 all failed the same way). Add to the
+  workflow's `labels:`:
+
+  ```yaml
+  labels:
+    cluster: hive
+    backend: local
+    egress: whiteale
+  ```
+
+  Only whiteale's failover pools (woodpecker-slurm `egress=whiteale`) run it,
+  after their usual 120 s wait. Every accepted deploy on cubert and futurama
+  came from 128.120.143.36, the whiteale compute egress. Fixing the route for
+  hive instead means a hive-side or campus firewall change for outbound TCP to
+  128.120.136.17 on 2201/2202 and an unmeasured hive egress address in `from=`.
 
 ## Why the host verifies main, not the secret
 

@@ -102,6 +102,11 @@ certbot_webroot_certs:
     domains: [mona.mcp.metabolomics.us]
   - name: specdenoise.metabolomics.us
     domains: [specdenoise.metabolomics.us]
+  # meta.mcp and specdenoise.mcp: issued by hand (webroot), captured 2026-12-16.
+  - name: meta.mcp.metabolomics.us
+    domains: [meta.mcp.metabolomics.us]
+  - name: specdenoise.mcp.metabolomics.us
+    domains: [specdenoise.mcp.metabolomics.us]
   # roles/ci_cache: the lab Maven repos (Reposilite). HTTP-01, so no IAM change;
   # the Route53 A record must exist first (--tags ci_cache_dns, docs/runbooks/ci-cache.md).
   - name: maven.metabolomics.us
@@ -133,5 +138,7 @@ certbot_webroot_lineages:
   - mosa.mcp.metabolomics.us
   - mona.mcp.metabolomics.us
   - specdenoise.metabolomics.us
+  - meta.mcp.metabolomics.us
+  - specdenoise.mcp.metabolomics.us
   - maven.metabolomics.us
   - viking.metabolomics.us

@@ -12,11 +12,15 @@ publish = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publish)
 
 
-def bundle(number=3, extra=None):
+def bundle(number=3, extra=None, optional=False, files=()):
     data = io.BytesIO()
     data.write(f"{'a' * 40} {number}\n".encode())
     with tarfile.open(fileobj=data, mode="w") as archive:
-        for path in sorted(publish.REQUIRED):
+        for path in sorted(publish.REQUIRED | (publish.OPTIONAL if optional else set())):
+            entry = tarfile.TarInfo(path)
+            entry.size = 3
+            archive.addfile(entry, io.BytesIO(b"new"))
+        for path in files:
             entry = tarfile.TarInfo(path)
             entry.size = 3
             archive.addfile(entry, io.BytesIO(b"new"))
@@ -31,9 +35,9 @@ def bundle(number=3, extra=None):
 # rejected on 2026-12-16 because two of these were not allowed.
 PORTAL_BUILD_FILES = (
     "404.html", "access-admin.js", "access-catalog.json", "actions.js",
-    "admin/index.html", "admin/job-schedule/index.html", "changelog.html",
+    "admin/index.html", "changelog.html",
     "connect.html", "connect.json", "favicon.svg", "federation-catalog.json", "index.html",
-    "job-schedule.js", "navigation.js", "setup.html", "status.html", "status.js",
+    "navigation.js", "setup.html", "status.html", "status.js",
     "style.css",
 )
 
@@ -42,7 +46,7 @@ class PortalBuildTest(unittest.TestCase):
     def test_accepts_the_current_portal_build_with_its_directories(self):
         data = io.BytesIO()
         with tarfile.open(fileobj=data, mode="w") as archive:
-            for directory in ("admin", "admin/job-schedule"):
+            for directory in ("admin",):
                 entry = tarfile.TarInfo(f"./{directory}")
                 entry.type = tarfile.DIRTYPE
                 archive.addfile(entry)
@@ -53,8 +57,26 @@ class PortalBuildTest(unittest.TestCase):
         data.seek(0)
         with tempfile.TemporaryDirectory() as target:
             publish.stage(data, Path(target))
-            self.assertTrue((Path(target) / "admin/job-schedule/index.html").is_file())
-            self.assertTrue((Path(target) / "job-schedule.js").is_file())
+            self.assertTrue((Path(target) / "admin/index.html").is_file())
+
+    def test_rejects_the_removed_job_schedule_admin_page(self):
+        for name in ("admin/job-schedule/index.html", "job-schedule.js"):
+            entry = tarfile.TarInfo(name)
+            entry.size = 3
+            extra = io.BytesIO()
+            with tarfile.open(fileobj=extra, mode="w") as archive:
+                for path in sorted(publish.REQUIRED):
+                    item = tarfile.TarInfo(path)
+                    item.size = 3
+                    archive.addfile(item, io.BytesIO(b"new"))
+                archive.addfile(entry, io.BytesIO(b"new"))
+            extra.seek(0)
+            with self.subTest(path=name), tempfile.TemporaryDirectory() as target:
+                with self.assertRaises(ValueError):
+                    publish.stage(extra, Path(target))
+        self.assertNotIn("admin/job-schedule/index.html", publish.REQUIRED)
+        self.assertNotIn("job-schedule.js", publish.REQUIRED)
+        self.assertIsNone(publish.DIRECTORY.fullmatch("admin/job-schedule"))
 
 
 class PublisherTest(unittest.TestCase):
@@ -78,6 +100,20 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(replay.read(), b"")
         with self.assertRaisesRegex(ValueError, "older"):
             publish.publish(bundle(2), self.web, self.state)
+
+    def test_access_pages_are_allowed_but_not_required(self):
+        self.assertTrue(publish.OPTIONAL.isdisjoint(publish.REQUIRED))
+        publish.publish(bundle(3), self.web, self.state)
+        self.assertFalse((self.web / "access").exists())
+        publish.publish(bundle(4, optional=True), self.web, self.state)
+        for member in publish.OPTIONAL:
+            self.assertEqual((self.web / member).read_text(), "new", member)
+
+    def test_unexpected_member_is_still_rejected_next_to_access_pages(self):
+        for name in ("access/other.html", "admin/requests/extra.js", "access.js.map"):
+            with self.subTest(path=name), self.assertRaisesRegex(ValueError, "unexpected member"):
+                publish.publish(bundle(optional=True, files=(name,)), self.web, self.state)
+        self.assertEqual((self.web / "index.html").read_text(), "old")
 
     def test_rejects_unsafe_members_before_replacing_site(self):
         for entry in (tarfile.TarInfo("../outside"), tarfile.TarInfo("status.json")):

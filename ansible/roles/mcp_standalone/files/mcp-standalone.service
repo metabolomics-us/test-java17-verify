@@ -10,6 +10,8 @@ Group=mcp-standalone
 EnvironmentFile=/etc/mcp-standalone/env
 # Role-managed, loaded last so it wins; pins MCP_WRITE_ENABLED=0 unless mcp_write_enabled.
 EnvironmentFile=-/etc/mcp-standalone/write.env
+# Role-managed access self-service settings (request_access); empty unless mcp_access_enabled.
+EnvironmentFile=-/etc/mcp-standalone/access.env
 # The explicit argv assignment prevents a stale env file reclaiming mirror port 8080.
 ExecStart=/usr/bin/env MCP_LISTEN_ADDR=127.0.0.1:8180 /opt/mcp-standalone/mcp-standalone
 Restart=on-failure

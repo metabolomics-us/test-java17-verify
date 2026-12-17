@@ -61,4 +61,11 @@ oauth2-proxy reads it as where to send the browser afterwards, so echoing
 `$request_uri` makes `/oauth2/sign_out` redirect to itself and the browser dies
 on "too many redirects". `scripts/test-mcp-portal.sh` pins this.
 
+The one deliberate exception is the exact `location = /oauth2/sign_in`: it sets
+the header from `$mcp_portal_signin_rd`, a map that carries the requested path
+and is empty for every `/oauth2/` path. That returns a signed-out visitor to the
+deep link they opened (the access-request mail links to
+`/admin/requests/?batch=…`) and cannot loop. Do not remove it and do not add
+the header to the `/oauth2/` prefix location.
+
 Restrict to a group: set `mcp_portal_oauth2_allowed_groups: [mcp-read]`.

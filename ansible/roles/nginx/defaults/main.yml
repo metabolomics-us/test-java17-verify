@@ -62,6 +62,8 @@ nginx_prereq_certs:
   - mosa.mcp.metabolomics.us
   - mona.mcp.metabolomics.us
   - specdenoise.metabolomics.us
+  - meta.mcp.metabolomics.us
+  - specdenoise.mcp.metabolomics.us
   # roles/ci_cache: the lab Maven repos (HTTP-01, certbot_webroot_certs). Same
   # literal as ci_cache_maven_public_name (scripts/test-ci-cache.sh checks).
   - maven.metabolomics.us

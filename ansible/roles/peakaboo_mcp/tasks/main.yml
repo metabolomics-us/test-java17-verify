@@ -1,0 +1,19 @@
+---
+- name: Runtime env directory
+  ansible.builtin.file:
+    path: /etc/peakaboo-mcp
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+# The env holds no secret today, but it is root-only like its siblings; diff stays on so a
+# check-mode run shows exactly which keys would change.
+- name: Runtime env
+  ansible.builtin.template:
+    src: peakaboo-mcp.env.j2
+    dest: /etc/peakaboo-mcp/env
+    owner: root
+    group: root
+    mode: "0600"
+  notify: restart peakaboo-mcp

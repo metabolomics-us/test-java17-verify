@@ -45,7 +45,9 @@ mcp_portal_probes:
 # bearer tokens, not a browser session, and a login wall there breaks every one.
 # Same pattern as grafana.metabolomics.us (roles/monitoring/tasks/oauth2_proxy_grafana.yml).
 mcp_portal_oauth2_proxy: true
-# 4180 grafana, 4181 ci, 4182 peakaboo, 4183 this portal, 4184 slurm.mcp (roles/slurm_mcp_deploy).
+# 4180 grafana, 4181 ci, 4182 peakaboo, 4183 this portal, 4184 slurm.mcp (roles/slurm_mcp_deploy),
+# 4194 oauth2-proxy-meta (Meta Review sign-in) and 8099 meta-mcp.service: both hand-made on the head, no role
+# yet (conf.d/meta-mcp.conf proxies to them).
 # The vhost proxies to this port, so change both.
 mcp_portal_oauth2_listen: "127.0.0.1:4183"
 mcp_portal_oauth2_redirect_url: "https://mcp.metabolomics.us/oauth2/callback"
@@ -73,6 +75,12 @@ mcp_portal_oauth2_allowed_groups: []
 # Opt in after the selected go-settings stage has the Cognito-authorized routes.
 # Empty leaves the proxy disabled. The explicit host is validated by the role.
 mcp_portal_admin_api_host: ""
+
+# Bearer token the backend's catalog sync presents to fetch /access-catalog.json (which
+# carries owner email addresses, so it is NOT public). A vault secret, never committed:
+# 32 to 128 characters of [A-Za-z0-9_-] (validated, because it is written into an nginx
+# string). Empty (default) installs no route: the file stays behind the portal login.
+mcp_portal_access_catalog_token: "{{ vault_mcp_portal_access_catalog_token | default('') }}"
 # ---- Publish the site (tag mcp_portal_publish; never part of a default converge) ----
 # Builds wcmc-mcp on the controller and rsyncs site/dist to the docroot. Pin the
 # ref to a commit or tag for a reproducible release; `main` publishes the tip.

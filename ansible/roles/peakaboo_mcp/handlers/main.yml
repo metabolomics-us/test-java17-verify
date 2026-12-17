@@ -1,0 +1,5 @@
+---
+- name: restart peakaboo-mcp
+  ansible.builtin.systemd:
+    name: peakaboo-mcp.service
+    state: restarted

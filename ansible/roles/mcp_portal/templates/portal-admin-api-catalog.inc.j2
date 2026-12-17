@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+{% if mcp_portal_access_catalog_token | length > 0 %}
+# The access catalog (owner emails, group and bundle names) for the backend's sync job,
+# which has no browser session. Not public: 404 unless the exact bearer token is sent.
+# Contains a secret: keep this file 0640 root. The default access log format does not
+# record the Authorization header.
+location = /access-catalog.json {
+    limit_except GET { deny all; }
+    if ($http_authorization != "Bearer {{ mcp_portal_access_catalog_token }}") { return 404; }
+    try_files $uri =404;
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options "nosniff" always;
+}
+{% endif %}

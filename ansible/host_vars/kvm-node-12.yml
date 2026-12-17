@@ -22,3 +22,20 @@ docker_networks_bip: "172.17.0.1/16"
 
 # Public half of the dedicated, push-only wcmc-mcp deployment identity.
 mcp_portal_publish_ci_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIADO1ZCJuphMll8Gxwc65SWIu3zhxl8wUce3JlT/YUWR"
+
+# MCP portal administration API: the prod go-settings stage. It has every route the
+# portal calls (membership, access requests) and reads the same
+# database as the gateway. Until 2026-12-16 this was passed by hand as dev-api.
+mcp_portal_admin_api_host: api.metabolomics.us
+
+# Gateway request_access tool (go-modules access self-service). The database host, port,
+# name and sslmode are set explicitly below; MCP_ACCESS_DATABASE_PASSWORD lives in the
+# private env file (roles/mcp_standalone/README.md).
+mcp_access_enabled: true
+mcp_access_mail_fallback: wohlgemuth@ucdavis.edu
+# The gateway reaches the production database through the hazy pooler, like its other
+# pools (the write tier's values are still passed by hand and are not in the repo).
+mcp_access_database_host: hazy.fiehnlab.ucdavis.edu
+mcp_access_database_port: 6432
+mcp_access_database_name: carrot-prod
+mcp_access_database_sslmode: disable

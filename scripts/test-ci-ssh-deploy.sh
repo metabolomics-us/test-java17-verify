@@ -364,6 +364,9 @@ awk '/^```yaml$/{f=1;next} /^```$/{if(f){exit}} f' "$MD" > "$tmp/md.yaml"
 cmp -s "$tmp/md.yaml" "$EX" && ok "woodpecker-step.md shows exactly woodpecker-deploy.example.yaml" || bad "woodpecker-step.md and the example file differ"
 grep -q 'from_secret: example_deploy_ssh_key' "$EX" && grep -q 'StrictHostKeyChecking=yes' "$EX" && grep -q 'deploy "$${CI_COMMIT_SHA}"' "$EX" \
   && ok "template: key from a secret, pinned host key, deploy <sha>" || bad "template content"
+grep -q 'egress: whiteale' "$MD" && grep -q 'fry:2201' "$MD" \
+  && ok "woodpecker-step.md tells exec-backend workflows to ask for egress: whiteale (hive cannot reach fry's forwards)" \
+  || bad "woodpecker-step.md must document the egress: whiteale label"
 cat > "$tmp/when.yml" <<EOF
 - hosts: localhost
   gather_facts: false
