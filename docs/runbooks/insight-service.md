@@ -23,8 +23,14 @@ ephemeral range (32768-60999). It is `insight_host_port` in both the nginx and
 
 The container runs as uid/gid 10001 with a read-only root filesystem, `cap_drop:
 ALL`, `no-new-privileges`, a tmpfs `/tmp`, and `gateway_url:
-https://llm.metabolomics.us`, default model `qwen3.8-flash_next-modality-text-quant-q4_k_xl`
-(`insight_default_model`).
+https://llm.metabolomics.us`, default model `qwen4-35b_a3b-modality-text-quant-q4_k_m`
+(`insight_default_model`; must be a real gateway id, never an alias such as `qwen4`,
+which the service refuses).
+
+CORS: `insight_cors_allowed_origins` (default `["*"]`) renders `cors_allowed_origins`.
+The app answers preflights itself (nginx passes `OPTIONS` through untouched) and never
+allows credentials: callers authenticate with a Bearer key, not cookies. Narrow the
+list to exact origins (`https://host[:port]`) if only known pages should call the API.
 
 ## Network gate and rate limit
 

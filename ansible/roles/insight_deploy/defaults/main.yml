@@ -31,7 +31,17 @@ insight_host_port: 18580
 # service key: every caller authenticates with their own gateway key, so this
 # role holds no secret at all.
 insight_gateway_url: https://llm.metabolomics.us
-insight_default_model: qwen3.8-flash_next-modality-text-quant-q4_k_xl
+# Must be a real (non-alias) id from the gateway's /v1/models: the service never
+# permits aliases such as `qwen4`. 2026-12-17: qwen4 replaces qwen3.8-flash_next,
+# which the gateway no longer lists (the old default was unusable).
+insight_default_model: qwen4-35b_a3b-modality-text-quant-q4_k_m
+
+# Browser origins allowed to call the API from a page on another origin
+# (cors_allowed_origins; "scheme://host[:port]" or "*"). The API takes Bearer
+# keys only, never cookies, and never sends Allow-Credentials, so "*" lets a
+# foreign page call it only with a key that page already holds. Empty list:
+# same-origin only. Needs an app release with CORS support (older ones ignore it).
+insight_cors_allowed_origins: ["*"]
 
 # Peers whose X-Forwarded-For / X-Real-IP the service believes: the docker bridge
 # that nginx's loopback connection is NATed through. Used for per-client throttling.
