@@ -79,6 +79,32 @@ class PortalBuildTest(unittest.TestCase):
         self.assertIsNone(publish.DIRECTORY.fullmatch("admin/job-schedule"))
 
 
+    def test_accepts_the_portal_build_with_the_email_groups_page(self):
+        # `npm run build` on wcmc-mcp main after #56/#59 (2026-12-17); its publication was
+        # rejected because these two members were not allowed.
+        files = PORTAL_BUILD_FILES + (
+            "access/index.html", "access.js", "access-requests.js",
+            "admin/requests/index.html", "admin/email-groups/index.html", "email-groups.js",
+        )
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode="w") as archive:
+            for directory in ("access", "admin", "admin/email-groups", "admin/requests"):
+                entry = tarfile.TarInfo(f"./{directory}")
+                entry.type = tarfile.DIRTYPE
+                archive.addfile(entry)
+            for path in files:
+                entry = tarfile.TarInfo(f"./{path}")
+                entry.size = 3
+                archive.addfile(entry, io.BytesIO(b"new"))
+        data.seek(0)
+        with tempfile.TemporaryDirectory() as target:
+            publish.stage(data, Path(target))
+            self.assertTrue((Path(target) / "admin/email-groups/index.html").is_file())
+            self.assertTrue((Path(target) / "email-groups.js").is_file())
+        self.assertNotIn("email-groups.js", publish.REQUIRED)
+        self.assertIsNone(publish.DIRECTORY.fullmatch("admin/email-groups/x"))
+
+
 class PublisherTest(unittest.TestCase):
     def setUp(self):
         self.workspace = tempfile.TemporaryDirectory()
