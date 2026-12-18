@@ -22,5 +22,5 @@ registry_install_binary: false
 registry_run_migrations: false
 # Built from the vault only inside the migrate task's environment; never written to disk.
 registry_db_migrate_dsn: >-
-  postgres://app_registry_migrate:{{ vault_registry_db_migrate_password | urlencode | replace('/', '%2F') }}@{{ registry_db_host }}:{{ registry_db_port }}/{{ registry_db_name
-  }}?sslmode=disable
+  postgres://app_registry_migrate:{{ vault_registry_db_migrate_password
+  | urlencode | replace('/', '%2F') }}@{{ registry_db_host }}:{{ registry_db_port }}/{{ registry_db_name }}?sslmode=disable
