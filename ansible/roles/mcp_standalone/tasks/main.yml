@@ -34,6 +34,14 @@
     quiet: true
   when: mcp_write_enabled | bool
 
+- name: Refuse to enable the ops tools without the guarded write settings
+  ansible.builtin.assert:
+    that:
+      - mcp_write_enabled | bool
+    fail_msg: mcp_ops_enabled needs mcp_write_enabled (writer database role, queue name, AWS region).
+    quiet: true
+  when: mcp_ops_enabled | bool
+
 - name: Refuse to enable access self-service with missing settings
   ansible.builtin.assert:
     that:

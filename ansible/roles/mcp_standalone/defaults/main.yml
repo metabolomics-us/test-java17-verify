@@ -35,6 +35,16 @@ mcp_write_required_secret_keys:
   - AWS_ACCESS_KEY_ID
   - AWS_SECRET_ACCESS_KEY
 
+# ---- LC-BinBase ops tools (requeue_samples, register_raw; go-modules #2777) ----
+# OFF by default. Needs mcp_write_enabled (the ops tools reuse the writer database role, the
+# schedule queue name and the AWS region above) and an AWS identity in the private env file
+# that can sqs:SendMessage/GetQueueUrl on the queue and s3:ListBucket + s3:GetObject on
+# data-carrot-raw (see go-modules infra/iam/lcb/README.md). The gateway never refuses to
+# start over this: when the probe fails the tools just are not published. Real use also needs
+# the Cognito group mcp-lcb-execute. raw_file_presence needs no switch: it is read-only and
+# picks up MCP_RAW_PRESENCE_AWS_ACCESS_KEY_ID / _SECRET_ACCESS_KEY from the private env file.
+mcp_ops_enabled: false
+
 # ---- access self-service (the gateway's request_access tool; go-modules design
 # docs/specs/2026-12-16-mcp-access-self-service-design.md) ----
 # OFF by default. When on, access.env carries the NON-secret keys and the password stays

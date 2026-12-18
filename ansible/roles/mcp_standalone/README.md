@@ -75,6 +75,22 @@ Access still needs the Cognito group `mcp-lcb-execute` (created with
 scope `mcp/write` and the app-client allowed scopes are NOT managed here.
 Tests: `scripts/test-mcp-standalone-write.sh`.
 
+### Ops tools (`requeue_samples`, `register_raw`), off by default
+
+`mcp_ops_enabled: false` is the default; `true` adds `MCP_OPS_ENABLED=1` to `write.env`
+and needs `mcp_write_enabled` (the tools reuse the writer database role, the queue name
+and the region). The AWS identity in the private env file (`AWS_ACCESS_KEY_ID`, the
+gateway's default chain) must hold `sqs:SendMessage`/`GetQueueUrl` on the queue and
+`s3:ListBucket` + `s3:GetObject` on `data-carrot-raw`; the exact policies are in go-modules
+`infra/iam/lcb/README.md`. The gateway probes the writer role's table privileges at start
+and, if anything is missing, logs it and publishes no ops tools (it never stops). Use needs
+the Cognito group `mcp-lcb-execute`.
+
+`raw_file_presence` (read-only) has no switch: put `MCP_RAW_PRESENCE_AWS_ACCESS_KEY_ID` and
+`MCP_RAW_PRESENCE_AWS_SECRET_ACCESS_KEY` (IAM user `mcp-lcb-raw-presence`, `s3:ListBucket` on
+`data-carrot-raw` and `data-carrot` only) in the private env file. Without them the tool
+answers from registrations and reports both buckets `not_checked`.
+
 ### Access self-service (`request_access`), off by default
 
 `mcp_access_enabled: false` is the default. The role then installs

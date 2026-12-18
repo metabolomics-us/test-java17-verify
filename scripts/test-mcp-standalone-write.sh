@@ -43,6 +43,9 @@ for want in ("MCP_WRITE_ENABLED=1", "MCP_WRITE_RESOURCE_URI=https://mcp.metabolo
              "MCP_WRITE_DATABASE_DATABASE=n", "MCP_WRITE_DATABASE_USER=u",
              "MCP_WRITE_DATABASE_SSLMODE=disable"):
     check(want in on, f"enabled: {want}")
+check(d["mcp_ops_enabled"] is False and "MCP_OPS_ENABLED" not in on, "mcp_ops_enabled defaults to false and writes nothing")
+ops = tpl.render(ansible_managed="x", **{**d, "mcp_write_enabled": True, "mcp_ops_enabled": True, "mcp_write_oauth_client_ids": "c"})
+check("MCP_OPS_ENABLED=1" in ops, "ops enabled: MCP_OPS_ENABLED=1")
 for secret in d["mcp_write_required_secret_keys"]:
     check(secret + "=" not in on, f"enabled: {secret} is never written by the role")
 raise SystemExit(rc)
