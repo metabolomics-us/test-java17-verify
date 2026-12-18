@@ -1,0 +1,22 @@
+---
+# registry.mcp.metabolomics.us: the WCMC app registry (Go binary `registry`, subcommands
+# serve and migrate), behind nginx (roles/nginx conf.d/registry-mcp.conf).
+# Binary comes from the controller (built from the registry repo); the CI forced-command
+# deploy hook (as in masswiki_deploy) is NOT wired yet.
+# TODO: add the forced-command deploy hook so CI can ship new binaries.
+registry_user: registry-mcp
+registry_home: /opt/registry-mcp
+registry_conf_dir: /etc/registry-mcp
+registry_listen: 127.0.0.1:8088
+registry_public_url: https://registry.mcp.metabolomics.us
+registry_db_host: hazy.fiehnlab.ucdavis.edu
+registry_db_port: 6432
+registry_db_name: app_registry
+registry_cognito_domain: https://us-west-2gjtcm0pcp.auth.us-west-2.amazoncognito.com
+# Public Cognito app client mcp-registry-web (browser UI). Not a secret.
+registry_ui_client_id: "1ilktgpjt8jhckb9t9a1825k1u"
+# Controller path of the built binary; required when registry_install_binary is true.
+registry_binary_src: ""
+registry_install_binary: false
+# Run `registry migrate` even when the binary did not change.
+registry_run_migrations: false

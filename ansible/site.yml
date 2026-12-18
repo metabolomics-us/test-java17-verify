@@ -103,6 +103,8 @@
     - { role: minix_deploy, tags: [minix_deploy, ci] }
     - { role: studyinterface_deploy, tags: [studyinterface_deploy, ci] }
     - { role: airtable_deploy, tags: [airtable_deploy, ci] }
+    # registry.mcp.metabolomics.us: WCMC app registry (binary from the controller, no CI hook yet).
+    - { role: registry_deploy, tags: [registry_deploy] }
     # meta.mcp.metabolomics.us (Meta MCP + Meta Review's oauth2-proxy, forced-command deploy with the
     # InferWeave key on stdin) and specdenoise(.mcp).metabolomics.us (accounts, config, units; the code
     # tree is hand-installed). Reconstructed from the live head; docs/runbooks/mcp-meta.md, specdenoise.md.

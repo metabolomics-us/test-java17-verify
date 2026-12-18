@@ -1,0 +1,117 @@
+---
+- name: Binary source given when installing
+  ansible.builtin.assert:
+    that: registry_binary_src | length > 0
+    fail_msg: Set registry_binary_src (controller path of the built registry binary).
+  when: registry_install_binary | bool
+
+- name: Service group
+  ansible.builtin.group:
+    name: "{{ registry_user }}"
+    system: true
+
+- name: Service user (nologin)
+  ansible.builtin.user:
+    name: "{{ registry_user }}"
+    group: "{{ registry_user }}"
+    system: true
+    shell: /sbin/nologin
+    home: "{{ registry_home }}"
+    create_home: false
+
+- name: Install directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ registry_home }}", group: root, mode: "0755" }
+    - { path: "{{ registry_home }}/bin", group: root, mode: "0755" }
+    - { path: "{{ registry_conf_dir }}", group: "{{ registry_user }}", mode: "0750" }
+
+- name: Keep the previous binary
+  ansible.builtin.copy:
+    src: "{{ registry_home }}/bin/registry"
+    dest: "{{ registry_home }}/bin/registry.prev"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+  failed_when: false
+  when: registry_install_binary | bool
+
+- name: Binary
+  ansible.builtin.copy:
+    src: "{{ registry_binary_src }}"
+    dest: "{{ registry_home }}/bin/registry"
+    owner: root
+    group: root
+    mode: "0755"
+  register: registry_binary
+  when: registry_install_binary | bool
+  notify: restart registry-mcp
+
+- name: Master key (encrypts stored secrets)
+  ansible.builtin.copy:
+    content: "{{ vault_registry_master_key }}"
+    dest: "{{ registry_conf_dir }}/master.key"
+    owner: root
+    group: "{{ registry_user }}"
+    mode: "0440"
+  no_log: true
+  notify: restart registry-mcp
+
+- name: Runtime env
+  ansible.builtin.template:
+    src: registry.env.j2
+    dest: "{{ registry_conf_dir }}/env"
+    owner: root
+    group: "{{ registry_user }}"
+    mode: "0640"
+  no_log: true
+  notify: restart registry-mcp
+
+# The migrate DSN lives only in this task's environment; never on disk.
+- name: Database migrations
+  ansible.builtin.command: "{{ registry_home }}/bin/registry migrate"
+  become_user: "{{ registry_user }}"
+  environment:
+    REGISTRY_DB_MIGRATE_DSN: "postgres://app_registry_migrate:{{ vault_registry_db_migrate_password | urlencode }}@{{ registry_db_host }}:{{ registry_db_port }}/{{ registry_db_name }}?sslmode=disable"
+  no_log: true
+  changed_when: true
+  when: (registry_binary.changed | default(false)) or (registry_run_migrations | bool)
+
+- name: Service unit
+  ansible.builtin.copy:
+    src: registry-mcp.service
+    dest: /etc/systemd/system/registry-mcp.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart registry-mcp
+
+# Migrations above run before the (re)start, which is deferred to the handler.
+- name: Service enabled
+  ansible.builtin.systemd:
+    name: registry-mcp.service
+    enabled: true
+    daemon_reload: true
+
+- name: Apply a pending restart now
+  ansible.builtin.meta: flush_handlers
+
+- name: Service running
+  ansible.builtin.systemd:
+    name: registry-mcp.service
+    state: started
+
+- name: Health check
+  ansible.builtin.uri:
+    url: "http://{{ registry_listen }}/healthz"
+    status_code: 200
+  register: registry_health
+  until: registry_health.status == 200
+  retries: 15
+  delay: 2

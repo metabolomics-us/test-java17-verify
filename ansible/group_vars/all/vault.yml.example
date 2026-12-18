@@ -160,3 +160,9 @@ vault_ci_cache_reposilite_admin_token: "CHANGE-ME"    # manager token "admin" (d
 vault_ci_cache_reposilite_deploy_token: "CHANGE-ME"   # token "deploy": write on /releases/ and /snapshots/ only
 vault_gose_nexus_snapshots_username: "CHANGE-ME"
 vault_gose_nexus_snapshots_password: "CHANGE-ME"
+
+# roles/registry_deploy (registry.mcp.metabolomics.us). Role names on hazy: app_registry_{rw,ro,migrate}.
+vault_registry_db_rw_password: "CHANGE-ME"
+vault_registry_db_ro_password: "CHANGE-ME"
+vault_registry_db_migrate_password: "CHANGE-ME"
+vault_registry_master_key: "CHANGE-ME-64-HEX-CHARS"   # openssl rand -hex 32
