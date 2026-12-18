@@ -123,6 +123,22 @@ scrape_configs:
         labels: {instance: 'mcp.metabolomics.us', service: 'mcp-slurm', slot: '{{ s.name }}'}
 {% endfor %}
 {% endif %}
+{% if flasheic_scrape_enabled | default(false) | bool %}
+  # FlashEIC backends, each node directly: /metrics aggregates ONE node's workers, so a
+  # proxy that fails over would mix nodes. Sum counters across instances; take max RSS.
+  - job_name: flasheic
+    metrics_path: /metrics
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    http_headers:
+      X-Admin-Token:
+        files: ['{{ flasheic_metrics_token_file }}']
+    static_configs:
+{% for t in flasheic_metrics_targets %}
+      - targets: ['{{ t.address }}']
+        labels: {instance: '{{ t.name }}', service: 'flasheic'}
+{% endfor %}
+{% endif %}
   # hive is no longer scraped from here: its Prometheus pushes via remote_write
   # to /hive-remote-write (see roles/monitoring/files/hive/remote_write.yml).
 

@@ -10,3 +10,13 @@ node_exporter_textfile_group: node_exporter_textfile
 # credential alone aborted every monitoring convergence, so enabling is now explicit.
 # See docs/runbooks/network-inventory.md and scripts/test-mikrotik-opt-in.sh.
 mikrotik_inventory_enabled: false
+
+# FlashEIC backends (flasheic.metabolomics.us), scraped on :8080 each, never through nginx:
+# /metrics aggregates one node's workers only. The token is the app's METRICS_TOKEN, read
+# from the nodes' hand-managed env file on BeeGFS (the head mounts it); no token there, no
+# scrape job. The app expects it in X-Admin-Token, not Authorization.
+flasheic_metrics_env_file: /mnt/beegfs/opt/flasheic/etc/flasheic.env
+flasheic_metrics_token_file: /etc/prometheus/flasheic-metrics-token
+flasheic_metrics_targets:
+  - { name: kvm-node-7, address: "192.168.5.26:8080" }
+  - { name: kvm-node-8, address: "192.168.5.27:8080" }

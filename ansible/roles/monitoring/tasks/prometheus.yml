@@ -82,6 +82,34 @@
     mode: "0644"
   notify: Restart prometheus
 
+# FlashEIC: reuse the app's own METRICS_TOKEN from the nodes' env file (root 0600 on BeeGFS,
+# like flasheic_telemetry reads it). Missing file or key = no flasheic job, not a failure.
+- name: Read METRICS_TOKEN from the FlashEIC nodes' env file
+  ansible.builtin.include_tasks: flasheic_metrics_token.yml
+
+- name: Install the FlashEIC metrics scrape credential
+  ansible.builtin.copy:
+    content: "{{ flasheic_metrics_token }}"
+    dest: "{{ flasheic_metrics_token_file }}"
+    owner: root
+    group: prometheus
+    mode: "0640"
+  no_log: true
+  when: flasheic_metrics_token | default('') | length > 0
+  notify: Restart prometheus
+
+# No token, no job, and no stale secret left readable by the prometheus group.
+- name: Remove the FlashEIC metrics credential when there is no token
+  ansible.builtin.file:
+    path: "{{ flasheic_metrics_token_file }}"
+    state: absent
+  when: flasheic_metrics_token | default('') | length == 0
+  notify: Restart prometheus
+
+- name: Scrape FlashEIC only with a credential
+  ansible.builtin.set_fact:
+    flasheic_scrape_enabled: "{{ flasheic_metrics_token | default('') | length > 0 }}"
+
 - name: Prometheus scrape config
   ansible.builtin.template:
     src: prometheus.yml.j2

@@ -1,0 +1,33 @@
+---
+# Sets flasheic_metrics_token ('' when the file or key is missing). Kept separate so
+# scripts/test-prometheus-flasheic-scrape.sh can run exactly these tasks on sample files.
+# Env-file semantics: the LAST assignment wins; an `export ` prefix and one pair of
+# surrounding quotes are not part of the value.
+- name: Is the FlashEIC nodes' env file there
+  ansible.builtin.stat:
+    path: "{{ flasheic_metrics_env_file }}"
+  register: flasheic_metrics_env_stat
+
+- name: Read the FlashEIC nodes' env file
+  ansible.builtin.slurp:
+    src: "{{ flasheic_metrics_env_file }}"
+  register: flasheic_metrics_env
+  no_log: true
+  when: flasheic_metrics_env_stat.stat.exists
+
+- name: Pick METRICS_TOKEN out of it
+  ansible.builtin.set_fact:
+    flasheic_metrics_token: >-
+      {{ ((flasheic_metrics_env.content | b64decode).splitlines()
+          | map('trim')
+          | select('match', _key_re)
+          | map('regex_replace', _key_re, '')
+          | map('regex_replace', _quoted_re, _unquoted)
+          | list | last | default('', true) | trim)
+         if flasheic_metrics_env_stat.stat.exists else '' }}
+  # Regexes as YAML single-quoted vars: backslashes stay literal, no Jinja escaping.
+  vars:
+    _key_re: '^(export\s+)?METRICS_TOKEN='
+    _quoted_re: '^(["''])(.*)\1$'
+    _unquoted: '\2'
+  no_log: true
