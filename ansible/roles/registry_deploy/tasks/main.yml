@@ -31,6 +31,23 @@
     - { path: "{{ registry_home }}/bin", group: root, mode: "0755" }
     - { path: "{{ registry_conf_dir }}", group: "{{ registry_user }}", mode: "0750" }
 
+- name: Installed binary
+  ansible.builtin.stat:
+    path: "{{ registry_home }}/bin/registry"
+    checksum_algorithm: sha256
+  register: registry_installed
+
+- name: New binary checksum (controller)
+  ansible.builtin.stat:
+    path: "{{ registry_binary_src }}"
+    checksum_algorithm: sha256
+  delegate_to: localhost
+  become: false
+  register: registry_new
+  when: registry_install_binary | bool
+
+# Keep the previous binary only when a different one is about to replace it,
+# so a repeated deploy of the same build never overwrites the real previous one.
 - name: Keep the previous binary
   ansible.builtin.copy:
     src: "{{ registry_home }}/bin/registry"
@@ -39,8 +56,10 @@
     owner: root
     group: root
     mode: "0755"
-  failed_when: false
-  when: registry_install_binary | bool
+  when:
+    - registry_install_binary | bool
+    - registry_installed.stat.exists
+    - registry_installed.stat.checksum != registry_new.stat.checksum
 
 - name: Binary
   ansible.builtin.copy:
@@ -51,7 +70,6 @@
     mode: "0755"
   register: registry_binary
   when: registry_install_binary | bool
-  notify: Restart registry-mcp
 
 - name: Master key (encrypts stored secrets)
   ansible.builtin.copy:
@@ -61,7 +79,7 @@
     group: "{{ registry_user }}"
     mode: "0400"
   no_log: true
-  notify: Restart registry-mcp
+  register: registry_key
 
 - name: Runtime env
   ansible.builtin.template:
@@ -71,7 +89,7 @@
     group: "{{ registry_user }}"
     mode: "0640"
   no_log: true
-  notify: Restart registry-mcp
+  register: registry_env
 
 # The migrate DSN lives only in this task's environment; never on disk.
 - name: Database migrations
@@ -90,28 +108,41 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Restart registry-mcp
+  register: registry_unit
 
-# Migrations above run before the (re)start, which is deferred to the handler.
-- name: Service enabled
-  ansible.builtin.systemd:
-    name: registry-mcp.service
-    enabled: true
-    daemon_reload: true
+# Migrations above run before the (re)start. No handler flush: restarting here
+# directly keeps other roles' pending handlers where they were.
+- name: Binary present (first start waits for the first deploy)
+  ansible.builtin.stat:
+    path: "{{ registry_home }}/bin/registry"
+  register: registry_present
 
-- name: Apply a pending restart now
-  ansible.builtin.meta: flush_handlers
+- name: Service enabled and running
+  when: registry_present.stat.exists
+  block:
+    - name: Service enabled
+      ansible.builtin.systemd:
+        name: registry-mcp.service
+        enabled: true
+        daemon_reload: "{{ registry_unit is changed }}"
 
-- name: Service running
-  ansible.builtin.systemd:
-    name: registry-mcp.service
-    state: started
+    - name: Restart when the binary, key, env or unit changed
+      ansible.builtin.systemd:
+        name: registry-mcp.service
+        state: restarted
+        daemon_reload: true
+      when: (registry_binary is changed) or (registry_key is changed) or (registry_env is changed) or (registry_unit is changed)
 
-- name: Health check
-  ansible.builtin.uri:
-    url: "http://{{ registry_listen }}/healthz"
-    status_code: 200
-  register: registry_health
-  until: registry_health.status == 200
-  retries: 15
-  delay: 2
+    - name: Service running
+      ansible.builtin.systemd:
+        name: registry-mcp.service
+        state: started
+
+    - name: Health check
+      ansible.builtin.uri:
+        url: "http://{{ registry_listen }}/healthz"
+        status_code: 200
+      register: registry_health
+      until: registry_health.status == 200
+      retries: 15
+      delay: 2

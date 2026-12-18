@@ -1,6 +1,0 @@
----
-- name: Restart registry-mcp
-  ansible.builtin.systemd:
-    name: registry-mcp.service
-    state: restarted
-    daemon_reload: true
