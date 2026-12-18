@@ -58,6 +58,7 @@ nginx_prereq_certs:
   - peakaboo.mcp.metabolomics.us
   - minix.mcp.metabolomics.us
   - studyinterface.mcp.metabolomics.us
+  - registry.mcp.metabolomics.us
   - slurm.mcp.metabolomics.us
   - mosa.mcp.metabolomics.us
   - mona.mcp.metabolomics.us

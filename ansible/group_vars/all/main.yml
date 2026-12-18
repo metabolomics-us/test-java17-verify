@@ -376,6 +376,8 @@ mcp_cognito_groups:
   - { name: mcp-minix, description: "Access to the MiniX MCP server" }
   - { name: mcp-studyinterface, description: "Access to the Study Interface MCP server" }
   - { name: mcp-airtable, description: "Access to the Airtable MCP server" }
+  - { name: mcp-registry, description: "Read the WCMC app registry (apps you own)" }
+  - { name: mcp-registry-write, description: "Create and change apps in the WCMC app registry" }
   - { name: mcp-slurm, description: "Access to the Slurm MCP server and website (slurm.mcp.metabolomics.us)" }
   - { name: mcp-slurm-execute, description: "Slurm MCP: cancel your own jobs through the mcp.metabolomics.us gateway (execute)" }
   - { name: mcp-mosa, description: "Access to the Mosa peak-picking MCP server (mosa.mcp.metabolomics.us): read tools" }
@@ -427,6 +429,7 @@ mcp_dns_hosts:
   - mona.mcp.metabolomics.us
   - studyinterface.mcp.metabolomics.us
   - airtable.mcp.metabolomics.us
+  - registry.mcp.metabolomics.us
   - slurm.mcp.metabolomics.us
   - mosa.mcp.metabolomics.us
   - meta.mcp.metabolomics.us

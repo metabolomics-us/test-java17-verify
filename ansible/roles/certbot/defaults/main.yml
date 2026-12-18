@@ -92,6 +92,8 @@ certbot_webroot_certs:
     domains: [studyinterface.mcp.metabolomics.us]
   - name: airtable.mcp.metabolomics.us
     domains: [airtable.mcp.metabolomics.us]
+  - name: registry.mcp.metabolomics.us
+    domains: [registry.mcp.metabolomics.us]
   - name: slurm.mcp.metabolomics.us
     domains: [slurm.mcp.metabolomics.us]
   - name: mosa.mcp.metabolomics.us
@@ -134,6 +136,7 @@ certbot_webroot_lineages:
   - minix.mcp.metabolomics.us
   - studyinterface.mcp.metabolomics.us
   - airtable.mcp.metabolomics.us
+  - registry.mcp.metabolomics.us
   - slurm.mcp.metabolomics.us
   - mosa.mcp.metabolomics.us
   - mona.mcp.metabolomics.us
