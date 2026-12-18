@@ -51,7 +51,7 @@
     mode: "0755"
   register: registry_binary
   when: registry_install_binary | bool
-  notify: restart registry-mcp
+  notify: Restart registry-mcp
 
 - name: Master key (encrypts stored secrets)
   ansible.builtin.copy:
@@ -61,7 +61,7 @@
     group: "{{ registry_user }}"
     mode: "0440"
   no_log: true
-  notify: restart registry-mcp
+  notify: Restart registry-mcp
 
 - name: Runtime env
   ansible.builtin.template:
@@ -71,14 +71,14 @@
     group: "{{ registry_user }}"
     mode: "0640"
   no_log: true
-  notify: restart registry-mcp
+  notify: Restart registry-mcp
 
 # The migrate DSN lives only in this task's environment; never on disk.
 - name: Database migrations
   ansible.builtin.command: "{{ registry_home }}/bin/registry migrate"
   become_user: "{{ registry_user }}"
   environment:
-    REGISTRY_DB_MIGRATE_DSN: "postgres://app_registry_migrate:{{ vault_registry_db_migrate_password | urlencode }}@{{ registry_db_host }}:{{ registry_db_port }}/{{ registry_db_name }}?sslmode=disable"
+    REGISTRY_DB_MIGRATE_DSN: "{{ registry_db_migrate_dsn }}"
   no_log: true
   changed_when: true
   when: (registry_binary.changed | default(false)) or (registry_run_migrations | bool)
@@ -90,7 +90,7 @@
     owner: root
     group: root
     mode: "0644"
-  notify: restart registry-mcp
+  notify: Restart registry-mcp
 
 # Migrations above run before the (re)start, which is deferred to the handler.
 - name: Service enabled

@@ -1,5 +1,5 @@
 ---
-- name: restart registry-mcp
+- name: Restart registry-mcp
   ansible.builtin.systemd:
     name: registry-mcp.service
     state: restarted
